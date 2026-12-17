@@ -23,6 +23,7 @@ Gate 1 automated exit criteria are met on CI; provider licensing review and targ
 - [x] Add point-in-time advance/decline breadth calculation and read-only API.
 - [x] Add versioned index daily-bar storage/import contract and bounded read API.
 - [x] Add point-in-time turnover activity with explicit coverage ratio.
+- [x] Add effective-dated sector membership, sector daily bars, and point-in-time 5/20-session sector rotation ranking.
 - [ ] Add limit-up/down, market activity beyond turnover, and breadth coverage metrics.
 - [ ] Add market regime and daily review with source timestamps.
 

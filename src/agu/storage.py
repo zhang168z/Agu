@@ -10,7 +10,7 @@ import duckdb
 
 from agu.config import Settings
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 class InsufficientDiskSpaceError(RuntimeError):
@@ -217,6 +217,54 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
             )
             connection.execute(
                 "INSERT INTO agu_schema_migrations (version) VALUES (3)"
+            )
+        if current_version < 4:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS sector_master (
+                    sector_id VARCHAR PRIMARY KEY,
+                    sector_name VARCHAR NOT NULL,
+                    sector_type VARCHAR NOT NULL,
+                    source VARCHAR NOT NULL,
+                    source_asof TIMESTAMP,
+                    ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS sector_membership (
+                    sector_id VARCHAR NOT NULL,
+                    instrument_id VARCHAR NOT NULL,
+                    effective_from DATE NOT NULL,
+                    effective_to DATE,
+                    source VARCHAR NOT NULL,
+                    source_asof TIMESTAMP,
+                    ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (sector_id, instrument_id, effective_from)
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS sector_daily_bars (
+                    sector_id VARCHAR NOT NULL,
+                    trade_date DATE NOT NULL,
+                    open DECIMAL(20, 6) NOT NULL,
+                    high DECIMAL(20, 6) NOT NULL,
+                    low DECIMAL(20, 6) NOT NULL,
+                    close DECIMAL(20, 6) NOT NULL,
+                    volume BIGINT NOT NULL,
+                    turnover DECIMAL(24, 4),
+                    source VARCHAR NOT NULL,
+                    source_asof TIMESTAMP,
+                    ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (sector_id, trade_date)
+                )
+                """
+            )
+            connection.execute(
+                "INSERT INTO agu_schema_migrations (version) VALUES (4)"
             )
         connection.execute("COMMIT")
     except Exception:

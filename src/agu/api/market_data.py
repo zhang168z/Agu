@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from agu.config import Settings
 from agu.index_regime import calculate_index_regime
+from agu.sector_data import SectorMembership, import_sector_memberships
 from agu.market_breadth import calculate_market_breadth
 from agu.storage import open_database
 
@@ -46,6 +47,23 @@ class DailyBarsResponse(BaseModel):
     items: list[DailyBarItem]
     count: int
     limit: int
+
+
+class SectorRotationItem(BaseModel):
+    sector_id: str
+    sector_name: str
+    sector_type: str
+    latest_trade_date: date | None
+    latest_close: Decimal | None
+    return_5d_pct: float | None
+    return_20d_pct: float | None
+    member_count: int | None
+
+
+class SectorRotationResponse(BaseModel):
+    trade_date: date
+    asof: datetime
+    items: list[SectorRotationItem]
 
 
 class IndexRegimeResponse(BaseModel):
@@ -176,6 +194,73 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 for row in rows
             ]
             return DailyBarsResponse(items=items, count=len(items), limit=limit)
+        finally:
+            connection.close()
+
+    @router.get("/sectors/rotation", response_model=SectorRotationResponse)
+    def sector_rotation(
+        trade_date: date,
+        asof: datetime,
+        limit: int = Query(default=30, ge=1, le=200),
+    ) -> SectorRotationResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(status_code=422, detail="asof must include a timezone offset")
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
+        try:
+            cutoff = asof.astimezone(UTC).replace(tzinfo=None)
+            rows = connection.execute(
+                """
+                WITH ranked AS (
+                    SELECT sector_id, trade_date, close,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY sector_id ORDER BY trade_date DESC
+                           ) AS rn
+                    FROM sector_daily_bars
+                    WHERE trade_date <= ? AND source_asof IS NOT NULL
+                      AND source_asof <= ?
+                ),
+                performance AS (
+                    SELECT sector_id,
+                           MAX(trade_date) FILTER (WHERE rn=1) AS latest_trade_date,
+                           MAX(close) FILTER (WHERE rn=1) AS latest_close,
+                           MAX(close) FILTER (WHERE rn=6) AS close_5d_ago,
+                           MAX(close) FILTER (WHERE rn=21) AS close_20d_ago
+                    FROM ranked WHERE rn <= 21 GROUP BY sector_id
+                )
+                SELECT s.sector_id, s.sector_name, s.sector_type,
+                       p.latest_trade_date, p.latest_close,
+                       CASE WHEN p.close_5d_ago IS NOT NULL
+                            THEN (p.latest_close / p.close_5d_ago - 1) * 100 END,
+                       CASE WHEN p.close_20d_ago IS NOT NULL
+                            THEN (p.latest_close / p.close_20d_ago - 1) * 100 END,
+                       (SELECT COUNT(*) FROM sector_membership m
+                        WHERE m.sector_id=s.sector_id
+                          AND m.effective_from <= ?
+                          AND (m.effective_to IS NULL OR m.effective_to >= ?)
+                          AND m.source_asof IS NOT NULL AND m.source_asof <= ?)
+                FROM sector_master s
+                LEFT JOIN performance p ON p.sector_id=s.sector_id
+                WHERE s.source_asof IS NOT NULL AND s.source_asof <= ?
+                ORDER BY CASE WHEN p.close_5d_ago IS NULL THEN 1 ELSE 0 END,
+                         (p.latest_close / NULLIF(p.close_5d_ago, 0) - 1) DESC NULLS LAST
+                LIMIT ?
+                """,
+                [trade_date, cutoff, trade_date, trade_date, cutoff, cutoff, limit],
+            ).fetchall()
+            items = [
+                SectorRotationItem(
+                    sector_id=row[0], sector_name=row[1], sector_type=row[2],
+                    latest_trade_date=row[3], latest_close=row[4],
+                    return_5d_pct=None if row[5] is None else float(row[5]),
+                    return_20d_pct=None if row[6] is None else float(row[6]),
+                    member_count=None if row[7] == 0 else int(row[7]),
+                )
+                for row in rows
+            ]
+            return SectorRotationResponse(trade_date=trade_date, asof=cutoff, items=items)
         finally:
             connection.close()
 
