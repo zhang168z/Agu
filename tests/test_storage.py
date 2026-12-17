@@ -1,0 +1,92 @@
+from pathlib import Path
+
+import pytest
+
+from agu.config import Settings
+from agu.storage import (
+    InsufficientDiskSpaceError,
+    initialize_database,
+    initialize_schema,
+    open_database,
+)
+
+
+def make_settings(data_dir: Path, *, min_free_disk_gb: int = 1) -> Settings:
+    return Settings(
+        data_dir=data_dir,
+        log_level="INFO",
+        max_workers=1,
+        duckdb_memory_limit="512MB",
+        duckdb_threads=1,
+        min_free_disk_gb=min_free_disk_gb,
+    )
+
+
+def test_database_initializes_core_contracts_and_is_idempotent(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path / "data")
+    connection = initialize_database(settings)
+    try:
+        expected = {
+            "instrument_master",
+            "trade_calendar",
+            "daily_bars",
+            "adjustment_factors",
+            "data_batches",
+            "agu_schema_migrations",
+        }
+        actual = {
+            row[0]
+            for row in connection.execute(
+                "SELECT table_name FROM information_schema.tables WHERE table_schema='main'"
+            ).fetchall()
+        }
+        assert expected.issubset(actual)
+        assert connection.execute(
+            "SELECT MAX(version) FROM agu_schema_migrations"
+        ).fetchone()[0] == 1
+        initialize_schema(connection)
+        assert connection.execute(
+            "SELECT COUNT(*) FROM agu_schema_migrations"
+        ).fetchone()[0] == 1
+    finally:
+        connection.close()
+
+
+def test_database_rejects_duplicate_daily_bar_key(tmp_path: Path) -> None:
+    connection = initialize_database(make_settings(tmp_path / "data"))
+    try:
+        row = ("600000.SH", "2026-12-16", 10, 11, 9, 10.5, 1000, 10000, "fixture")
+        connection.execute(
+            """
+            INSERT INTO daily_bars
+            (instrument_id, trade_date, open, high, low, close, volume, turnover, source)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            row,
+        )
+        with pytest.raises(Exception):
+            connection.execute(
+                """
+                INSERT INTO daily_bars
+                (instrument_id, trade_date, open, high, low, close, volume, turnover, source)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                row,
+            )
+    finally:
+        connection.close()
+
+
+def test_disk_reserve_is_checked_before_any_storage_path_is_created(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "not-created"
+    settings = make_settings(data_dir, min_free_disk_gb=10)
+    monkeypatch.setattr(
+        "agu.storage.shutil.disk_usage",
+        lambda _path: type("Usage", (), {"free": 1024**3})(),
+    )
+    with pytest.raises(InsufficientDiskSpaceError):
+        open_database(settings)
+    assert not data_dir.exists()
+    assert not (data_dir / "agu.duckdb").exists()
