@@ -7,6 +7,10 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from dotenv import load_dotenv
+
+load_dotenv(override=False)
+
 _MEMORY_LIMIT_RE = re.compile(r"([1-9][0-9]*)(MB|GB)", re.IGNORECASE)
 
 

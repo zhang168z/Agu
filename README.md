@@ -65,3 +65,19 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP
 ## Disclaimer
 
 Agu provides analytical research support, not personalized investment advice. Market data licensing, provider terms, and applicable laws must be reviewed before production use.
+
+
+## Local bootstrap (Windows PowerShell)
+
+1. Create and activate a virtual environment:
+   `py -3.13 -m venv .venv`
+   `.\\.venv\\Scripts\\Activate.ps1`
+2. Install the application and development tools:
+   `python -m pip install --upgrade pip`
+   `python -m pip install -e ".[dev]"`
+3. Copy `.env.example` to `.env`. Before initializing storage, set `AGU_DATA_DIR` to the chosen data volume after checking the physical-disk layout.
+4. Start the API bound to loopback only:
+   `uvicorn agu.main:app --host 127.0.0.1 --port 8000`
+5. Review `GET /api/v1/system/storage/plan`. Only after the displayed path and free-space reserve are correct, call `POST /api/v1/system/storage/initialize`.
+
+The API does not create the database at startup. Keep it bound to `127.0.0.1`; do not expose the unauthenticated local administration endpoints to a network.
