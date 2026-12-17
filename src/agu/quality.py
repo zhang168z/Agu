@@ -37,8 +37,11 @@ class QualityReport:
 def daily_bar_quality_report(connection: duckdb.DuckDBPyConnection) -> QualityReport:
     row_count = int(connection.execute("SELECT COUNT(*) FROM daily_bars").fetchone()[0])
     checks = (
-        ("positive_ohlc", "OHLC values must be positive",
-         "SELECT COUNT(*) FROM daily_bars WHERE least(open,high,low,close) <= 0"),
+        (
+            "positive_ohlc",
+            "OHLC values must be positive",
+            "SELECT COUNT(*) FROM daily_bars WHERE least(open, high, low, close) <= 0",
+        ),
         (
             "ohlc_order",
             "High/low must contain open and close",

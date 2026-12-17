@@ -159,7 +159,7 @@ def _adjustment_values(row: AdjustmentFactor) -> tuple[object, ...]:
 def import_instruments(connection, rows, *, source, batch_id, batch_size=5_000):
     sql = """
         INSERT INTO instrument_master
-        (instrument_id,symbol,exchange,name,instrument_type,list_date,delist_date,status,source_asof,source)
+        (instrument_id, symbol, exchange, name, instrument_type, list_date, delist_date,\n         status, source_asof, source)
         VALUES (?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(instrument_id) DO UPDATE SET
           symbol=excluded.symbol, exchange=excluded.exchange, name=excluded.name,
@@ -197,7 +197,7 @@ def import_adjustment_factors(connection, rows, *, source, batch_id, batch_size=
         source_asof=excluded.source_asof,
         source=excluded.source
         WHERE adjustment_factors.source_asof IS NULL OR
-        (excluded.source_asof IS NOT NULL AND excluded.source_asof >= adjustment_factors.source_asof)
+        (excluded.source_asof IS NOT NULL AND\n         excluded.source_asof >= adjustment_factors.source_asof)
     """
     return _import_batch(connection, rows, source=source, batch_id=batch_id,
         dataset="adjustment_factors", batch_size=batch_size, normalize=_adjustment_values, sql=sql)
