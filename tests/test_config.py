@@ -5,7 +5,9 @@ import pytest
 from agu.config import Settings
 
 
-def test_settings_are_built_from_current_environment(\n    monkeypatch: pytest.MonkeyPatch, tmp_path: Path\n) -> None:
+def test_settings_are_built_from_current_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     data_dir = tmp_path / "market-data"
     monkeypatch.setenv("AGU_DATA_DIR", str(data_dir))
     monkeypatch.setenv("AGU_DUCKDB_MEMORY_LIMIT", "2gb")
