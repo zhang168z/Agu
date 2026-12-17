@@ -27,7 +27,8 @@ def test_storage_plan_does_not_create_data_directory(tmp_path: Path) -> None:
     payload = response.json()
     assert payload["data_dir_exists"] is False
     assert payload["database_exists"] is False
-    assert payload["required_free_disk_bytes"] == 1024**3
+    assert payload["can_initialize"] is True
+    assert payload["required_free_disk_bytes"] == 1024**3 + 1024**2
     assert not data_dir.exists()
 
 

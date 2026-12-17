@@ -48,6 +48,11 @@ def open_database(
     target = (database_path or root / "agu.duckdb").expanduser().resolve()
     minimum_free = settings.min_free_disk_gb * 1024**3
     free_bytes = _check_disk_reserve(target.parent, minimum_free)
+    temp_budget_mb = (free_bytes - minimum_free) // 1024**2
+    if temp_budget_mb < 1:
+        raise InsufficientDiskSpaceError(
+            "At least 1MB must remain available above the configured disk reserve."
+        )
 
     target.parent.mkdir(parents=True, exist_ok=True)
     temp_dir = target.parent / "tmp" / "duckdb"
@@ -63,12 +68,6 @@ def open_database(
     )
     # Set after connect: DuckDB's current Python client documents that this setting
     # is not reliably enforced when supplied in connect(config=...).
-    temp_budget_mb = (free_bytes - minimum_free) // 1024**2
-    if temp_budget_mb < 1:
-        connection.close()
-        raise InsufficientDiskSpaceError(
-            "At least 1MB must remain available above the configured disk reserve."
-        )
     connection.execute(f"SET max_temp_directory_size = '{temp_budget_mb}MB'")
     return connection
 
@@ -217,5 +216,5 @@ def inspect_storage(settings: Settings) -> StoragePlan:
         data_dir_exists=data_dir.exists(),
         database_exists=database_path.is_file(),
         free_disk_bytes=free_bytes,
-        required_free_disk_bytes=settings.min_free_disk_gb * 1024**3,
+        required_free_disk_bytes=settings.min_free_disk_gb * 1024**3 + 1024**2,
     )
