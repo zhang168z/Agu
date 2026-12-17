@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from agu.config import Settings
@@ -84,7 +85,7 @@ def test_breadth_api_returns_point_in_time_advance_decline_counts(tmp_path: Path
     assert payload["decliners"] == 1
     assert payload["unchanged"] == 1
     assert payload["missing_previous_count"] == 0
-    assert payload["advance_ratio_pct"] == 100 / 3
+    assert payload["advance_ratio_pct"] == pytest.approx(100 / 3)
 
 
 def test_breadth_api_requires_timezone_aware_cutoff(tmp_path: Path):
