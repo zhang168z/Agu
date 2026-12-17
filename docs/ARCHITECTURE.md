@@ -36,6 +36,7 @@ Initial logical entities:
 - instruments and listing/delisting status
 - exchange trading calendar
 - daily bars and adjustment factors
+- index daily bars with source snapshot timestamps and bounded import batches
 - indices and sector/industry membership with effective dates
 - financial statements with announcement/publication timestamps
 - corporate actions and events
