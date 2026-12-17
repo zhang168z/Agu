@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -49,7 +49,7 @@ def _source_timestamp(value: datetime | str | None) -> datetime | None:
         return None
     parsed = datetime.fromisoformat(value) if isinstance(value, str) else value
     if parsed.tzinfo is not None:
-        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+        parsed = parsed.astimezone(UTC).replace(tzinfo=None)
     return parsed
 
 
@@ -62,7 +62,7 @@ def _normalize_bar(bar: DailyBar, source: str, batch_id: str) -> tuple[Any, ...]
         if isinstance(bar.trade_date, str)
         else bar.trade_date
     )
-    if type(trade_date) is not date:
+    if isinstance(trade_date, datetime) or not isinstance(trade_date, date):
         raise ValueError("trade_date must be a date or ISO date string")
 
     open_price = _decimal(bar.open, "open")
@@ -147,7 +147,7 @@ def ingest_daily_bars(
     if batch_size < 1 or batch_size > 50_000:
         raise ValueError("batch_size must be between 1 and 50000")
 
-    started_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    started_at = datetime.now(UTC).replace(tzinfo=None)
     processed = 0
     connection.execute("BEGIN TRANSACTION")
     try:
@@ -196,7 +196,7 @@ def ingest_daily_bars(
             connection.execute(
                 """
                 INSERT INTO data_batches
-                (batch_id, dataset, source, status, started_at, finished_at, row_count, details_json)
+                (batch_id, dataset, source, status, started_at, finished_at, row_count,\n                 details_json)
                 VALUES (?, 'daily_bars', ?, 'failed', ?, CURRENT_TIMESTAMP, 0, ?)
                 """,
                 [
