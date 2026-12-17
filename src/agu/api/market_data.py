@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from agu.config import Settings
+from agu.market_breadth import calculate_market_breadth
 from agu.storage import open_database
 
 _CORE_TABLES = (
@@ -44,6 +45,19 @@ class DailyBarsResponse(BaseModel):
     items: list[DailyBarItem]
     count: int
     limit: int
+
+
+class MarketBreadthResponse(BaseModel):
+    trade_date: date
+    asof: datetime
+    observed_count: int
+    advancers: int
+    decliners: int
+    unchanged: int
+    missing_previous_count: int
+    median_return_pct: float | None
+    advance_decline_ratio: float | None
+    advance_ratio_pct: float | None
 
 
 def build_market_data_router(settings: Settings) -> APIRouter:
@@ -118,6 +132,41 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 for row in rows
             ]
             return DailyBarsResponse(items=items, count=len(items), limit=limit)
+        finally:
+            connection.close()
+
+    @router.get("/breadth", response_model=MarketBreadthResponse)
+    def market_breadth(
+        trade_date: date,
+        asof: datetime,
+    ) -> MarketBreadthResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            ) from exc
+        try:
+            result = calculate_market_breadth(connection, trade_date, asof=asof)
+            ratio = result.advance_decline_ratio
+            return MarketBreadthResponse(
+                trade_date=result.trade_date,
+                asof=result.asof,
+                observed_count=result.observed_count,
+                advancers=result.advancers,
+                decliners=result.decliners,
+                unchanged=result.unchanged,
+                missing_previous_count=result.missing_previous_count,
+                median_return_pct=result.median_return_pct,
+                advance_decline_ratio=ratio if ratio is None or ratio != float("inf") else None,
+                advance_ratio_pct=result.advance_ratio_pct,
+            )
         finally:
             connection.close()
 

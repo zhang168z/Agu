@@ -17,12 +17,15 @@ Exit criteria: a clean checkout can install dependencies, start the API, and pas
 - [ ] Add provider-specific adapters only after terms, attribution, and allowed-use review.
 - [ ] Validate the complete bootstrap/import/archive workflow on the target Windows 10 machine.
 
-Exit criteria: a reproducible synthetic sample import and incremental rerun pass validation without duplicate rows; provider adapters remain disabled until licensing review.
+Gate 1 automated exit criteria are met on CI; provider licensing review and target-machine verification remain open.
 
 ## Gate 2 — Market overview
-- [ ] Index and breadth overview.
-- [ ] Turnover, advance/decline, limit-up/down and market activity metrics.
-- [ ] Market regime and daily review with source timestamps.
+- [x] Add point-in-time advance/decline breadth calculation and read-only API.
+- [ ] Add index and breadth overview with index data contracts.
+- [ ] Add turnover, limit-up/down and market activity metrics.
+- [ ] Add market regime and daily review with source timestamps.
+
+Breadth uses only bars with a non-null source timestamp available at the requested cutoff. The observed count is not a full historical-universe coverage denominator: suspended instruments and missing historical membership are not inferred.
 
 ## Gate 3 — Screening and research
 - [ ] Explainable filter pipeline and missing-data gates.
