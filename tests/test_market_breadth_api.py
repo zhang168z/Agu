@@ -6,7 +6,12 @@ from fastapi.testclient import TestClient
 from agu.config import Settings
 from agu.ingestion import DailyBar, ingest_daily_bars
 from agu.main import create_app
-from agu.reference_data import Instrument, TradingSession, import_instruments, import_trading_calendar
+from agu.reference_data import (
+    Instrument,
+    TradingSession,
+    import_instruments,
+    import_trading_calendar,
+)
 from agu.storage import initialize_database
 
 
@@ -92,3 +97,22 @@ def test_breadth_api_requires_timezone_aware_cutoff(tmp_path: Path):
         params={"trade_date": "2026-12-16", "asof": "2026-12-16T16:30:00"},
     )
     assert response.status_code == 422
+
+def test_breadth_api_excludes_snapshots_not_available_at_cutoff(tmp_path: Path):
+    settings = make_settings(tmp_path / "data")
+    connection = initialize_database(settings)
+    try:
+        seed_breadth_fixture(connection)
+    finally:
+        connection.close()
+
+    client = TestClient(create_app(settings))
+    response = client.get(
+        "/api/v1/market-data/breadth",
+        params={
+            "trade_date": "2026-12-16",
+            "asof": "2026-12-16T15:30:00+00:00",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["observed_count"] == 0
