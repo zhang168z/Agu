@@ -58,7 +58,7 @@ The initial architecture is modular and local-first. A component is added only w
 
 ## Development
 
-The first implementation milestone will establish a Python API and automated tests. Frontend and ingestion modules will be introduced after the data contracts and local runtime constraints are verified.
+The initial API, storage initialization, provider contract, and transactional daily-bar ingestion modules are now in place. Frontend, provider-specific data adapters, Parquet archival, and research workflows remain future implementation gates.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md), and [docs/DECISIONS.md](docs/DECISIONS.md).
 
@@ -71,7 +71,7 @@ Agu provides analytical research support, not personalized investment advice. Ma
 
 1. Create and activate a virtual environment:
    `py -3.13 -m venv .venv`
-   `.\\.venv\\Scripts\\Activate.ps1`
+   `.\.venv\Scripts\Activate.ps1`
 2. Install the application and development tools:
    `python -m pip install --upgrade pip`
    `python -m pip install -e ".[dev]"`
