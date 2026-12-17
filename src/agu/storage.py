@@ -44,7 +44,6 @@ def open_database(
 
     The check happens before creating the data directory, temp directory, or database file.
     """
-    root = settings.data_dir
     target = (database_path or root / "agu.duckdb").expanduser().resolve()
     minimum_free = settings.min_free_disk_gb * 1024**3
     free_bytes = _check_disk_reserve(target.parent, minimum_free)
