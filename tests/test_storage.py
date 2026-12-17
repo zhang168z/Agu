@@ -33,6 +33,7 @@ def test_database_initializes_core_contracts_and_is_idempotent(tmp_path: Path) -
             "daily_bars",
             "adjustment_factors",
             "data_batches",
+            "provider_checkpoints",
             "agu_schema_migrations",
         }
         actual = {
@@ -44,11 +45,11 @@ def test_database_initializes_core_contracts_and_is_idempotent(tmp_path: Path) -
         assert expected.issubset(actual)
         assert connection.execute(
             "SELECT MAX(version) FROM agu_schema_migrations"
-        ).fetchone()[0] == 1
+        ).fetchone()[0] == 2
         initialize_schema(connection)
         assert connection.execute(
             "SELECT COUNT(*) FROM agu_schema_migrations"
-        ).fetchone()[0] == 1
+        ).fetchone()[0] == 2
     finally:
         connection.close()
 
@@ -74,7 +75,7 @@ def test_read_only_connection_does_not_create_temp_directories(tmp_path: Path) -
 
     connection = open_database(settings, read_only=True)
     try:
-        assert connection.execute("SELECT COUNT(*) FROM agu_schema_migrations").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM agu_schema_migrations").fetchone()[0] == 2
         assert not temp_dir.exists()
     finally:
         connection.close()

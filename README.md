@@ -26,7 +26,7 @@ The initial deployment target is Windows 10 x64 on a modest 4-core / 16-GB-RAM c
 - **Research orchestration:** explicit, auditable workflow steps; model providers are adapters, not sources of truth.
 - **Testing:** unit tests, data-contract tests, point-in-time tests, deterministic backtest fixtures, and end-to-end smoke tests.
 
-The initial architecture is modular and local-first. A component is added only when it has a clear responsibility and testable contract. DuckDB creation checks the configured free-space reserve before creating storage paths; memory, worker threads, and temporary-file growth are bounded. The first schema version defines instrument master, trading calendar, daily bars, adjustment factors, and ingestion-batch provenance. The API exposes a read-only storage plan endpoint, explicit database initialization, market-data row-count summary, and bounded daily-bar queries; application startup does not create the database. Daily-bar ingestion is transactional, bounded by chunk size, idempotent by instrument/date key, rejects invalid OHLC values, and prevents older source snapshots from overwriting newer ones. No market data is bundled or downloaded by the bootstrap.
+The initial architecture is modular and local-first. A component is added only when it has a clear responsibility and testable contract. DuckDB creation checks the configured free-space reserve before creating storage paths; memory, worker threads, and temporary-file growth are bounded. The versioned schema defines instrument master, trading calendar, daily bars, adjustment factors, ingestion-batch provenance, and provider-scoped incremental checkpoints. Reference datasets and daily bars support bounded transactional imports; stale instrument/adjustment snapshots cannot overwrite newer records. Daily-bar quality checks and atomic Zstandard Parquet date-range archives are available, with synthetic round-trip tests. No market-data provider is enabled until its terms are reviewed. The API exposes a read-only storage plan endpoint, explicit database initialization, market-data row-count summary, and bounded daily-bar queries; application startup does not create the database. Daily-bar ingestion is transactional, bounded by chunk size, idempotent by instrument/date key, rejects invalid OHLC values, and prevents older source snapshots from overwriting newer ones. No market data is bundled or downloaded by the bootstrap.
 
 ## MVP delivery sequence
 
@@ -58,7 +58,7 @@ The initial architecture is modular and local-first. A component is added only w
 
 ## Development
 
-The initial API, storage initialization, provider contract, and transactional daily-bar ingestion modules are now in place. Frontend, provider-specific data adapters, Parquet archival, and research workflows remain future implementation gates.
+The initial API, versioned storage migrations, provider contract, transactional reference/daily-bar ingestion, durable checkpoints, quality reports, and Parquet archive helpers are in place. Frontend, licensed provider-specific adapters, and research workflows remain future implementation gates.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md), and [docs/DECISIONS.md](docs/DECISIONS.md).
 
