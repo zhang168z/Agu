@@ -76,7 +76,7 @@ def test_read_only_connection_does_not_create_temp_directories(tmp_path: Path) -
 
     connection = open_database(settings, read_only=True)
     try:
-        assert connection.execute("SELECT COUNT(*) FROM agu_schema_migrations").fetchone()[0] == 2
+        assert connection.execute("SELECT COUNT(*) FROM agu_schema_migrations").fetchone()[0] == 3
         assert not temp_dir.exists()
     finally:
         connection.close()
@@ -120,3 +120,37 @@ def test_disk_reserve_is_checked_before_any_storage_path_is_created(
         open_database(settings)
     assert not data_dir.exists()
     assert not (data_dir / "agu.duckdb").exists()
+
+
+
+def test_schema_v2_database_migrates_to_v3(tmp_path: Path) -> None:
+    database_path = tmp_path / "legacy-v2.duckdb"
+    connection = duckdb.connect(str(database_path))
+    try:
+        connection.execute(
+            """CREATE TABLE agu_schema_migrations (
+                version INTEGER PRIMARY KEY,
+                applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
+        connection.execute("INSERT INTO agu_schema_migrations(version) VALUES (1), (2)")
+        connection.execute(
+            """CREATE TABLE provider_checkpoints (
+                provider_id VARCHAR NOT NULL,
+                dataset VARCHAR NOT NULL,
+                scope_key VARCHAR NOT NULL DEFAULT '*',
+                cursor_value VARCHAR,
+                last_success_at TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (provider_id, dataset, scope_key)
+            )"""
+        )
+        initialize_schema(connection)
+        assert connection.execute(
+            "SELECT MAX(version) FROM agu_schema_migrations"
+        ).fetchone()[0] == 3
+        assert connection.execute(
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_name='index_daily_bars'"
+        ).fetchone()[0] == 1
+    finally:
+        connection.close()
