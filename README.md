@@ -2,7 +2,7 @@
 
 A local-first research and stock-selection workbench for China's A-share market. The platform is designed for evidence-backed research, reproducible screening and backtesting, and user-controlled learning from chart examples. It is a research tool, not an auto-trading system.
 
-> Status: foundation implementation in progress. The repository now has an injectable FastAPI app, validated resource settings, disk-guarded DuckDB initialization, versioned core table contracts, and starter tests. CI execution and Windows 10 runtime validation are still pending.
+> Status: foundation and the first market-overview capabilities are implemented. Schema v4 covers instrument/reference data, daily bars, index bars, and effective-dated sector membership. The four-way Ubuntu/Windows × Python 3.12/3.13 CI matrix passes. Target Windows 10 machine validation, licensed provider adapters, and the remaining product gates are still pending.
 
 ## Product principles
 
@@ -26,13 +26,13 @@ The initial deployment target is Windows 10 x64 on a modest 4-core / 16-GB-RAM c
 - **Research orchestration:** explicit, auditable workflow steps; model providers are adapters, not sources of truth.
 - **Testing:** unit tests, data-contract tests, point-in-time tests, deterministic backtest fixtures, and end-to-end smoke tests.
 
-The initial architecture is modular and local-first. A component is added only when it has a clear responsibility and testable contract. DuckDB creation checks the configured free-space reserve before creating storage paths; memory, worker threads, and temporary-file growth are bounded. The versioned schema defines instrument master, trading calendar, daily bars, adjustment factors, ingestion-batch provenance, and provider-scoped incremental checkpoints. Reference datasets and daily bars support bounded transactional imports; stale instrument/adjustment snapshots cannot overwrite newer records. Daily-bar quality checks and atomic Zstandard Parquet date-range archives are available, with synthetic round-trip tests. No market-data provider is enabled until its terms are reviewed. The API exposes a read-only storage plan endpoint, explicit database initialization, market-data row-count summary, bounded daily-bar queries, and point-in-time advance/decline breadth, turnover-coverage, and index daily-bar endpoints; application startup does not create the database. Daily-bar ingestion is transactional, bounded by chunk size, idempotent by instrument/date key, rejects invalid OHLC values, and prevents older source snapshots from overwriting newer ones. No market data is bundled or downloaded by the bootstrap.
+The initial architecture is modular and local-first. A component is added only when it has a clear responsibility and testable contract. DuckDB creation checks the configured free-space reserve before creating storage paths; memory, worker threads, and temporary-file growth are bounded. The versioned schema (currently v4) defines instrument master, trading calendar, daily bars, adjustment factors, index daily bars, sector master, effective-dated sector membership, sector daily bars, ingestion-batch provenance, and provider-scoped incremental checkpoints. Reference datasets and daily bars support bounded transactional imports; stale instrument/adjustment snapshots cannot overwrite newer records. Daily-bar quality checks and atomic Zstandard Parquet date-range archives are available, with synthetic round-trip tests. No market-data provider is enabled until its terms are reviewed. The API exposes a read-only storage plan endpoint, explicit database initialization, market-data row-count summary, bounded daily-bar queries, and point-in-time advance/decline breadth, turnover coverage, index daily bars and trend/risk indicators, and sector rotation rankings; application startup does not create the database. Daily-bar ingestion is transactional, bounded by chunk size, idempotent by instrument/date key, rejects invalid OHLC values, and prevents older source snapshots from overwriting newer ones. No market data is bundled or downloaded by the bootstrap.
 
 ## MVP delivery sequence
 
 1. **Foundation:** repository conventions, configuration, health checks, bounded storage connection, logging, and CI.
 2. **Data foundation:** instrument master, trading calendar, daily bars, adjustment factors, provenance, incremental ingestion, and data-quality checks.
-3. **Market overview:** indices, breadth, limit-up/down observations, turnover, market regime, and daily review.
+3. **Market overview:** first version of breadth, turnover coverage, index trend/risk indicators, and effective-dated sector rotation is implemented; limit-up/down observations, broader market regime, and daily review remain.
 4. **Screening and research:** explainable filters, technical/volume-price features, candidate dossiers, and evidence-linked reports.
 5. **Backtesting:** point-in-time universe, T+1, suspensions, price limits, fees, slippage, unfilled orders, out-of-sample and walk-forward evaluation.
 6. **Personal chart library:** user-uploaded chart examples, similarity retrieval, forward-return statistics, and explicit consent boundaries.
@@ -58,7 +58,7 @@ The initial architecture is modular and local-first. A component is added only w
 
 ## Development
 
-The initial API, versioned storage migrations, provider contract, transactional reference/daily-bar ingestion, durable checkpoints, quality reports, and Parquet archive helpers are in place. Frontend, licensed provider-specific adapters, and research workflows remain future implementation gates.
+The initial API, schema v4 migrations, provider contract, transactional reference/daily/index/sector imports, durable checkpoints, quality reports, Parquet archive helpers, point-in-time market breadth/activity, index regime indicators, and sector rotation ranking are in place. Frontend, licensed provider-specific adapters, and screening/backtesting/research workflows remain future implementation gates.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md), and [docs/DECISIONS.md](docs/DECISIONS.md).
 

@@ -37,7 +37,7 @@ Initial logical entities:
 - exchange trading calendar
 - daily bars and adjustment factors
 - index daily bars with source snapshot timestamps and bounded import batches
-- indices and sector/industry membership with effective dates
+- index daily bars, sector master, sector daily bars, and sector/industry membership with effective dates
 - financial statements with announcement/publication timestamps
 - corporate actions and events
 - news and announcements with source and publication time
@@ -45,7 +45,7 @@ Initial logical entities:
 - chart samples and user-defined labels
 - research runs, evidence items, and strategy versions
 
-Effective dates and publication timestamps are mandatory wherever historical membership or public availability can affect a decision. Instrument and adjustment-factor imports reject stale source snapshots from overwriting newer snapshots. Calendar updates are keyed by exchange and trading date; providers must scope corrections and retain their source terms.
+Effective dates and publication timestamps are mandatory wherever historical membership or public availability can affect a decision. Instrument and adjustment-factor imports reject stale source snapshots from overwriting newer snapshots. Index and sector bars also carry source timestamps and reject stale overwrites. Sector membership is effective-dated and carries source availability timestamps. Market breadth, turnover coverage, index regime, and sector rotation queries require a timezone-aware cutoff and exclude records not available by that cutoff. Calendar updates are keyed by exchange and trading date; providers must scope corrections and retain their source terms.
 
 ## Ingestion and provenance
 
