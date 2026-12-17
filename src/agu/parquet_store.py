@@ -30,14 +30,15 @@ def archive_daily_bars(
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name(f".{destination.stem}.{uuid4().hex}.tmp.parquet")
     try:
+        escaped_path = str(temporary).replace("'", "''")
         connection.execute(
-            """COPY (
+            f"""COPY (
                  SELECT instrument_id,trade_date,open,high,low,close,volume,turnover,
                         source,source_asof,ingest_batch_id
                  FROM daily_bars WHERE trade_date BETWEEN ? AND ?
                  ORDER BY trade_date,instrument_id
-               ) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)""",
-            [start_date, end_date, str(temporary)],
+               ) TO '{escaped_path}' (FORMAT PARQUET, COMPRESSION ZSTD)""",
+            [start_date, end_date],
         )
         os.replace(temporary, destination)
     finally:

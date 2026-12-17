@@ -53,7 +53,17 @@ def test_older_source_snapshot_cannot_overwrite_newer_bar(tmp_path: Path) -> Non
     connection = make_connection(tmp_path)
     try:
         ingest_daily_bars(connection, [bar(close="10.50")], source="fixture", batch_id="new")
-        old = bar(close="8.00", asof="2026-12-16T08:00:00+00:00")
+        old = DailyBar(
+            instrument_id="600000.SH",
+            trade_date="2026-12-16",
+            open="10.00",
+            high="11.00",
+            low="7.80",
+            close="8.00",
+            volume=1000,
+            turnover="8000.00",
+            source_asof=datetime.fromisoformat("2026-12-16T08:00:00+00:00"),
+        )
         ingest_daily_bars(connection, [old], source="fixture", batch_id="old")
         close = connection.execute("SELECT close FROM daily_bars").fetchone()[0]
         assert str(close) == "10.500000"
