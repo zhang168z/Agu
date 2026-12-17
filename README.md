@@ -2,7 +2,7 @@
 
 A local-first research and stock-selection workbench for China's A-share market. The platform is designed for evidence-backed research, reproducible screening and backtesting, and user-controlled learning from chart examples. It is a research tool, not an auto-trading system.
 
-> Status: bootstrap phase. This repository is intentionally starting from a clean slate. Features are not considered implemented until code, tests, and reproducible evidence are committed.
+> Status: foundation implementation in progress. The repository now has an injectable FastAPI app, validated resource settings, disk-guarded DuckDB initialization, versioned core table contracts, and starter tests. CI execution and Windows 10 runtime validation are still pending.
 
 ## Product principles
 
@@ -26,7 +26,7 @@ The initial deployment target is Windows 10 x64 on a modest 4-core / 16-GB-RAM c
 - **Research orchestration:** explicit, auditable workflow steps; model providers are adapters, not sources of truth.
 - **Testing:** unit tests, data-contract tests, point-in-time tests, deterministic backtest fixtures, and end-to-end smoke tests.
 
-The initial architecture is modular and local-first. A component is added only when it has a clear responsibility and testable contract.
+The initial architecture is modular and local-first. A component is added only when it has a clear responsibility and testable contract. DuckDB creation checks the configured free-space reserve before creating storage paths; memory, worker threads, and temporary-file growth are bounded. The first schema version defines instrument master, trading calendar, daily bars, adjustment factors, and ingestion-batch provenance. No market data is bundled or downloaded by the bootstrap.
 
 ## MVP delivery sequence
 
