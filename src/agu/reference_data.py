@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+
 import duckdb
 
 
@@ -64,15 +65,26 @@ def _factor(value: Decimal | str | int | float) -> Decimal:
 
 def _validate_instrument(row: Instrument) -> tuple[object, ...]:
     required = (
-        row.instrument_id, row.symbol, row.exchange, row.name, row.instrument_type, row.status
+        row.instrument_id,
+        row.symbol,
+        row.exchange,
+        row.name,
+        row.instrument_type,
+        row.status,
     )
     if any(not value.strip() for value in required):
         raise ValueError("instrument fields cannot be empty")
     if row.list_date and row.delist_date and row.list_date > row.delist_date:
         raise ValueError("list_date cannot be after delist_date")
     return (
-        row.instrument_id.strip(), row.symbol.strip(), row.exchange.strip(), row.name.strip(),
-        row.instrument_type.strip(), row.list_date, row.delist_date, row.status.strip(),
+        row.instrument_id.strip(),
+        row.symbol.strip(),
+        row.exchange.strip(),
+        row.name.strip(),
+        row.instrument_type.strip(),
+        row.list_date,
+        row.delist_date,
+        row.status.strip(),
         _timestamp(row.source_asof),
     )
 
@@ -85,7 +97,7 @@ def _import_batch[T](
     batch_id: str,
     dataset: str,
     batch_size: int,
-    normalize,
+    normalize: Callable[[T], tuple[object, ...]],
     sql: str,
 ) -> ReferenceImportResult:
     source, batch_id = source.strip(), batch_id.strip()
@@ -97,32 +109,42 @@ def _import_batch[T](
     processed = 0
     connection.execute("BEGIN TRANSACTION")
     try:
-        if connection.execute(
+        existing = connection.execute(
             "SELECT 1 FROM data_batches WHERE batch_id = ?", [batch_id]
-        ).fetchone():
+        ).fetchone()
+        if existing:
             raise ValueError(f"batch_id already exists: {batch_id}")
         connection.execute(
-            """INSERT INTO data_batches (batch_id, dataset, source, status, started_at)
-               VALUES (?, ?, ?, 'running', ?)""",
+            """
+            INSERT INTO data_batches (batch_id, dataset, source, status, started_at)
+            VALUES (?, ?, ?, 'running', ?)
+            """,
             [batch_id, dataset, source, started],
         )
         chunk: dict[tuple[object, ...], tuple[object, ...]] = {}
         for item in rows:
             values = normalize(item)
-            key = tuple(values[:2]) if dataset != "instrument_master" else (values[0],)
+            key = (values[0],) if dataset == "instrument_master" else tuple(values[:2])
             chunk[key] = values
             if len(chunk) >= batch_size:
-                connection.executemany(sql, [(*value, source) for value in chunk.values()])
+                connection.executemany(
+                    sql, [(*value, source) for value in chunk.values()]
+                )
                 processed += len(chunk)
                 chunk.clear()
         if chunk:
-            connection.executemany(sql, [(*value, source) for value in chunk.values()])
+            connection.executemany(
+                sql, [(*value, source) for value in chunk.values()]
+            )
             processed += len(chunk)
         if processed == 0:
             raise ValueError(f"{dataset} batch is empty")
         connection.execute(
-            """UPDATE data_batches SET status='succeeded', finished_at=CURRENT_TIMESTAMP,
-               row_count=? WHERE batch_id=?""",
+            """
+            UPDATE data_batches
+            SET status='succeeded', finished_at=CURRENT_TIMESTAMP, row_count=?
+            WHERE batch_id=?
+            """,
             [processed, batch_id],
         )
         connection.execute("COMMIT")
@@ -131,10 +153,19 @@ def _import_batch[T](
         connection.execute("ROLLBACK")
         try:
             connection.execute(
-                """INSERT INTO data_batches
-                   (batch_id,dataset,source,status,started_at,finished_at,row_count,details_json)
-                   VALUES (?,?,?,'failed',?,CURRENT_TIMESTAMP,0,?)""",
-                [batch_id, dataset, source, started, json.dumps({"error": str(exc)[:1000]})],
+                """
+                INSERT INTO data_batches
+                (batch_id, dataset, source, status, started_at, finished_at,
+                 row_count, details_json)
+                VALUES (?, ?, ?, 'failed', ?, CURRENT_TIMESTAMP, 0, ?)
+                """,
+                [
+                    batch_id,
+                    dataset,
+                    source,
+                    started,
+                    json.dumps({"error": str(exc)[:1000]}, ensure_ascii=False),
+                ],
             )
         except duckdb.ConstraintException:
             pass
@@ -144,14 +175,21 @@ def _import_batch[T](
 def _calendar_values(row: TradingSession) -> tuple[object, ...]:
     if not row.exchange.strip():
         raise ValueError("exchange cannot be empty")
-    return (row.exchange.strip(), row.trade_date, row.is_open, row.previous_trade_date)
+    return (
+        row.exchange.strip(),
+        row.trade_date,
+        row.is_open,
+        row.previous_trade_date,
+    )
 
 
 def _adjustment_values(row: AdjustmentFactor) -> tuple[object, ...]:
     if not row.instrument_id.strip():
         raise ValueError("instrument_id cannot be empty")
     return (
-        row.instrument_id.strip(), row.trade_date, _factor(row.adj_factor),
+        row.instrument_id.strip(),
+        row.trade_date,
+        _factor(row.adj_factor),
         _timestamp(row.source_asof),
     )
 
@@ -159,19 +197,33 @@ def _adjustment_values(row: AdjustmentFactor) -> tuple[object, ...]:
 def import_instruments(connection, rows, *, source, batch_id, batch_size=5_000):
     sql = """
         INSERT INTO instrument_master
-        (instrument_id, symbol, exchange, name, instrument_type, list_date, delist_date,\n         status, source_asof, source)
-        VALUES (?,?,?,?,?,?,?,?,?,?)
+        (instrument_id, symbol, exchange, name, instrument_type, list_date,
+         delist_date, status, source_asof, source)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(instrument_id) DO UPDATE SET
-          symbol=excluded.symbol, exchange=excluded.exchange, name=excluded.name,
-          instrument_type=excluded.instrument_type, list_date=excluded.list_date,
-          delist_date=excluded.delist_date, status=excluded.status,
-          source_asof=excluded.source_asof, source=excluded.source
+          symbol=excluded.symbol,
+          exchange=excluded.exchange,
+          name=excluded.name,
+          instrument_type=excluded.instrument_type,
+          list_date=excluded.list_date,
+          delist_date=excluded.delist_date,
+          status=excluded.status,
+          source_asof=excluded.source_asof,
+          source=excluded.source
         WHERE instrument_master.source_asof IS NULL OR
           (excluded.source_asof IS NOT NULL AND
            excluded.source_asof >= instrument_master.source_asof)
     """
-    return _import_batch(connection, rows, source=source, batch_id=batch_id,
-        dataset="instrument_master", batch_size=batch_size, normalize=_validate_instrument, sql=sql)
+    return _import_batch(
+        connection,
+        rows,
+        source=source,
+        batch_id=batch_id,
+        dataset="instrument_master",
+        batch_size=batch_size,
+        normalize=_validate_instrument,
+        sql=sql,
+    )
 
 
 def import_trading_calendar(connection, rows, *, source, batch_id, batch_size=5_000):
@@ -184,20 +236,38 @@ def import_trading_calendar(connection, rows, *, source, batch_id, batch_size=5_
           previous_trade_date=excluded.previous_trade_date,
           source=excluded.source
     """
-    return _import_batch(connection, rows, source=source, batch_id=batch_id,
-        dataset="trade_calendar", batch_size=batch_size, normalize=_calendar_values, sql=sql)
+    return _import_batch(
+        connection,
+        rows,
+        source=source,
+        batch_id=batch_id,
+        dataset="trade_calendar",
+        batch_size=batch_size,
+        normalize=_calendar_values,
+        sql=sql,
+    )
 
 
 def import_adjustment_factors(connection, rows, *, source, batch_id, batch_size=5_000):
     sql = """
         INSERT INTO adjustment_factors
-        (instrument_id,trade_date,adj_factor,source_asof,source)
-        VALUES (?,?,?,?,?) ON CONFLICT(instrument_id,trade_date) DO UPDATE SET
-        adj_factor=excluded.adj_factor,
-        source_asof=excluded.source_asof,
-        source=excluded.source
+        (instrument_id, trade_date, adj_factor, source_asof, source)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(instrument_id, trade_date) DO UPDATE SET
+          adj_factor=excluded.adj_factor,
+          source_asof=excluded.source_asof,
+          source=excluded.source
         WHERE adjustment_factors.source_asof IS NULL OR
-        (excluded.source_asof IS NOT NULL AND\n         excluded.source_asof >= adjustment_factors.source_asof)
+          (excluded.source_asof IS NOT NULL AND
+           excluded.source_asof >= adjustment_factors.source_asof)
     """
-    return _import_batch(connection, rows, source=source, batch_id=batch_id,
-        dataset="adjustment_factors", batch_size=batch_size, normalize=_adjustment_values, sql=sql)
+    return _import_batch(
+        connection,
+        rows,
+        source=source,
+        batch_id=batch_id,
+        dataset="adjustment_factors",
+        batch_size=batch_size,
+        normalize=_adjustment_values,
+        sql=sql,
+    )
