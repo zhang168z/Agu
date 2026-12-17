@@ -53,6 +53,33 @@ def test_database_initializes_core_contracts_and_is_idempotent(tmp_path: Path) -
         connection.close()
 
 
+def test_default_database_path_uses_configured_data_directory(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path / "configured-data")
+    connection = initialize_database(settings)
+    try:
+        assert (settings.data_dir / "agu.duckdb").is_file()
+    finally:
+        connection.close()
+
+
+def test_read_only_connection_does_not_create_temp_directories(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path / "data")
+    connection = initialize_database(settings)
+    connection.close()
+    temp_dir = settings.data_dir / "tmp"
+    if temp_dir.exists():
+        import shutil
+
+        shutil.rmtree(temp_dir)
+
+    connection = open_database(settings, read_only=True)
+    try:
+        assert connection.execute("SELECT COUNT(*) FROM agu_schema_migrations").fetchone()[0] == 1
+        assert not temp_dir.exists()
+    finally:
+        connection.close()
+
+
 def test_database_rejects_duplicate_daily_bar_key(tmp_path: Path) -> None:
     connection = initialize_database(make_settings(tmp_path / "data"))
     try:

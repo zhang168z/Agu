@@ -43,14 +43,22 @@ def open_database(
     *,
     read_only: bool = False,
 ) -> duckdb.DuckDBPyConnection:
-    """Open the local analytical database after checking the disk safety reserve.
+    """Open DuckDB with bounded resources and no filesystem writes in read-only mode."""
+    target = (database_path or settings.data_dir / "agu.duckdb").expanduser().resolve()
 
-    The check happens before creating the data directory, temp directory, or database file.
-    """
-    target = (database_path or root / "agu.duckdb").expanduser().resolve()
+    if read_only:
+        if not target.is_file():
+            raise FileNotFoundError(f"Database does not exist: {target}")
+        return duckdb.connect(
+            str(target),
+            read_only=True,
+            config={
+                "memory_limit": settings.duckdb_memory_limit,
+                "threads": str(settings.duckdb_threads),
+            },
+        )
+
     minimum_free = settings.min_free_disk_gb * 1024**3
-    if read_only and not target.is_file():
-        raise FileNotFoundError(f"Database does not exist: {target}")
     free_bytes = _check_disk_reserve(target.parent, minimum_free)
     temp_budget_mb = (free_bytes - minimum_free) // 1024**2
     if temp_budget_mb < 1:
@@ -58,22 +66,17 @@ def open_database(
             "At least 1MB must remain available above the configured disk reserve."
         )
 
-    if not read_only:
-        target.parent.mkdir(parents=True, exist_ok=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
     temp_dir = target.parent / "tmp" / "duckdb"
     temp_dir.mkdir(parents=True, exist_ok=True)
-
     connection = duckdb.connect(
         str(target),
-        read_only=read_only,
         config={
             "memory_limit": settings.duckdb_memory_limit,
             "threads": str(settings.duckdb_threads),
             "temp_directory": str(temp_dir),
         },
     )
-    # Set after connect: DuckDB's current Python client documents that this setting
-    # is not reliably enforced when supplied in connect(config=...).
     connection.execute(f"SET max_temp_directory_size = '{temp_budget_mb}MB'")
     return connection
 
