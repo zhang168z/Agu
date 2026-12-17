@@ -2,18 +2,18 @@
 
 ## Gate 0 — Bootstrap
 - [x] Create repository charter and architecture boundaries.
-- [ ] Add minimal API, settings, health endpoint, and tests.
-- [ ] Add CI and lint/type-check policy.
+- [x] Add minimal API, injectable settings, health endpoint, and starter tests.
+- [x] Add Windows/Linux Python CI matrix and lint/test steps (execution result still pending).
 - [ ] Verify Windows 10 runtime and disk layout.
 
 Exit criteria: a clean checkout can install dependencies, start the API, and pass tests without external market-data credentials.
 
 ## Gate 1 — Market-data foundation
-- [ ] Instrument master and exchange calendar.
-- [ ] Daily bars and corporate-action/adjustment-factor contracts.
+- [x] Define versioned instrument master and exchange-calendar table contracts.
+- [x] Define versioned daily-bar and adjustment-factor table contracts.
 - [ ] Provider adapter interface and source licensing register.
 - [ ] Incremental ingestion, checkpoints, idempotency, and data-quality report.
-- [ ] DuckDB/Parquet query path with bounded memory and disk usage.
+- [ ] Add Parquet query path; DuckDB initialization now has memory, thread, temp-file, and free-space controls.
 
 Exit criteria: a reproducible small sample import and incremental rerun pass validation without duplicate rows.
 
