@@ -1,0 +1,190 @@
+"""Resource-bounded DuckDB storage and versioned core data contracts."""
+
+from __future__ import annotations
+
+import math
+import shutil
+from pathlib import Path
+
+import duckdb
+
+from agu.config import Settings
+
+SCHEMA_VERSION = 1
+
+
+class InsufficientDiskSpaceError(RuntimeError):
+    """Raised before database creation when the configured free-space reserve is unmet."""
+
+
+def _existing_parent(path: Path) -> Path:
+    candidate = path
+    while not candidate.exists() and candidate != candidate.parent:
+        candidate = candidate.parent
+    return candidate
+
+
+def _check_disk_reserve(path: Path, minimum_free_bytes: int) -> int:
+    probe = _existing_parent(path)
+    free_bytes = shutil.disk_usage(probe).free
+    if free_bytes < minimum_free_bytes:
+        required_gb = minimum_free_bytes / 1024**3
+        free_gb = free_bytes / 1024**3
+        raise InsufficientDiskSpaceError(
+            f"Refusing database creation: {free_gb:.2f}GB free; "
+            f"configured reserve is {required_gb:.2f}GB."
+        )
+    return free_bytes
+
+
+def open_database(
+    settings: Settings,
+    database_path: Path | None = None,
+) -> duckdb.DuckDBPyConnection:
+    """Open the local analytical database after checking the disk safety reserve.
+
+    The check happens before creating the data directory, temp directory, or database file.
+    """
+    root = settings.data_dir
+    target = (database_path or root / "agu.duckdb").expanduser().resolve()
+    minimum_free = settings.min_free_disk_gb * 1024**3
+    free_bytes = _check_disk_reserve(target.parent, minimum_free)
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp_dir = root / "tmp" / "duckdb"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+
+    connection = duckdb.connect(
+        str(target),
+        config={
+            "memory_limit": settings.duckdb_memory_limit,
+            "threads": str(settings.duckdb_threads),
+            "temp_directory": str(temp_dir),
+        },
+    )
+    # Set after connect: DuckDB's current Python client documents that this setting
+    # is not reliably enforced when supplied in connect(config=...).
+    temp_budget = free_bytes - minimum_free
+    if temp_budget <= 0:
+        connection.close()
+        raise InsufficientDiskSpaceError("No disk space is available above the configured reserve.")
+    connection.execute(f"SET max_temp_directory_size = '{temp_budget}B'")
+    return connection
+
+
+_CORE_DDL = (
+    """
+    CREATE TABLE instrument_master (
+        instrument_id VARCHAR PRIMARY KEY,
+        symbol VARCHAR NOT NULL,
+        exchange VARCHAR NOT NULL,
+        name VARCHAR NOT NULL,
+        instrument_type VARCHAR NOT NULL,
+        list_date DATE,
+        delist_date DATE,
+        status VARCHAR NOT NULL,
+        source VARCHAR NOT NULL,
+        source_asof TIMESTAMP,
+        ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE trade_calendar (
+        exchange VARCHAR NOT NULL,
+        trade_date DATE NOT NULL,
+        is_open BOOLEAN NOT NULL,
+        previous_trade_date DATE,
+        source VARCHAR NOT NULL,
+        ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (exchange, trade_date)
+    )
+    """,
+    """
+    CREATE TABLE daily_bars (
+        instrument_id VARCHAR NOT NULL,
+        trade_date DATE NOT NULL,
+        open DECIMAL(20, 6) NOT NULL,
+        high DECIMAL(20, 6) NOT NULL,
+        low DECIMAL(20, 6) NOT NULL,
+        close DECIMAL(20, 6) NOT NULL,
+        volume BIGINT NOT NULL,
+        turnover DECIMAL(24, 4),
+        source VARCHAR NOT NULL,
+        source_asof TIMESTAMP,
+        ingest_batch_id VARCHAR,
+        ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (instrument_id, trade_date)
+    )
+    """,
+    """
+    CREATE TABLE adjustment_factors (
+        instrument_id VARCHAR NOT NULL,
+        trade_date DATE NOT NULL,
+        adj_factor DECIMAL(24, 12) NOT NULL,
+        source VARCHAR NOT NULL,
+        source_asof TIMESTAMP,
+        ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (instrument_id, trade_date)
+    )
+    """,
+    """
+    CREATE TABLE data_batches (
+        batch_id VARCHAR PRIMARY KEY,
+        dataset VARCHAR NOT NULL,
+        source VARCHAR NOT NULL,
+        status VARCHAR NOT NULL,
+        started_at TIMESTAMP NOT NULL,
+        finished_at TIMESTAMP,
+        row_count BIGINT,
+        content_hash VARCHAR,
+        details_json VARCHAR
+    )
+    """,
+)
+
+
+def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
+    """Apply the initial schema atomically and safely on repeated startup."""
+    connection.execute("BEGIN TRANSACTION")
+    try:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS agu_schema_migrations (
+                version INTEGER PRIMARY KEY,
+                applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        row = connection.execute(
+            "SELECT COALESCE(MAX(version), 0) FROM agu_schema_migrations"
+        ).fetchone()
+        current_version = int(row[0])
+        if current_version > SCHEMA_VERSION:
+            raise RuntimeError(
+                f"Database schema version {current_version} is newer than supported "
+                f"version {SCHEMA_VERSION}."
+            )
+        if current_version < 1:
+            for statement in _CORE_DDL:
+                connection.execute(statement)
+            connection.execute(
+                "INSERT INTO agu_schema_migrations (version) VALUES (?)", [SCHEMA_VERSION]
+            )
+        connection.execute("COMMIT")
+    except Exception:
+        connection.execute("ROLLBACK")
+        raise
+
+
+def initialize_database(
+    settings: Settings,
+    database_path: Path | None = None,
+) -> duckdb.DuckDBPyConnection:
+    """Open the database and ensure the current schema is installed."""
+    connection = open_database(settings, database_path)
+    try:
+        initialize_schema(connection)
+    except Exception:
+        connection.close()
+        raise
+    return connection
