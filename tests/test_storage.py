@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import duckdb
 import pytest
 
 from agu.config import Settings
@@ -64,7 +65,7 @@ def test_database_rejects_duplicate_daily_bar_key(tmp_path: Path) -> None:
             """,
             row,
         )
-        with pytest.raises(Exception):
+        with pytest.raises(duckdb.ConstraintException):
             connection.execute(
                 """
                 INSERT INTO daily_bars
