@@ -26,7 +26,7 @@ The initial deployment target is Windows 10 x64 on a modest 4-core / 16-GB-RAM c
 - **Research orchestration:** explicit, auditable workflow steps; model providers are adapters, not sources of truth.
 - **Testing:** unit tests, data-contract tests, point-in-time tests, deterministic backtest fixtures, and end-to-end smoke tests.
 
-The initial architecture is modular and local-first. A component is added only when it has a clear responsibility and testable contract. DuckDB creation checks the configured free-space reserve before creating storage paths; memory, worker threads, and temporary-file growth are bounded. The first schema version defines instrument master, trading calendar, daily bars, adjustment factors, and ingestion-batch provenance. No market data is bundled or downloaded by the bootstrap.
+The initial architecture is modular and local-first. A component is added only when it has a clear responsibility and testable contract. DuckDB creation checks the configured free-space reserve before creating storage paths; memory, worker threads, and temporary-file growth are bounded. The first schema version defines instrument master, trading calendar, daily bars, adjustment factors, and ingestion-batch provenance. Daily-bar ingestion is transactional, bounded by chunk size, idempotent by instrument/date key, rejects invalid OHLC values, and prevents older source snapshots from overwriting newer ones. No market data is bundled or downloaded by the bootstrap.
 
 ## MVP delivery sequence
 
