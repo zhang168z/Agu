@@ -10,7 +10,6 @@ from pydantic import BaseModel
 
 from agu.config import Settings
 from agu.index_regime import calculate_index_regime
-from agu.sector_data import SectorMembership, import_sector_memberships
 from agu.market_breadth import calculate_market_breadth
 from agu.storage import open_database
 
