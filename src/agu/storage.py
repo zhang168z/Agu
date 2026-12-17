@@ -40,6 +40,8 @@ def _check_disk_reserve(path: Path, minimum_free_bytes: int) -> int:
 def open_database(
     settings: Settings,
     database_path: Path | None = None,
+    *,
+    read_only: bool = False,
 ) -> duckdb.DuckDBPyConnection:
     """Open the local analytical database after checking the disk safety reserve.
 
@@ -47,6 +49,8 @@ def open_database(
     """
     target = (database_path or root / "agu.duckdb").expanduser().resolve()
     minimum_free = settings.min_free_disk_gb * 1024**3
+    if read_only and not target.is_file():
+        raise FileNotFoundError(f"Database does not exist: {target}")
     free_bytes = _check_disk_reserve(target.parent, minimum_free)
     temp_budget_mb = (free_bytes - minimum_free) // 1024**2
     if temp_budget_mb < 1:
@@ -54,12 +58,14 @@ def open_database(
             "At least 1MB must remain available above the configured disk reserve."
         )
 
-    target.parent.mkdir(parents=True, exist_ok=True)
+    if not read_only:
+        target.parent.mkdir(parents=True, exist_ok=True)
     temp_dir = target.parent / "tmp" / "duckdb"
     temp_dir.mkdir(parents=True, exist_ok=True)
 
     connection = duckdb.connect(
         str(target),
+        read_only=read_only,
         config={
             "memory_limit": settings.duckdb_memory_limit,
             "threads": str(settings.duckdb_threads),

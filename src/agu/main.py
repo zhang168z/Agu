@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from pydantic import BaseModel
 
+from agu.api.market_data import build_market_data_router
 from agu.api.system import build_system_router
 from agu.config import Settings
 
@@ -50,6 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     app.include_router(build_system_router(runtime_settings))
+    app.include_router(build_market_data_router(runtime_settings))
     return app
 
 

@@ -1,0 +1,66 @@
+from datetime import datetime
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from agu.config import Settings
+from agu.ingestion import DailyBar, ingest_daily_bars
+from agu.main import create_app
+from agu.storage import initialize_database
+
+
+def make_settings(data_dir: Path) -> Settings:
+    return Settings(
+        data_dir=data_dir,
+        log_level="INFO",
+        max_workers=1,
+        duckdb_memory_limit="512MB",
+        duckdb_threads=1,
+        min_free_disk_gb=1,
+    )
+
+
+def test_market_data_api_requires_initialized_storage(tmp_path: Path) -> None:
+    client = TestClient(create_app(make_settings(tmp_path / "missing")))
+    response = client.get("/api/v1/market-data/summary")
+    assert response.status_code == 409
+
+
+def test_market_data_summary_and_daily_bars_are_read_only_queries(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path / "data")
+    connection = initialize_database(settings)
+    try:
+        ingest_daily_bars(
+            connection,
+            [
+                DailyBar(
+                    instrument_id="600000.SH",
+                    trade_date="2026-12-16",
+                    open="10",
+                    high="11",
+                    low="9",
+                    close="10.5",
+                    volume=1000,
+                    turnover="10500",
+                    source_asof=datetime.fromisoformat("2026-12-17T08:00:00+00:00"),
+                )
+            ],
+            source="fixture",
+            batch_id="market-api-fixture",
+        )
+    finally:
+        connection.close()
+
+    client = TestClient(create_app(settings))
+    summary = client.get("/api/v1/market-data/summary")
+    assert summary.status_code == 200
+    assert summary.json()["row_counts"]["daily_bars"] == 1
+    assert summary.json()["daily_bars_start"] == "2026-12-16"
+
+    bars = client.get(
+        "/api/v1/market-data/daily-bars",
+        params={"instrument_id": "600000.SH", "limit": 10},
+    )
+    assert bars.status_code == 200
+    assert bars.json()["count"] == 1
+    assert bars.json()["items"][0]["close"] == "10.500000"
