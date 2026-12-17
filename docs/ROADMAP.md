@@ -11,8 +11,8 @@ Exit criteria: a clean checkout can install dependencies, start the API, and pas
 ## Gate 1 — Market-data foundation
 - [x] Define versioned instrument master and exchange-calendar table contracts.
 - [x] Define versioned daily-bar and adjustment-factor table contracts.
-- [ ] Provider adapter interface and source licensing register.
-- [ ] Incremental ingestion, checkpoints, idempotency, and data-quality report.
+- [x] Define provider adapter protocol and source licensing register (no provider enabled pending terms review).
+- [ ] Add provider-specific incremental checkpoints and full data-quality report; transactional chunked daily-bar ingestion, duplicate-key upsert, batch provenance, and OHLC validation are implemented.
 - [ ] Add Parquet query path; DuckDB initialization now has memory, thread, temp-file, and free-space controls.
 
 Exit criteria: a reproducible small sample import and incremental rerun pass validation without duplicate rows.
