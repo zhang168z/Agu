@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-from agu.config import settings
+from agu.config import Settings
 
 
 class HealthResponse(BaseModel):
@@ -27,7 +27,8 @@ def _existing_parent(path: Path) -> Path:
     return candidate
 
 
-def create_app() -> FastAPI:
+def create_app(settings: Settings | None = None) -> FastAPI:
+    runtime_settings = settings or Settings.from_env()
     app = FastAPI(
         title="Agu API",
         version="0.1.0",
@@ -36,15 +37,15 @@ def create_app() -> FastAPI:
 
     @app.get("/healthz", response_model=HealthResponse, tags=["system"])
     def healthz() -> HealthResponse:
-        probe_path = _existing_parent(settings.data_dir)
+        probe_path = _existing_parent(runtime_settings.data_dir)
         free_bytes = shutil.disk_usage(probe_path).free if probe_path.exists() else None
         return HealthResponse(
             status="ok",
             app="agu",
-            data_dir=str(settings.data_dir),
-            data_dir_exists=settings.data_dir.exists(),
+            data_dir=str(runtime_settings.data_dir),
+            data_dir_exists=runtime_settings.data_dir.exists(),
             free_disk_bytes=free_bytes,
-            min_free_disk_bytes=settings.min_free_disk_gb * 1024**3,
+            min_free_disk_bytes=runtime_settings.min_free_disk_gb * 1024**3,
         )
 
     return app
