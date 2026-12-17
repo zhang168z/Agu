@@ -122,7 +122,7 @@ ON CONFLICT (instrument_id, trade_date) DO UPDATE SET
     source = excluded.source,
     source_asof = excluded.source_asof,
     ingest_batch_id = excluded.ingest_batch_id,
-    ingested_at = CURRENT_TIMESTAMP
+    ingested_at = now()
 WHERE daily_bars.source_asof IS NULL
    OR (excluded.source_asof IS NOT NULL AND excluded.source_asof >= daily_bars.source_asof
 )
