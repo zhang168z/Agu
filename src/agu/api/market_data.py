@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from agu.config import Settings
+from agu.index_regime import calculate_index_regime
 from agu.market_breadth import calculate_market_breadth
 from agu.storage import open_database
 
@@ -45,6 +46,22 @@ class DailyBarsResponse(BaseModel):
     items: list[DailyBarItem]
     count: int
     limit: int
+
+
+class IndexRegimeResponse(BaseModel):
+    index_id: str
+    requested_trade_date: date
+    asof: datetime
+    latest_trade_date: date | None
+    observed_bars: int
+    latest_close: float | None
+    return_5d_pct: float | None
+    return_20d_pct: float | None
+    sma20: float | None
+    sma60: float | None
+    annualized_volatility_20d_pct: float | None
+    max_drawdown_60d_pct: float | None
+    trend_signal: str
 
 
 class IndexBarItem(BaseModel):
@@ -159,6 +176,24 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 for row in rows
             ]
             return DailyBarsResponse(items=items, count=len(items), limit=limit)
+        finally:
+            connection.close()
+
+    @router.get("/indices/regime", response_model=IndexRegimeResponse)
+    def index_regime(index_id: str, trade_date: date, asof: datetime) -> IndexRegimeResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(status_code=422, detail="asof must include a timezone offset")
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
+        try:
+            result = calculate_index_regime(connection, index_id, trade_date, asof=asof)
+            values = {
+                field: getattr(result, field)
+                for field in IndexRegimeResponse.model_fields
+            }
+            return IndexRegimeResponse(**values)
         finally:
             connection.close()
 
