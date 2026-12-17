@@ -245,7 +245,8 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 LEFT JOIN performance p ON p.sector_id=s.sector_id
                 WHERE s.source_asof IS NOT NULL AND s.source_asof <= ?
                 ORDER BY CASE WHEN p.close_5d_ago IS NULL THEN 1 ELSE 0 END,
-                         (p.latest_close / NULLIF(p.close_5d_ago, 0) - 1) DESC NULLS LAST
+                         (p.latest_close / NULLIF(p.close_5d_ago, 0) - 1) DESC NULLS LAST,
+                         s.sector_id
                 LIMIT ?
                 """,
                 [trade_date, cutoff, trade_date, trade_date, cutoff, cutoff, limit],

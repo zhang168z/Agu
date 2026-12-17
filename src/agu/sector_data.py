@@ -63,7 +63,12 @@ def _sector(row: Sector):
     values = (row.sector_id, row.sector_name, row.sector_type)
     if any(not value.strip() for value in values):
         raise ValueError("sector fields cannot be empty")
-    return row.sector_id.strip(), row.sector_name.strip(), row.sector_type.strip(), _timestamp(row.source_asof)
+    return (
+        row.sector_id.strip(),
+        row.sector_name.strip(),
+        row.sector_type.strip(),
+        _timestamp(row.source_asof),
+    )
 
 
 def _membership(row: SectorMembership):
@@ -80,7 +85,11 @@ def _membership(row: SectorMembership):
 def _bar(row: SectorBar):
     if not row.sector_id.strip():
         raise ValueError("sector_id cannot be empty")
-    trade_date = date.fromisoformat(row.trade_date) if isinstance(row.trade_date, str) else row.trade_date
+    trade_date = (
+        date.fromisoformat(row.trade_date)
+        if isinstance(row.trade_date, str)
+        else row.trade_date
+    )
     if isinstance(trade_date, datetime) or not isinstance(trade_date, date):
         raise ValueError("trade_date must be a date or ISO date string")
     open_price = _decimal(row.open, "open")

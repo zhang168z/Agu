@@ -54,7 +54,7 @@ def test_sector_rotation_uses_point_in_time_bars_and_effective_membership(tmp_pa
         )
         import_sector_bars(
             db,
-            [SectorBar("TECH", date(2026, 11, 22), 500, 501, 499, 500, 1, "1",
+            [SectorBar("TECH", date(2026, 11, 21), 500, 501, 499, 500, 1, "1",
                        datetime(2026, 12, 17, 18, tzinfo=UTC))],
             source="fixture",
             batch_id="future-sector-bar",
@@ -71,6 +71,8 @@ def test_sector_rotation_uses_point_in_time_bars_and_effective_membership(tmp_pa
     assert [item["sector_id"] for item in items] == ["TECH", "BANK"]
     assert items[0]["return_5d_pct"] > items[1]["return_5d_pct"]
     assert items[1]["member_count"] == 2
+    assert items[0]["latest_trade_date"] == "2026-11-20"
+    assert items[0]["latest_close"] != "500.000000"
 
 
 def test_sector_membership_rejects_invalid_effective_range(tmp_path: Path):
