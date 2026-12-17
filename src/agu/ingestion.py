@@ -1,0 +1,200 @@
+"""Bounded, transactional and idempotent ingestion of normalized daily bars."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+import duckdb
+
+
+@dataclass(frozen=True, slots=True)
+class DailyBar:
+    instrument_id: str
+    trade_date: date | str
+    open: Decimal | str | int | float
+    high: Decimal | str | int | float
+    low: Decimal | str | int | float
+    close: Decimal | str | int | float
+    volume: int | str
+    turnover: Decimal | str | int | float | None = None
+    source_asof: datetime | str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class IngestionResult:
+    batch_id: str
+    rows_processed: int
+    batch_size: int
+
+
+def _decimal(value: Any, field: str, *, optional: bool = False) -> Decimal | None:
+    if value is None and optional:
+        return None
+    try:
+        result = Decimal(str(value))
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError(f"{field} must be a valid decimal value") from exc
+    if not result.is_finite():
+        raise ValueError(f"{field} must be finite")
+    return result
+
+
+def _source_timestamp(value: datetime | str | None) -> datetime | None:
+    if value is None:
+        return None
+    parsed = datetime.fromisoformat(value) if isinstance(value, str) else value
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
+def _normalize_bar(bar: DailyBar, source: str, batch_id: str) -> tuple[Any, ...]:
+    instrument_id = bar.instrument_id.strip()
+    if not instrument_id:
+        raise ValueError("instrument_id cannot be empty")
+    trade_date = date.fromisoformat(bar.trade_date) if isinstance(bar.trade_date, str) else bar.trade_date
+    if not isinstance(trade_date, date):
+        raise ValueError("trade_date must be a date or ISO date string")
+
+    open_price = _decimal(bar.open, "open")
+    high_price = _decimal(bar.high, "high")
+    low_price = _decimal(bar.low, "low")
+    close_price = _decimal(bar.close, "close")
+    turnover = _decimal(bar.turnover, "turnover", optional=True)
+    assert open_price is not None
+    assert high_price is not None
+    assert low_price is not None
+    assert close_price is not None
+
+    if min(open_price, high_price, low_price, close_price) <= 0:
+        raise ValueError("OHLC prices must be positive")
+    if high_price < max(open_price, close_price, low_price):
+        raise ValueError("high must be >= open, close, and low")
+    if low_price > min(open_price, close_price, high_price):
+        raise ValueError("low must be <= open, close, and high")
+    if turnover is not None and turnover < 0:
+        raise ValueError("turnover cannot be negative")
+    if isinstance(bar.volume, bool):
+        raise ValueError("volume must be a non-negative integer")
+    try:
+        volume = int(bar.volume)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("volume must be a non-negative integer") from exc
+    if str(volume) != str(bar.volume).strip() or volume < 0:
+        raise ValueError("volume must be a non-negative integer")
+
+    return (
+        instrument_id,
+        trade_date,
+        open_price,
+        high_price,
+        low_price,
+        close_price,
+        volume,
+        turnover,
+        source,
+        _source_timestamp(bar.source_asof),
+        batch_id,
+    )
+
+
+_UPSERT_DAILY_BAR = """
+INSERT INTO daily_bars (
+    instrument_id, trade_date, open, high, low, close, volume, turnover,
+    source, source_asof, ingest_batch_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (instrument_id, trade_date) DO UPDATE SET
+    open = excluded.open,
+    high = excluded.high,
+    low = excluded.low,
+    close = excluded.close,
+    volume = excluded.volume,
+    turnover = excluded.turnover,
+    source = excluded.source,
+    source_asof = excluded.source_asof,
+    ingest_batch_id = excluded.ingest_batch_id,
+    ingested_at = CURRENT_TIMESTAMP
+WHERE daily_bars.source_asof IS NULL
+   OR (excluded.source_asof IS NOT NULL AND excluded.source_asof >= daily_bars.source_asof
+)
+"""
+
+
+def ingest_daily_bars(
+    connection: duckdb.DuckDBPyConnection,
+    rows: Iterable[DailyBar],
+    *,
+    source: str,
+    batch_id: str,
+    batch_size: int = 5_000,
+) -> IngestionResult:
+    """Ingest rows in bounded chunks; the complete batch commits or rolls back atomically."""
+    if not source.strip():
+        raise ValueError("source cannot be empty")
+    if not batch_id.strip():
+        raise ValueError("batch_id cannot be empty")
+    if batch_size < 1 or batch_size > 50_000:
+        raise ValueError("batch_size must be between 1 and 50000")
+
+    started_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    processed = 0
+    connection.execute("BEGIN TRANSACTION")
+    try:
+        existing = connection.execute(
+            "SELECT 1 FROM data_batches WHERE batch_id = ?", [batch_id]
+        ).fetchone()
+        if existing is not None:
+            raise ValueError(f"batch_id already exists: {batch_id}")
+        connection.execute(
+            """
+            INSERT INTO data_batches (batch_id, dataset, source, status, started_at)
+            VALUES (?, 'daily_bars', ?, 'running', ?)
+            """,
+            [batch_id, source, started_at],
+        )
+
+        chunk: dict[tuple[str, date], tuple[Any, ...]] = {}
+        for bar in rows:
+            normalized = _normalize_bar(bar, source, batch_id)
+            key = (normalized[0], normalized[1])
+            chunk[key] = normalized
+            if len(chunk) >= batch_size:
+                connection.executemany(_UPSERT_DAILY_BAR, list(chunk.values()))
+                processed += len(chunk)
+                chunk.clear()
+
+        if chunk:
+            connection.executemany(_UPSERT_DAILY_BAR, list(chunk.values()))
+            processed += len(chunk)
+        if processed == 0:
+            raise ValueError("daily-bar batch is empty")
+
+        connection.execute(
+            """
+            UPDATE data_batches
+            SET status = 'succeeded', finished_at = CURRENT_TIMESTAMP, row_count = ?
+            WHERE batch_id = ?
+            """,
+            [processed, batch_id],
+        )
+        connection.execute("COMMIT")
+        return IngestionResult(batch_id=batch_id, rows_processed=processed, batch_size=batch_size)
+    except Exception as exc:
+        connection.execute("ROLLBACK")
+        try:
+            connection.execute(
+                """
+                INSERT INTO data_batches
+                (batch_id, dataset, source, status, started_at, finished_at, row_count, details_json)
+                VALUES (?, 'daily_bars', ?, 'failed', ?, CURRENT_TIMESTAMP, 0, ?)
+                """,
+                [batch_id, source, started_at, json.dumps({"error": str(exc)[:1000]}, ensure_ascii=False)],
+            )
+        except duckdb.ConstraintException:
+            pass
+        raise
