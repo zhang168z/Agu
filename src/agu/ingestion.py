@@ -196,7 +196,8 @@ def ingest_daily_bars(
             connection.execute(
                 """
                 INSERT INTO data_batches
-                (batch_id, dataset, source, status, started_at, finished_at, row_count,\n                 details_json)
+                (batch_id, dataset, source, status, started_at, finished_at, row_count,
+                 details_json)
                 VALUES (?, 'daily_bars', ?, 'failed', ?, CURRENT_TIMESTAMP, 0, ?)
                 """,
                 [
