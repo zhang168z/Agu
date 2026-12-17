@@ -7,11 +7,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
-from typing import TypeVar
-
 import duckdb
-
-T = TypeVar("T")
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +63,9 @@ def _factor(value: Decimal | str | int | float) -> Decimal:
 
 
 def _validate_instrument(row: Instrument) -> tuple[object, ...]:
-    required = (row.instrument_id, row.symbol, row.exchange, row.name, row.instrument_type, row.status)
+    required = (
+        row.instrument_id, row.symbol, row.exchange, row.name, row.instrument_type, row.status
+    )
     if any(not value.strip() for value in required):
         raise ValueError("instrument fields cannot be empty")
     if row.list_date and row.delist_date and row.list_date > row.delist_date:
@@ -79,7 +77,7 @@ def _validate_instrument(row: Instrument) -> tuple[object, ...]:
     )
 
 
-def _import_batch(
+def _import_batch[T](
     connection: duckdb.DuckDBPyConnection,
     rows: Iterable[T],
     *,
@@ -152,7 +150,10 @@ def _calendar_values(row: TradingSession) -> tuple[object, ...]:
 def _adjustment_values(row: AdjustmentFactor) -> tuple[object, ...]:
     if not row.instrument_id.strip():
         raise ValueError("instrument_id cannot be empty")
-    return (row.instrument_id.strip(), row.trade_date, _factor(row.adj_factor), _timestamp(row.source_asof))
+    return (
+        row.instrument_id.strip(), row.trade_date, _factor(row.adj_factor),
+        _timestamp(row.source_asof),
+    )
 
 
 def import_instruments(connection, rows, *, source, batch_id, batch_size=5_000):
@@ -166,8 +167,8 @@ def import_instruments(connection, rows, *, source, batch_id, batch_size=5_000):
           delist_date=excluded.delist_date, status=excluded.status,
           source_asof=excluded.source_asof, source=excluded.source
         WHERE instrument_master.source_asof IS NULL OR
-          (excluded.source_asof IS NOT NULL AND excluded.source_asof >= instrument_master.source_asof
-           AND excluded.source_asof IS NOT NULL)
+          (excluded.source_asof IS NOT NULL AND
+           excluded.source_asof >= instrument_master.source_asof)
     """
     return _import_batch(connection, rows, source=source, batch_id=batch_id,
         dataset="instrument_master", batch_size=batch_size, normalize=_validate_instrument, sql=sql)
@@ -175,9 +176,13 @@ def import_instruments(connection, rows, *, source, batch_id, batch_size=5_000):
 
 def import_trading_calendar(connection, rows, *, source, batch_id, batch_size=5_000):
     sql = """
-        INSERT INTO trade_calendar (exchange,trade_date,is_open,previous_trade_date,source)
-        VALUES (?,?,?,?,?) ON CONFLICT(exchange,trade_date) DO UPDATE SET
-        is_open=excluded.is_open, previous_trade_date=excluded.previous_trade_date, source=excluded.source
+        INSERT INTO trade_calendar
+        (exchange, trade_date, is_open, previous_trade_date, source)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(exchange, trade_date) DO UPDATE SET
+          is_open=excluded.is_open,
+          previous_trade_date=excluded.previous_trade_date,
+          source=excluded.source
     """
     return _import_batch(connection, rows, source=source, batch_id=batch_id,
         dataset="trade_calendar", batch_size=batch_size, normalize=_calendar_values, sql=sql)
@@ -188,7 +193,9 @@ def import_adjustment_factors(connection, rows, *, source, batch_id, batch_size=
         INSERT INTO adjustment_factors
         (instrument_id,trade_date,adj_factor,source_asof,source)
         VALUES (?,?,?,?,?) ON CONFLICT(instrument_id,trade_date) DO UPDATE SET
-        adj_factor=excluded.adj_factor, source_asof=excluded.source_asof, source=excluded.source
+        adj_factor=excluded.adj_factor,
+        source_asof=excluded.source_asof,
+        source=excluded.source
         WHERE adjustment_factors.source_asof IS NULL OR
         (excluded.source_asof IS NOT NULL AND excluded.source_asof >= adjustment_factors.source_asof)
     """

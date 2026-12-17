@@ -39,8 +39,13 @@ def daily_bar_quality_report(connection: duckdb.DuckDBPyConnection) -> QualityRe
     checks = (
         ("positive_ohlc", "OHLC values must be positive",
          "SELECT COUNT(*) FROM daily_bars WHERE least(open,high,low,close) <= 0"),
-        ("ohlc_order", "High/low must contain open and close",
-         "SELECT COUNT(*) FROM daily_bars WHERE high < greatest(open,close,low) OR low > least(open,close,high)"),
+        (
+            "ohlc_order",
+            "High/low must contain open and close",
+            """SELECT COUNT(*) FROM daily_bars
+               WHERE high < greatest(open, close, low)
+                  OR low > least(open, close, high)""",
+        ),
         ("nonnegative_volume", "Volume must not be negative",
          "SELECT COUNT(*) FROM daily_bars WHERE volume < 0"),
         ("source_present", "Every row must identify its source",

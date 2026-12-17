@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
@@ -19,7 +19,7 @@ def test_reference_imports_are_idempotent_and_version_aware(tmp_path):
     db = connection(tmp_path)
     try:
         newer = Instrument("600000.SH", "600000", "SH", "浦发银行", "stock", "active",
-                           datetime(2026, 12, 17, tzinfo=timezone.utc))
+                           datetime(2026, 12, 17, tzinfo=UTC))
         older = Instrument("600000.SH", "600000", "SH", "旧名称", "stock", "active",
                            datetime(2026, 12, 16, tzinfo=timezone.utc))
         import_instruments(db, [newer], source="fixture", batch_id="i1", batch_size=1)
@@ -27,9 +27,15 @@ def test_reference_imports_are_idempotent_and_version_aware(tmp_path):
         assert db.execute("SELECT name FROM instrument_master").fetchone()[0] == "浦发银行"
         import_trading_calendar(db, [TradingSession("SSE", date(2026, 12, 17), True)],
                                 source="fixture", batch_id="c1")
-        import_adjustment_factors(db, [AdjustmentFactor("600000.SH", date(2026, 12, 17), "1.25")],
-                                  source="fixture", batch_id="a1")
-        assert db.execute("SELECT COUNT(*) FROM trade_calendar").fetchone()[0] == 1
+        import_adjustment_factors(
+            db,
+            [AdjustmentFactor("600000.SH", date(2026, 12, 17), "1.25")],
+            source="fixture",
+            batch_id="a1",
+        )
+        assert db.execute(
+            "SELECT COUNT(*) FROM trade_calendar"
+        ).fetchone()[0] == 1
         assert str(db.execute("SELECT adj_factor FROM adjustment_factors").fetchone()[0]) == "1.250000000000"
     finally:
         db.close()
@@ -43,7 +49,10 @@ def test_invalid_adjustment_factor_rolls_back_and_records_failure(tmp_path):
                 db, [AdjustmentFactor("600000.SH", date(2026, 12, 17), 0)],
                 source="fixture", batch_id="bad",
             )
-        assert db.execute("SELECT status FROM data_batches WHERE batch_id='bad'").fetchone()[0] == "failed"
+        status = db.execute(
+            "SELECT status FROM data_batches WHERE batch_id='bad'"
+        ).fetchone()[0]
+        assert status == "failed"
     finally:
         db.close()
 
