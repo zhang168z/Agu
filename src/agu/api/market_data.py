@@ -47,6 +47,33 @@ class DailyBarsResponse(BaseModel):
     limit: int
 
 
+class IndexBarItem(BaseModel):
+    index_id: str
+    trade_date: date
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: int
+    turnover: Decimal | None
+    source: str
+    source_asof: datetime | None
+
+
+class IndexBarsResponse(BaseModel):
+    items: list[IndexBarItem]
+    count: int
+
+
+class MarketActivityResponse(BaseModel):
+    trade_date: date
+    asof: datetime
+    observed_instruments: int
+    turnover_coverage_count: int
+    turnover_coverage_pct: float | None
+    total_turnover: Decimal | None
+
+
 class MarketBreadthResponse(BaseModel):
     trade_date: date
     asof: datetime
@@ -132,6 +159,85 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 for row in rows
             ]
             return DailyBarsResponse(items=items, count=len(items), limit=limit)
+        finally:
+            connection.close()
+
+    @router.get("/indices/daily-bars", response_model=IndexBarsResponse)
+    def query_index_bars(
+        index_id: str,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        limit: int = Query(default=500, ge=1, le=2_000),
+    ) -> IndexBarsResponse:
+        if not index_id.strip():
+            raise HTTPException(status_code=422, detail="index_id cannot be empty")
+        if start_date is not None and end_date is not None and start_date > end_date:
+            raise HTTPException(status_code=422, detail="start_date must not be after end_date")
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
+        try:
+            sql = """
+                SELECT index_id,trade_date,open,high,low,close,volume,turnover,
+                       source,source_asof
+                FROM index_daily_bars WHERE index_id=?
+            """
+            params: list[object] = [index_id]
+            if start_date is not None:
+                sql += " AND trade_date >= ?"
+                params.append(start_date)
+            if end_date is not None:
+                sql += " AND trade_date <= ?"
+                params.append(end_date)
+            sql += " ORDER BY trade_date DESC LIMIT ?"
+            params.append(limit)
+            rows = connection.execute(sql, params).fetchall()
+            items = [
+                IndexBarItem(
+                    index_id=row[0], trade_date=row[1], open=row[2], high=row[3],
+                    low=row[4], close=row[5], volume=row[6], turnover=row[7],
+                    source=row[8], source_asof=row[9],
+                )
+                for row in rows
+            ]
+            return IndexBarsResponse(items=items, count=len(items))
+        finally:
+            connection.close()
+
+    @router.get("/activity", response_model=MarketActivityResponse)
+    def market_activity(trade_date: date, asof: datetime) -> MarketActivityResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(status_code=422, detail="asof must include a timezone offset")
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
+        try:
+            cutoff = asof.astimezone(__import__("datetime").UTC).replace(tzinfo=None)
+            row = connection.execute(
+                """
+                SELECT COUNT(*) AS observed,
+                       COUNT(turnover) AS turnover_count,
+                       SUM(turnover) AS total_turnover
+                FROM daily_bars b
+                JOIN instrument_master i ON i.instrument_id=b.instrument_id
+                JOIN trade_calendar c
+                  ON c.exchange=i.exchange AND c.trade_date=b.trade_date
+                WHERE b.trade_date=? AND c.is_open
+                  AND b.source_asof IS NOT NULL AND b.source_asof<=?
+                """,
+                [trade_date, cutoff],
+            ).fetchone()
+            observed, coverage, total = int(row[0]), int(row[1]), row[2]
+            return MarketActivityResponse(
+                trade_date=trade_date,
+                asof=cutoff,
+                observed_instruments=observed,
+                turnover_coverage_count=coverage,
+                turnover_coverage_pct=(coverage / observed * 100) if observed else None,
+                total_turnover=total,
+            )
         finally:
             connection.close()
 

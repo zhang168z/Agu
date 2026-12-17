@@ -21,8 +21,9 @@ Gate 1 automated exit criteria are met on CI; provider licensing review and targ
 
 ## Gate 2 — Market overview
 - [x] Add point-in-time advance/decline breadth calculation and read-only API.
-- [ ] Add index and breadth overview with index data contracts.
-- [ ] Add turnover, limit-up/down and market activity metrics.
+- [x] Add versioned index daily-bar storage/import contract and bounded read API.
+- [x] Add point-in-time turnover activity with explicit coverage ratio.
+- [ ] Add limit-up/down, market activity beyond turnover, and breadth coverage metrics.
 - [ ] Add market regime and daily review with source timestamps.
 
 Breadth uses only bars with a non-null source timestamp available at the requested cutoff. The observed count is not a full historical-universe coverage denominator: suspended instruments and missing historical membership are not inferred.
