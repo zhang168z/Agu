@@ -57,8 +57,12 @@ def _normalize_bar(bar: DailyBar, source: str, batch_id: str) -> tuple[Any, ...]
     instrument_id = bar.instrument_id.strip()
     if not instrument_id:
         raise ValueError("instrument_id cannot be empty")
-    trade_date = date.fromisoformat(bar.trade_date) if isinstance(bar.trade_date, str) else bar.trade_date
-    if not isinstance(trade_date, date):
+    trade_date = (
+        date.fromisoformat(bar.trade_date)
+        if isinstance(bar.trade_date, str)
+        else bar.trade_date
+    )
+    if type(trade_date) is not date:
         raise ValueError("trade_date must be a date or ISO date string")
 
     open_price = _decimal(bar.open, "open")
@@ -134,9 +138,11 @@ def ingest_daily_bars(
     batch_size: int = 5_000,
 ) -> IngestionResult:
     """Ingest rows in bounded chunks; the complete batch commits or rolls back atomically."""
-    if not source.strip():
+    source = source.strip()
+    batch_id = batch_id.strip()
+    if not source:
         raise ValueError("source cannot be empty")
-    if not batch_id.strip():
+    if not batch_id:
         raise ValueError("batch_id cannot be empty")
     if batch_size < 1 or batch_size > 50_000:
         raise ValueError("batch_size must be between 1 and 50000")
@@ -193,7 +199,12 @@ def ingest_daily_bars(
                 (batch_id, dataset, source, status, started_at, finished_at, row_count, details_json)
                 VALUES (?, 'daily_bars', ?, 'failed', ?, CURRENT_TIMESTAMP, 0, ?)
                 """,
-                [batch_id, source, started_at, json.dumps({"error": str(exc)[:1000]}, ensure_ascii=False)],
+                [
+                    batch_id,
+                    source,
+                    started_at,
+                    json.dumps({"error": str(exc)[:1000]}, ensure_ascii=False),
+                ],
             )
         except duckdb.ConstraintException:
             pass
