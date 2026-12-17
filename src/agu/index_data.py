@@ -50,7 +50,7 @@ def _normalize(row: IndexBar, source: str):
     turnover = _number(row.turnover, "turnover", optional=True)
     if min(open_price, high_price, low_price, close_price) <= 0:
         raise ValueError("OHLC prices must be positive")
-    if high_price < max(open_price, high_price * 0 + close_price, low_price):
+    if high_price < max(open_price, close_price, low_price):
         raise ValueError("high must be >= open, close, and low")
     if low_price > min(open_price, close_price, high_price):
         raise ValueError("low must be <= open, close, and high")

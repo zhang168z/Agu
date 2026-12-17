@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from fastapi import APIRouter, HTTPException, Query
@@ -214,7 +214,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
         except FileNotFoundError as exc:
             raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
         try:
-            cutoff = asof.astimezone(__import__("datetime").UTC).replace(tzinfo=None)
+            cutoff = asof.astimezone(UTC).replace(tzinfo=None)
             row = connection.execute(
                 """
                 SELECT COUNT(*) AS observed,
