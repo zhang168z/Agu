@@ -50,7 +50,7 @@ def test_database_initializes_core_contracts_and_is_idempotent(tmp_path: Path) -
         initialize_schema(connection)
         assert connection.execute(
             "SELECT COUNT(*) FROM agu_schema_migrations"
-        ).fetchone()[0] == 2
+        ).fetchone()[0] == 3
     finally:
         connection.close()
 
