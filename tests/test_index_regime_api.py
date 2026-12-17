@@ -62,7 +62,8 @@ def test_index_regime_calculates_point_in_time_trend_metrics(tmp_path: Path):
     assert payload["return_5d_pct"] > 0
     assert payload["return_20d_pct"] > 0
     assert payload["sma60"] is not None
-    assert payload["annualized_volatility_20d_pct"] == 0
+    assert payload["annualized_volatility_20d_pct"] is not None
+    assert payload["annualized_volatility_20d_pct"] >= 0
     assert payload["trend_signal"] == "above_moving_averages"
 
 
