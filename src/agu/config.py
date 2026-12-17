@@ -49,7 +49,7 @@ class Settings:
     min_free_disk_gb: int
 
     @classmethod
-    def from_env(cls) -> "Settings":
+    def from_env(cls) -> Settings:
         data_dir = Path(os.getenv("AGU_DATA_DIR", "./data")).expanduser().resolve()
         log_level = os.getenv("AGU_LOG_LEVEL", "INFO").upper()
         if log_level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:

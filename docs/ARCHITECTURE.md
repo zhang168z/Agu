@@ -25,11 +25,9 @@ FastAPI application
 
 ## Storage responsibilities
 
-- **Parquet:** canonical normalized historical market datasets, partitioned by dataset and market date where practical. Avoid duplicating full datasets for each adjustment mode.
+- **Parquet:** canonical normalized historical market datasets, partitioned by dataset and market date where practical. The initial archive helper writes bounded date-range files with Zstandard compression; it does not materialize a full-market copy.
 - **DuckDB:** analytical query engine over Parquet and compact local tables. Configure memory limit, temp directory, and thread count explicitly.
 - **SQLite:** application metadata, ingestion checkpoints, research run manifests, strategy versions, and user preferences. Do not use it as a high-volume tick store.
-
-Raw source responses and normalized datasets must remain distinguishable. Each ingestion batch records provider, retrieval timestamp, market date range, schema version, row counts, validation results, and hashes where practical.
 
 ## Core data contracts
 
@@ -46,7 +44,15 @@ Initial logical entities:
 - chart samples and user-defined labels
 - research runs, evidence items, and strategy versions
 
-Effective dates and publication timestamps are mandatory wherever historical membership or public availability can affect a decision.
+Effective dates and publication timestamps are mandatory wherever historical membership or public availability can affect a decision. Instrument and adjustment-factor imports reject stale source snapshots from overwriting newer snapshots. Calendar updates are keyed by exchange and trading date; providers must scope corrections and retain their source terms.
+
+## Ingestion and provenance
+
+- Every import has a caller-supplied unique batch ID, source ID, dataset, start/finish time, status, and row count.
+- Imports use bounded in-memory chunks and one transaction per batch. A failed batch rolls back data writes and records a failure row; use a new batch ID for a retry.
+- Provider checkpoints are scoped by provider, dataset, and optional instrument/scope key. Save a checkpoint only after the corresponding data transaction succeeds.
+- Synthetic fixtures exercise idempotency, stale snapshots, failure recording, checkpoint isolation, and Parquet round-trips.
+- No provider is enabled by default. Review the provider's license, terms, attribution, rate limits, caching, and redistribution rights before implementation or activation.
 
 ## AI boundary
 

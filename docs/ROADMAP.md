@@ -3,19 +3,21 @@
 ## Gate 0 — Bootstrap
 - [x] Create repository charter and architecture boundaries.
 - [x] Add minimal API, injectable settings, health endpoint, and starter tests.
-- [x] Add Windows/Linux Python CI matrix and lint/test steps (execution result still pending).
+- [x] Add Windows/Linux Python CI matrix and lint/test steps.
 - [ ] Verify Windows 10 runtime and disk layout.
 
 Exit criteria: a clean checkout can install dependencies, start the API, and pass tests without external market-data credentials.
 
 ## Gate 1 — Market-data foundation
-- [x] Define versioned instrument master and exchange-calendar table contracts.
-- [x] Define versioned daily-bar and adjustment-factor table contracts.
-- [x] Define provider adapter protocol and source licensing register (no provider enabled pending terms review).
-- [ ] Add provider-specific incremental checkpoints and full data-quality report; transactional chunked daily-bar ingestion, duplicate-key upsert, batch provenance, and OHLC validation are implemented.
-- [ ] Add Parquet query path; DuckDB initialization now has memory, thread, temp-file, and free-space controls.
+- [x] Define versioned instrument master, exchange-calendar, daily-bar, and adjustment-factor contracts.
+- [x] Add bounded, transactional, idempotent imports for instrument, calendar, adjustment-factor, and daily-bar records.
+- [x] Add provider-scoped durable checkpoints and point-in-time source snapshot protection for instrument/adjustment data.
+- [x] Add deterministic daily-bar quality report and compressed Parquet date-range archive/query helpers.
+- [x] Add synthetic fixtures for reference imports, checkpoint isolation, quality checks, and Parquet round-trip.
+- [ ] Add provider-specific adapters only after terms, attribution, and allowed-use review.
+- [ ] Validate the complete bootstrap/import/archive workflow on the target Windows 10 machine.
 
-Exit criteria: a reproducible small sample import and incremental rerun pass validation without duplicate rows.
+Exit criteria: a reproducible synthetic sample import and incremental rerun pass validation without duplicate rows; provider adapters remain disabled until licensing review.
 
 ## Gate 2 — Market overview
 - [ ] Index and breadth overview.

@@ -10,7 +10,7 @@ import duckdb
 
 from agu.config import Settings
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class InsufficientDiskSpaceError(RuntimeError):
@@ -153,7 +153,7 @@ _CORE_DDL = (
 
 
 def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
-    """Apply the initial schema atomically and safely on repeated startup."""
+    """Apply schema migrations atomically and safely on repeated startup."""
     connection.execute("BEGIN TRANSACTION")
     try:
         connection.execute(
@@ -177,7 +177,24 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
             for statement in _CORE_DDL:
                 connection.execute(statement)
             connection.execute(
-                "INSERT INTO agu_schema_migrations (version) VALUES (?)", [SCHEMA_VERSION]
+                "INSERT INTO agu_schema_migrations (version) VALUES (1)"
+            )
+        if current_version < 2:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS provider_checkpoints (
+                    provider_id VARCHAR NOT NULL,
+                    dataset VARCHAR NOT NULL,
+                    scope_key VARCHAR NOT NULL DEFAULT '*',
+                    cursor_value VARCHAR,
+                    last_success_at TIMESTAMP,
+                    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (provider_id, dataset, scope_key)
+                )
+                """
+            )
+            connection.execute(
+                "INSERT INTO agu_schema_migrations (version) VALUES (2)"
             )
         connection.execute("COMMIT")
     except Exception:

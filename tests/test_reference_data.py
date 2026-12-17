@@ -1,0 +1,62 @@
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from agu.reference_data import (
+    AdjustmentFactor, Instrument, TradingSession, import_adjustment_factors,
+    import_instruments, import_trading_calendar,
+)
+from agu.storage import initialize_database
+from agu.config import Settings
+
+
+def connection(tmp_path: Path):
+    return initialize_database(Settings(tmp_path / "data", "INFO", 1, "512MB", 1, 1))
+
+
+def test_reference_imports_are_idempotent_and_version_aware(tmp_path):
+    db = connection(tmp_path)
+    try:
+        newer = Instrument("600000.SH", "600000", "SH", "浦发银行", "stock", "active",
+                           datetime(2026, 12, 17, tzinfo=timezone.utc))
+        older = Instrument("600000.SH", "600000", "SH", "旧名称", "stock", "active",
+                           datetime(2026, 12, 16, tzinfo=timezone.utc))
+        import_instruments(db, [newer], source="fixture", batch_id="i1", batch_size=1)
+        import_instruments(db, [older], source="fixture", batch_id="i2", batch_size=1)
+        assert db.execute("SELECT name FROM instrument_master").fetchone()[0] == "浦发银行"
+        import_trading_calendar(db, [TradingSession("SSE", date(2026, 12, 17), True)],
+                                source="fixture", batch_id="c1")
+        import_adjustment_factors(db, [AdjustmentFactor("600000.SH", date(2026, 12, 17), "1.25")],
+                                  source="fixture", batch_id="a1")
+        assert db.execute("SELECT COUNT(*) FROM trade_calendar").fetchone()[0] == 1
+        assert str(db.execute("SELECT adj_factor FROM adjustment_factors").fetchone()[0]) == "1.250000000000"
+    finally:
+        db.close()
+
+
+def test_invalid_adjustment_factor_rolls_back_and_records_failure(tmp_path):
+    db = connection(tmp_path)
+    try:
+        with pytest.raises(ValueError, match="greater than zero"):
+            import_adjustment_factors(
+                db, [AdjustmentFactor("600000.SH", date(2026, 12, 17), 0)],
+                source="fixture", batch_id="bad",
+            )
+        assert db.execute("SELECT status FROM data_batches WHERE batch_id='bad'").fetchone()[0] == "failed"
+    finally:
+        db.close()
+
+
+def test_cross_chunk_duplicate_reference_key_is_deduplicated(tmp_path):
+    db = connection(tmp_path)
+    try:
+        rows = [
+            TradingSession("SSE", date(2026, 12, 17), False),
+            TradingSession("SSE", date(2026, 12, 17), True),
+        ]
+        import_trading_calendar(db, rows, source="fixture", batch_id="calendar", batch_size=1)
+        assert db.execute("SELECT COUNT(*) FROM trade_calendar").fetchone()[0] == 1
+        assert db.execute("SELECT is_open FROM trade_calendar").fetchone()[0] is True
+    finally:
+        db.close()
