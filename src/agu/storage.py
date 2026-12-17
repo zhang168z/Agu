@@ -63,11 +63,13 @@ def open_database(
     )
     # Set after connect: DuckDB's current Python client documents that this setting
     # is not reliably enforced when supplied in connect(config=...).
-    temp_budget = free_bytes - minimum_free
-    if temp_budget <= 0:
+    temp_budget_mb = (free_bytes - minimum_free) // 1024**2
+    if temp_budget_mb < 1:
         connection.close()
-        raise InsufficientDiskSpaceError("No disk space is available above the configured reserve.")
-    connection.execute(f"SET max_temp_directory_size = '{temp_budget}B'")
+        raise InsufficientDiskSpaceError(
+            "At least 1MB must remain available above the configured disk reserve."
+        )
+    connection.execute(f"SET max_temp_directory_size = '{temp_budget_mb}MB'")
     return connection
 
 
