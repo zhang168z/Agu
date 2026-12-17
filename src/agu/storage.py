@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import shutil
 from pathlib import Path
 
@@ -51,7 +50,7 @@ def open_database(
     free_bytes = _check_disk_reserve(target.parent, minimum_free)
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    temp_dir = root / "tmp" / "duckdb"
+    temp_dir = target.parent / "tmp" / "duckdb"
     temp_dir.mkdir(parents=True, exist_ok=True)
 
     connection = duckdb.connect(
