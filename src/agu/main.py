@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from pydantic import BaseModel
 
+from agu.api.system import build_system_router
 from agu.config import Settings
 
 
@@ -48,6 +49,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             min_free_disk_bytes=runtime_settings.min_free_disk_gb * 1024**3,
         )
 
+    app.include_router(build_system_router(runtime_settings))
     return app
 
 

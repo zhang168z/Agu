@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 
 import duckdb
@@ -188,3 +189,33 @@ def initialize_database(
         connection.close()
         raise
     return connection
+
+
+@dataclass(frozen=True, slots=True)
+class StoragePlan:
+    data_dir: Path
+    database_path: Path
+    data_dir_exists: bool
+    database_exists: bool
+    free_disk_bytes: int
+    required_free_disk_bytes: int
+
+    @property
+    def can_initialize(self) -> bool:
+        return self.free_disk_bytes >= self.required_free_disk_bytes
+
+
+def inspect_storage(settings: Settings) -> StoragePlan:
+    """Inspect the target volume without creating directories or files."""
+    data_dir = settings.data_dir
+    database_path = data_dir / "agu.duckdb"
+    probe = _existing_parent(data_dir)
+    free_bytes = shutil.disk_usage(probe).free
+    return StoragePlan(
+        data_dir=data_dir,
+        database_path=database_path,
+        data_dir_exists=data_dir.exists(),
+        database_exists=database_path.is_file(),
+        free_disk_bytes=free_bytes,
+        required_free_disk_bytes=settings.min_free_disk_gb * 1024**3,
+    )
