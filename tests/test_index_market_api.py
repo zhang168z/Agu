@@ -58,10 +58,13 @@ def test_index_bar_rejects_invalid_ohlc_and_records_failed_batch(tmp_path: Path)
 
 
 def test_market_activity_reports_turnover_coverage(tmp_path: Path):
-    from datetime import UTC, date, datetime
-
     from agu.ingestion import DailyBar, ingest_daily_bars
-    from agu.reference_data import Instrument, TradingSession, import_instruments, import_trading_calendar
+    from agu.reference_data import (
+        Instrument,
+        TradingSession,
+        import_instruments,
+        import_trading_calendar,
+    )
 
     settings = Settings(tmp_path / "data", "INFO", 1, "512MB", 1, 1)
     db = initialize_database(settings)

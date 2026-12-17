@@ -40,7 +40,11 @@ def _normalize(row: IndexBar, source: str):
     index_id = row.index_id.strip()
     if not index_id:
         raise ValueError("index_id cannot be empty")
-    trade_date = date.fromisoformat(row.trade_date) if isinstance(row.trade_date, str) else row.trade_date
+    trade_date = (
+        date.fromisoformat(row.trade_date)
+        if isinstance(row.trade_date, str)
+        else row.trade_date
+    )
     if isinstance(trade_date, datetime) or not isinstance(trade_date, date):
         raise ValueError("trade_date must be a date or ISO date string")
     open_price = _number(row.open, "open")
