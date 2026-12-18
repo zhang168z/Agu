@@ -92,6 +92,44 @@ def test_load_a_share_sessions_checks_common_sessions_and_calendar_continuity():
         connection.close()
 
 
+def test_load_a_share_sessions_ignores_calendar_revision_published_after_preopen():
+    connection = _calendar_connection()
+    try:
+        sessions = [date(2026, 1, day) for day in (5, 6, 7)]
+        for exchange in ("SH", "SZ", "BJ"):
+            for index, session in enumerate(sessions):
+                _insert_calendar(
+                    connection,
+                    exchange,
+                    session,
+                    sessions[index - 1] if index else None,
+                    f"{exchange}-{index}",
+                )
+        late_revision = datetime(2026, 1, 6, 2, tzinfo=UTC)
+        connection.execute(
+            "INSERT INTO trade_calendar_versions VALUES (?, ?, FALSE, ?, ?, ?, ?)",
+            [
+                "SH",
+                sessions[1],
+                sessions[0],
+                late_revision.replace(tzinfo=None),
+                late_revision.replace(tzinfo=None),
+                "late-closed-session",
+            ],
+        )
+
+        result = load_a_share_sessions(
+            connection,
+            start_date=sessions[0],
+            end_date=sessions[-1],
+            asof=datetime(2026, 1, 10, tzinfo=UTC),
+        )
+
+        assert result == tuple(sessions)
+    finally:
+        connection.close()
+
+
 def test_load_a_share_sessions_fails_closed_on_calendar_gap():
     connection = _calendar_connection()
     try:
