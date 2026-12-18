@@ -3,6 +3,7 @@ import type { EChartsOption } from "echarts";
 import ReactECharts from "echarts-for-react";
 import {
   getJson,
+  postJson,
   type LimitLadder,
   type MarketActivity,
   type MarketBreadth,
@@ -118,6 +119,8 @@ export default function App() {
   const [data, setData] = useState<DashboardData>(emptyData);
   const [errors, setErrors] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const [snapshotBusy, setSnapshotBusy] = useState(false);
+  const [snapshotMessage, setSnapshotMessage] = useState("");
   const [sampleFile, setSampleFile] = useState<File | null>(null);
   const [sampleLabel, setSampleLabel] = useState<"preferred" | "rejected" | "neutral">("preferred");
   const [sampleInstrumentId, setSampleInstrumentId] = useState("");
@@ -170,6 +173,34 @@ export default function App() {
     void refresh();
   }, [refresh]);
 
+
+
+  const saveDailyReview = useCallback(async () => {
+    setSnapshotBusy(true);
+    setSnapshotMessage("");
+    const asof = `${tradeDate}T${asofTime}:00+08:00`;
+    const query = `index_id=${encodeURIComponent(indexId)}&trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`;
+    try {
+      const report = await getJson<Record<string, unknown>>(
+        `/api/v1/market-data/daily-review?${query}`,
+      );
+      const result = await postJson<{
+        created: boolean;
+        snapshot: { snapshot_id: string };
+      }>("/api/v1/market-data/daily-review/snapshots", report);
+      setSnapshotMessage(
+        result.created
+          ? `复盘已保存 · ${result.snapshot.snapshot_id.slice(0, 12)}`
+          : "相同复盘已存在，无需重复保存。",
+      );
+    } catch (error) {
+      setSnapshotMessage(
+        error instanceof Error ? error.message : "保存复盘失败。",
+      );
+    } finally {
+      setSnapshotBusy(false);
+    }
+  }, [tradeDate, asofTime, indexId]);
 
   const uploadSample = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -302,6 +333,8 @@ export default function App() {
           <label>信息截止<input type="time" value={asofTime} onChange={(event) => setAsofTime(event.target.value)} /></label>
           <label>基准指数<input value={indexId} onChange={(event) => setIndexId(event.target.value.toUpperCase())} /></label>
           <button type="submit" disabled={loading}>{loading ? "更新中…" : "刷新数据"}</button>
+          <button type="button" className="secondary-button" disabled={snapshotBusy || loading} onClick={() => void saveDailyReview()}>{snapshotBusy ? "保存中…" : "保存复盘"}</button>
+          {snapshotMessage && <p className="snapshot-status">{snapshotMessage}</p>}
         </form>
       </section>
 

@@ -190,3 +190,20 @@ export interface SimilarPatternResult {
   limitations: string[];
   matches: SimilarPatternMatch[];
 }
+
+
+export async function postJson<T>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(`HTTP ${response.status}: ${detail.slice(0, 240)}`);
+  }
+  return (await response.json()) as T;
+}
