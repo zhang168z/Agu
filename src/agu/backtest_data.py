@@ -149,12 +149,7 @@ def load_execution_market_data(
     calendar_by_exchange_date = {
         (row[0], row[1]): row for row in calendar_rows
     }
-    ambiguous_calendar = [
-        row
-        for row in calendar_rows
-        if int(row[4]) != 1
-        and start_date <= row[1] <= end_date
-    ]
+    ambiguous_calendar = [row for row in calendar_rows if int(row[4]) != 1]
     if ambiguous_calendar:
         raise LookupError("ambiguous point-in-time exchange calendar snapshots")
 
@@ -169,11 +164,10 @@ def load_execution_market_data(
     session_sets = {
         tuple(
             session
-            for session in sessions
+            for session in exchange_sessions
             if start_date <= session <= end_date
         )
-        for sessions in sessions_by_exchange.values()
-        for session in [sessions]
+        for exchange_sessions in sessions_by_exchange.values()
     }
     if not session_sets or any(not sessions for sessions in session_sets):
         raise LookupError("no complete open-session calendar in requested date range")
@@ -331,6 +325,10 @@ def load_execution_market_data(
             )
             if previous_row is None:
                 missing_previous_close_count += 1
+                if previous_date is not None and (
+                    instrument_id, previous_date
+                ) in ambiguous_bars:
+                    ambiguous_bar_count += 1
             previous_close = (
                 None if previous_row is None else Decimal(previous_row[5])
             )
@@ -393,6 +391,7 @@ def load_execution_market_data(
                     lower_limit = observation.lower_price
                 except ValueError:
                     invalid_bar_count += 1
+                    continue
 
             if limit_state == LimitState.UNKNOWN:
                 unknown_limit_count += 1
@@ -433,9 +432,22 @@ def load_execution_market_data(
         invalid_bar_count=invalid_bar_count,
         unknown_limit_count=unknown_limit_count,
         limitations=(
-            "Execution bars are selected from the latest versions available by the supplied dataset cutoff.",
-            "The cutoff is not a separate event-time cutoff for each historical session; later revisions before this dataset cutoff may affect historical execution outcomes.",
-            "Strategy signals must be generated separately from event-date point-in-time snapshots.",
-            "Price-limit classification uses versioned rules, classifications, calendar, and previous-close bars available by the dataset cutoff.",
+            (
+                "Execution bars are selected from the latest versions available by "
+                "the supplied dataset cutoff."
+            ),
+            (
+                "The cutoff is not a separate event-time cutoff for each historical "
+                "session; later revisions before this dataset cutoff may affect "
+                "historical execution outcomes."
+            ),
+            (
+                "Strategy signals must be generated separately from event-date "
+                "point-in-time snapshots."
+            ),
+            (
+                "Price-limit classification uses versioned rules, classifications, "
+                "calendar, and previous-close bars available by the dataset cutoff."
+            ),
         ),
     )
