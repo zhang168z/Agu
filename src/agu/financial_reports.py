@@ -1,6 +1,6 @@
 """Append-only financial statement versions with publication-time eligibility."""
 
-from __future__ import annotations
+from __future__ import annotations  # noqa: I001
 
 import dataclasses
 import datetime as dt
