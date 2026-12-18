@@ -185,6 +185,7 @@ def test_event_date_universe_excludes_future_ingestion_and_unknown_history(tmp_p
         assert result.delisted_count == 1
         assert result.not_yet_listed_count == 1
         assert result.unknown_listing_date_count == 1
+        assert result.listing_date_conflict_count == 0
         assert result.unclassified_count == 2
         assert result.ambiguous_classification_count == 1
         assert result.classification_coverage_pct == 33.3333
