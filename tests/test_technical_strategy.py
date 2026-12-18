@@ -656,3 +656,37 @@ def test_strategy_config_rejects_overallocation():
             max_positions=10,
             allocation_fraction=Decimal("0.2"),
         )
+
+
+def test_technical_momentum_rejects_more_than_250_sessions_before_screening(monkeypatch):
+    sessions = tuple(
+        date.fromordinal(date(2026, 1, 1).toordinal() + index)
+        for index in range(251)
+    )
+    monkeypatch.setattr(
+        "agu.technical_strategy.load_a_share_sessions",
+        lambda *args, **kwargs: sessions,
+    )
+    monkeypatch.setattr(
+        "agu.technical_strategy.generate_technical_order_schedule",
+        lambda *args, **kwargs: pytest.fail("screening must not start for oversized runs"),
+    )
+    costs = ExecutionCostConfig(
+        commission_rate=Decimal("0"),
+        minimum_commission=Decimal("0"),
+        stamp_tax_rate=Decimal("0"),
+        transfer_fee_rate=Decimal("0"),
+        slippage_bps=Decimal("0"),
+    )
+
+    with pytest.raises(ValueError, match="250 sessions"):
+        run_technical_momentum_backtest(
+            None,
+            start_date=sessions[0],
+            end_date=sessions[-1],
+            data_asof=datetime.combine(sessions[-1], time(12), tzinfo=UTC),
+            backtest_config=BacktestConfig(
+                initial_cash=Decimal("10000"),
+                execution_costs=costs,
+            ),
+        )
