@@ -62,7 +62,7 @@ The React/Vite dashboard lives in `frontend/`. Start the API on `127.0.0.1:8000`
 
 ## Development
 
-The API, schema v6 migrations, provider contract, transactional reference/daily/index/sector imports, durable checkpoints, quality reports, Parquet archive helpers, point-in-time market breadth/activity, index regime indicators, and sector rotation ranking are in place. A React/ECharts market overview dashboard and an explainable technical-screening endpoint are available; licensed provider-specific adapters, historical point-in-time universe snapshots, fundamentals, backtesting, and research-agent workflows remain future implementation gates.
+The API, schema v6 migrations, provider contract, transactional reference/daily/index/sector imports, durable checkpoints, quality reports, Parquet archive helpers, point-in-time market breadth/activity, index regime indicators, and sector rotation ranking are in place. A React/ECharts market overview dashboard an explainable technical-screening endpoint, and a consolidated on-demand daily-review endpoint are available; licensed provider-specific adapters, historical point-in-time universe snapshots, fundamentals, backtesting, and research-agent workflows remain future implementation gates.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md), and [docs/DECISIONS.md](docs/DECISIONS.md).
 

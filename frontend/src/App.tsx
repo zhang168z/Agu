@@ -12,6 +12,7 @@ import {
   type SectorRotationItem,
   type TurnoverExpansion,
   type TechnicalScreen,
+  type DailyReview,
 } from "./api";
 
 interface DashboardData {
@@ -24,6 +25,7 @@ interface DashboardData {
   regime: MarketRegime | null;
   sectors: SectorRotationItem[];
   technical: TechnicalScreen | null;
+  reviewWarnings: string[];
 }
 
 const emptyData: DashboardData = {
@@ -36,6 +38,7 @@ const emptyData: DashboardData = {
   regime: null,
   sectors: [],
   technical: null,
+  reviewWarnings: [],
 };
 
 function shanghaiToday(): string {
@@ -117,20 +120,12 @@ export default function App() {
     const asof = `${tradeDate}T${asofTime}:00+08:00`;
     const requests = await Promise.allSettled([
       getJson<MarketDataSummary>("/api/v1/market-data/summary"),
-      getJson<MarketBreadth>(`/api/v1/market-data/breadth?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`),
-      getJson<MarketActivity>(`/api/v1/market-data/activity?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`),
-      getJson<TurnoverExpansion>(`/api/v1/market-data/activity/turnover-expansion?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`),
-      getJson<MarketLimits>(`/api/v1/market-data/limits/summary?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`),
-      getJson<LimitLadder>(`/api/v1/market-data/limits/ladder?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&lookback_sessions=20`),
-      getJson<MarketRegime>(`/api/v1/market-data/regime/summary?index_id=${encodeURIComponent(indexId)}&trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`),
+      getJson<DailyReview>(`/api/v1/market-data/daily-review?index_id=${encodeURIComponent(indexId)}&trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`),
       getJson<{ items: SectorRotationItem[] }>(`/api/v1/market-data/sectors/rotation?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&limit=20`),
       getJson<TechnicalScreen>(`/api/v1/market-data/screening/technical?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&limit=50&lookback_sessions=120`),
     ]);
     const next: DashboardData = { ...emptyData };
-    const labels = [
-      "存储概览", "市场宽度", "成交额", "成交额扩张", "涨跌停统计",
-      "连板梯队", "市场环境", "行业轮动", "技术初筛",
-    ];
+    const labels = ["存储概览", "每日综合复盘", "行业轮动", "技术初筛"];
     const failures: string[] = [];
     const assign = <T,>(index: number, setter: (value: T) => void) => {
       const result = requests[index];
@@ -138,14 +133,17 @@ export default function App() {
       else failures.push(`${labels[index]}：${result.reason instanceof Error ? result.reason.message : "请求失败"}`);
     };
     assign<MarketDataSummary>(0, (value) => { next.summary = value; });
-    assign<MarketBreadth>(1, (value) => { next.breadth = value; });
-    assign<MarketActivity>(2, (value) => { next.activity = value; });
-    assign<TurnoverExpansion>(3, (value) => { next.expansion = value; });
-    assign<MarketLimits>(4, (value) => { next.limits = value; });
-    assign<LimitLadder>(5, (value) => { next.ladder = value; });
-    assign<MarketRegime>(6, (value) => { next.regime = value; });
-    assign<{ items: SectorRotationItem[] }>(7, (value) => { next.sectors = value.items; });
-    assign<TechnicalScreen>(8, (value) => { next.technical = value; });
+    assign<DailyReview>(1, (value) => {
+      next.breadth = value.breadth;
+      next.activity = value.activity;
+      next.expansion = value.turnover_expansion;
+      next.limits = value.limits;
+      next.ladder = value.ladder;
+      next.regime = value.regime;
+      next.reviewWarnings = value.warnings;
+    });
+    assign<{ items: SectorRotationItem[] }>(2, (value) => { next.sectors = value.items; });
+    assign<TechnicalScreen>(3, (value) => { next.technical = value; });
     setData(next);
     setErrors(failures);
     setLoading(false);
@@ -216,6 +214,13 @@ export default function App() {
         </div>
       )}
 
+
+      {data.reviewWarnings.length > 0 && (
+        <div className="warning-strip">
+          <strong>数据质量提醒</strong>
+          <ul>{data.reviewWarnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+        </div>
+      )}
       <section className="metric-grid">
         <Metric label="市场环境（实验规则）" value={regimeLabel} detail={data.regime?.explanation} tone={regimeTone} />
         <Metric label="上涨家数" value={formatNumber(data.breadth?.advancers, 0)} detail={`下跌 ${formatNumber(data.breadth?.decliners, 0)} · 平盘 ${formatNumber(data.breadth?.unchanged, 0)}`} tone="positive" />

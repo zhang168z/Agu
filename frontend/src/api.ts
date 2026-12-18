@@ -131,3 +131,18 @@ export interface TechnicalScreen {
   universe_basis: string;
   items: TechnicalCandidate[];
 }
+
+export interface DailyReview {
+  warnings: string[];
+  breadth: MarketBreadth;
+  activity: MarketActivity;
+  turnover_expansion: TurnoverExpansion;
+  limits: MarketLimits;
+  ladder: LimitLadder;
+  regime: MarketRegime;
+  index: {
+    trend_signal: string;
+    latest_trade_date: string | null;
+    observed_bars: number;
+  };
+}
