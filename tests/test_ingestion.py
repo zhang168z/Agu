@@ -154,3 +154,30 @@ def test_rows_without_source_timestamp_are_not_marked_point_in_time(tmp_path: Pa
         ).fetchone()[0] == 0
     finally:
         connection.close()
+
+
+def test_naive_source_asof_is_rejected_for_point_in_time_versions(tmp_path: Path) -> None:
+    connection = make_connection(tmp_path)
+    naive = DailyBar(
+        instrument_id="600000.SH",
+        trade_date="2026-12-16",
+        open="10.00",
+        high="11.00",
+        low="9.80",
+        close="10.50",
+        volume=1000,
+        source_asof=datetime(2026, 12, 17, 8),
+    )
+    try:
+        with pytest.raises(ValueError, match="timezone-aware"):
+            ingest_daily_bars(
+                connection,
+                [naive],
+                source="fixture",
+                batch_id="naive-asof",
+            )
+        assert connection.execute(
+            "SELECT COUNT(*) FROM daily_bar_versions"
+        ).fetchone()[0] == 0
+    finally:
+        connection.close()
