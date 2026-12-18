@@ -67,10 +67,16 @@ class TechnicalMomentumConfig:
             raise ValueError("screen_limit must be between 1 and 200")
         if self.lot_size <= 0:
             raise ValueError("lot_size must be positive")
-        if not self.exchanges or len(set(self.exchanges)) != len(self.exchanges):
+        normalized_exchanges = tuple(
+            exchange.strip().upper() for exchange in self.exchanges
+        )
+        if not normalized_exchanges or len(set(normalized_exchanges)) != len(
+            normalized_exchanges
+        ):
             raise ValueError("exchanges must be non-empty and unique")
-        if any(not exchange.strip() for exchange in self.exchanges):
+        if any(not exchange for exchange in normalized_exchanges):
             raise ValueError("exchange identifiers cannot be empty")
+        object.__setattr__(self, "exchanges", normalized_exchanges)
 
 
 @dataclass(frozen=True, slots=True)
