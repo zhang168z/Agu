@@ -396,7 +396,7 @@ export default function App() {
           <span>行情观测 {formatNumber(data.technical?.observed_instruments, 0)}</span>
           <span>合格样本 {formatNumber(data.technical?.eligible_instruments, 0)}</span>
           <span>数据/历史排除 {formatNumber(data.technical?.excluded_instruments, 0)}</span>
-          <span>分类覆盖 {data.technical?.universe_classification_coverage_pct == null ? "—" : `${formatNumber(data.technical.universe_classification_coverage_pct)}%`}</span>
+          <span>分类覆盖 {data.technical?.universe_classification_coverage_pct == null ? "—" : `${formatNumber(data.technical?.universe_classification_coverage_pct)}%`}</span>
         </div>
         <div className="table-wrap">
           <table className="screen-table">
