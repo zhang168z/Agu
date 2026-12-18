@@ -108,6 +108,7 @@ def resolve_point_in_time_universe(
             SELECT *,
                    COUNT(DISTINCT concat_ws(
                        '|',
+                       exchange,
                        board,
                        security_status,
                        COALESCE(CAST(listing_date AS VARCHAR), ''),
