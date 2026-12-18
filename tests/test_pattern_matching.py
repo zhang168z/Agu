@@ -140,6 +140,20 @@ def test_similar_pattern_scan_matches_shape_and_excludes_overlapping_sample(tmp_
             source="future-revision",
             batch_id="future-revision",
         )
+        import_trading_calendar(
+            connection,
+            [
+                TradingSession(
+                    "SH",
+                    sample_date,
+                    False,
+                    sessions[69],
+                    asof + timedelta(days=1),
+                )
+            ],
+            source="future-calendar-revision",
+            batch_id="future-calendar-revision",
+        )
         connection.execute(
             "UPDATE instrument_master SET name='Future Peer Name' "
             "WHERE instrument_id='600001.SH'"
