@@ -49,9 +49,9 @@ def _source_timestamp(value: datetime | str | None) -> datetime | None:
     if value is None:
         return None
     parsed = datetime.fromisoformat(value) if isinstance(value, str) else value
-    if parsed.tzinfo is not None:
-        parsed = parsed.astimezone(UTC).replace(tzinfo=None)
-    return parsed
+    if parsed.tzinfo is None:
+        raise ValueError("source_asof must be timezone-aware")
+    return parsed.astimezone(UTC).replace(tzinfo=None)
 
 
 def _normalize_bar(bar: DailyBar, source: str, batch_id: str) -> tuple[Any, ...]:
