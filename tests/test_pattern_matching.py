@@ -117,12 +117,38 @@ def test_similar_pattern_scan_matches_shape_and_excludes_overlapping_sample(tmp_
             batch_id="bars",
             batch_size=73,
         )
+        asof = datetime.now(UTC) + timedelta(days=1)
+        original_peer_bar = next(
+            item for item in bars
+            if item.instrument_id == "600001.SH" and item.trade_date == sample_date
+        )
+        future_revision = DailyBar(
+            original_peer_bar.instrument_id,
+            original_peer_bar.trade_date,
+            original_peer_bar.open,
+            float(original_peer_bar.high) * 1.2,
+            original_peer_bar.low,
+            float(original_peer_bar.close) * 1.1,
+            original_peer_bar.volume,
+            original_peer_bar.turnover,
+            asof + timedelta(days=1),
+        )
+        ingest_daily_bars(
+            connection,
+            [future_revision],
+            source="future-revision",
+            batch_id="future-revision",
+        )
+        connection.execute(
+            "UPDATE instrument_master SET name='Future Peer Name' "
+            "WHERE instrument_id='600001.SH'"
+        )
         _insert_sample(connection, "sample-1", "600000.SH", sample_date)
 
         result = find_similar_patterns(
             connection,
             sample_id="sample-1",
-            asof=datetime.now(UTC) + timedelta(days=1),
+            asof=asof,
             lookback_sessions=120,
             limit=20,
         )
@@ -138,6 +164,7 @@ def test_similar_pattern_scan_matches_shape_and_excludes_overlapping_sample(tmp_
             for item in result.matches
         )
         peer = next(item for item in result.matches if item.instrument_id == "600001.SH")
+        assert peer.name == "Peer"
         assert peer.start_date == sessions[50]
         assert peer.end_date == sessions[70]
         assert peer.similarity_pct > 99.9
