@@ -272,6 +272,8 @@ class TechnicalCandidateResponse(BaseModel):
     instrument_id: str
     name: str
     exchange: str
+    board: str
+    security_status: str
     trade_date: date
     close: float
     history_bars: int
@@ -732,6 +734,8 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                         instrument_id=item.instrument_id,
                         name=item.name,
                         exchange=item.exchange,
+                        board=item.board,
+                        security_status=item.security_status,
                         trade_date=item.trade_date,
                         close=item.close,
                         history_bars=item.history_bars,
