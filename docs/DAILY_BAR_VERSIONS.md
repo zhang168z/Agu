@@ -29,3 +29,23 @@ The version table increases storage use. It stores only changed, timestamped sou
 payloads (deduplicated by content hash), not duplicate copies of unchanged rows.
 Measure actual growth during provider onboarding before choosing retention or archive
 policies; do not delete versions needed by research lineage.
+
+## Source-specific point-in-time read API
+
+The read-only endpoint is:
+
+    GET /api/v1/market-data/daily-bars/asof?source=provider-id&asof=YYYY-MM-DDTHH:MM:SS%2B08:00
+
+Optional filters are start_date, end_date, instrument_id, and limit (1–2,000).
+A source identifier is mandatory: values from different providers are never silently
+merged into one historical series.
+
+For each instrument/session/source, the query selects the latest source_asof no later
+than the requested cutoff. If that latest timestamp has multiple distinct payload
+hashes, the key is excluded and counted in ambiguous_keys. It does not fall back to
+an older version and pretend the conflict did not happen. The caller must resolve the
+source conflict or accept an explicit data gap.
+
+This API is the first consumer of daily_bar_versions. Existing market overview and
+technical screening endpoints still read daily_bars, the latest canonical table, and
+must not be used as revision-aware historical backtest evidence.

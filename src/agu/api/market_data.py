@@ -17,6 +17,7 @@ from agu.market_limit_analysis import (
     calculate_market_limit_report,
 )
 from agu.market_regime import MarketRegimeInput, calculate_market_regime
+from agu.daily_bar_history import query_daily_bars_asof
 from agu.storage import open_database
 from agu.technical_screen import calculate_technical_screen
 
@@ -55,6 +56,15 @@ class DailyBarsResponse(BaseModel):
     items: list[DailyBarItem]
     count: int
     limit: int
+
+
+class DailyBarHistoryResponse(BaseModel):
+    source: str
+    asof: datetime
+    count: int
+    ambiguous_keys: int
+    history_basis: str
+    items: list[DailyBarItem]
 
 
 class SectorRotationItem(BaseModel):
@@ -520,6 +530,83 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                     )
                     for item in result.items
                 ],
+            )
+        finally:
+            connection.close()
+
+
+    @router.get("/daily-bars/asof", response_model=DailyBarHistoryResponse)
+    def query_daily_bars_asof_api(
+        source: str,
+        asof: datetime,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        instrument_id: str | None = None,
+        limit: int = Query(default=2_000, ge=1, le=2_000),
+    ) -> DailyBarHistoryResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        if start_date is not None and end_date is not None and start_date > end_date:
+            raise HTTPException(
+                status_code=422,
+                detail="start_date must not be after end_date",
+            )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            ) from exc
+        try:
+            has_versions = connection.execute(
+                """
+                SELECT COUNT(*) FROM information_schema.tables
+                WHERE table_schema='main' AND table_name='daily_bar_versions'
+                """
+            ).fetchone()[0]
+            if not has_versions:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Daily-bar version history is unavailable. Initialize schema version 8.",
+                )
+            try:
+                result = query_daily_bars_asof(
+                    connection,
+                    source=source,
+                    asof=asof,
+                    start_date=start_date,
+                    end_date=end_date,
+                    instrument_id=instrument_id,
+                    limit=limit,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            items = [
+                DailyBarItem(
+                    instrument_id=item.instrument_id,
+                    trade_date=item.trade_date,
+                    open=item.open,
+                    high=item.high,
+                    low=item.low,
+                    close=item.close,
+                    volume=item.volume,
+                    turnover=item.turnover,
+                    source=item.source,
+                    source_asof=item.source_asof,
+                )
+                for item in result.items
+            ]
+            return DailyBarHistoryResponse(
+                source=result.source,
+                asof=result.asof,
+                count=len(items),
+                ambiguous_keys=result.ambiguous_keys,
+                history_basis="append-only daily_bar_versions; explicit source and asof cutoff",
+                items=items,
             )
         finally:
             connection.close()
