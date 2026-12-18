@@ -93,10 +93,6 @@ def test_event_date_universe_excludes_future_ingestion_and_unknown_history(tmp_p
                 "600005.SH", "SH", "MAIN", "NORMAL",
                 date(2020, 1, 1), available_at, date(2010, 1, 1),
             ),
-            InstrumentClassification(
-                "600005.SH", "SH", "GROWTH", "NORMAL",
-                date(2020, 1, 1), available_at, date(2010, 1, 1),
-            ),
         ]
         import_instrument_classifications(
             connection,
