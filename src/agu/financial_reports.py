@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Iterable
+from typing import Any
+
+import duckdb
 
 
 STATEMENT_TYPES = {"income", "balance", "cashflow", "indicator"}
@@ -118,7 +121,7 @@ def _normalize_report(
     *,
     source: str,
     batch_id: str,
-) -> tuple[object, ...]:
+) -> tuple[Any, ...]:
     instrument_id = report.instrument_id.strip()
     if not instrument_id or len(instrument_id) > 32:
         raise ValueError("instrument_id must contain 1 to 32 characters")
@@ -182,7 +185,7 @@ ON CONFLICT (
 
 
 def ingest_financial_reports(
-    connection,
+    connection: duckdb.DuckDBPyConnection,
     reports: Iterable[FinancialReport],
     *,
     source: str,
@@ -214,7 +217,7 @@ def ingest_financial_reports(
             """,
             [batch_id, source, started_at],
         )
-        chunk: dict[tuple[object, ...], tuple[object, ...]] = {}
+        chunk: dict[tuple[Any, ...], tuple[Any, ...]] = {}
         for report in reports:
             normalized = _normalize_report(
                 report,
@@ -275,7 +278,7 @@ def ingest_financial_reports(
 
 
 def query_financial_reports_asof(
-    connection,
+    connection: duckdb.DuckDBPyConnection,
     *,
     source: str,
     asof: datetime,
