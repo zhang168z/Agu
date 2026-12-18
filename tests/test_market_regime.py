@@ -27,7 +27,7 @@ def test_market_regime_excludes_low_coverage_limit_component():
     assert result.phase == "risk_off"
     assert result.score == -2
     assert result.component_scores["price_limit_pressure"] is None
-    assert result.coverage_pct == 200 / 3
+    assert result.coverage_pct == pytest.approx(200 / 3)
 
 
 def test_market_regime_requires_two_components_and_does_not_impute():
