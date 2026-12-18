@@ -124,7 +124,7 @@ def test_event_date_universe_excludes_future_ingestion_and_unknown_history(tmp_p
             [available_at.replace(tzinfo=None)],
         )
 
-        future_asof = datetime(2026, 12, 18, 6, 15, tzinfo=UTC)
+        future_asof = datetime(2026, 12, 18, 6, 45, tzinfo=UTC)
         import_instruments(
             connection,
             [
