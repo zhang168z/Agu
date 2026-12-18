@@ -64,7 +64,7 @@ Breadth uses only bars with a non-null source timestamp available at the request
 - [x] Append-only strategy versions, validation evidence, and explicit manual promotion/rejection gate.
 
 
-Historical signal replay requires event-time ingestion snapshots; a backfill imported after the decision cutoff is deliberately excluded. The current strategy baseline is buy-once/hold with no exits or rebalancing, and its execution bars are realized outcome data selected at the dataset cutoff.
+Historical signal replay requires event-time ingestion snapshots; a backfill imported after the decision cutoff is deliberately excluded. The current strategy baseline is buy-once/hold with no exits or rebalancing. Realized OHLCV bars use the dataset cutoff; previous-close versions used for limit checks use each session's 09:00 Asia/Shanghai cutoff. Instrument-master, classification, rule, and calendar references still use the dataset cutoff, so fully point-in-time execution inputs remain open.
 
 ## Gate 5 — Personal chart library
 - [x] Local chart image upload, metadata, preferred/rejected/neutral feedback, and private local retrieval.
