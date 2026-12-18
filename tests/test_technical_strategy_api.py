@@ -90,7 +90,7 @@ def test_technical_momentum_backtest_api_returns_signal_audit_and_execution(monk
         sessions=sessions,
         bars_by_date=market_data.bars_by_date,
         config=backtest_config,
-        input_limitations=market_data.limitations,
+        input_limitations=(*market_data.limitations, "event-time signal cutoff"),
     )
     schedule = TechnicalSignalSchedule(
         orders=(order,),
