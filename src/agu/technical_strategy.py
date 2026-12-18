@@ -303,6 +303,7 @@ def generate_technical_order_schedule(
             limit=config.screen_limit,
             lookback_sessions=config.lookback_sessions,
             exchanges=config.exchanges,
+            decision_session=next_session,
         )
         excluded: dict[str, int] = {}
         selected_this_date = 0
