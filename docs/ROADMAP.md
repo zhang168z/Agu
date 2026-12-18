@@ -37,8 +37,10 @@ Gate 1 automated exit criteria are met on CI; provider licensing review and targ
 Breadth uses only bars with a non-null source timestamp available at the requested cutoff. The observed count is not a full historical-universe coverage denominator: suspended instruments and missing historical membership are not inferred.
 
 ## Gate 3 — Screening and research
-- [ ] Explainable filter pipeline and missing-data gates.
-- [ ] Technical and volume/price features.
+- [x] Add bounded technical indicators (5/20-session returns, SMA20/60, RSI14, relative volume20, ATR14).
+- [x] Add explainable rule-based ranking, history-completeness gates, and a read-only technical screening API.
+- [ ] Add a historical point-in-time universe and immutable source-version snapshots before using screens for backtests.
+- [ ] Add fundamentals, valuation, and volume/price pattern filters.
 - [ ] Candidate dossier with evidence links and freshness.
 - [ ] AI-assisted synthesis behind an optional provider adapter.
 

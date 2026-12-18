@@ -1,0 +1,321 @@
+"""Bounded, explainable technical screening from available daily bars."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+
+
+@dataclass(frozen=True, slots=True)
+class TechnicalCandidate:
+    instrument_id: str
+    name: str
+    exchange: str
+    trade_date: date
+    close: float
+    history_bars: int
+    quality_status: str
+    return_5d_pct: float | None
+    return_20d_pct: float | None
+    sma20: float | None
+    sma60: float | None
+    rsi14: float | None
+    relative_volume20: float | None
+    atr14_pct: float | None
+    score: int | None
+    reasons: tuple[str, ...]
+    risk_flags: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class TechnicalScreen:
+    trade_date: date
+    asof: datetime
+    observed_instruments: int
+    eligible_instruments: int
+    excluded_instruments: int
+    lookback_sessions: int
+    items: tuple[TechnicalCandidate, ...]
+
+
+def calculate_technical_screen(
+    connection,
+    trade_date: date,
+    *,
+    asof: datetime,
+    limit: int = 50,
+    lookback_sessions: int = 120,
+) -> TechnicalScreen:
+    """Calculate explainable indicators with a bounded per-exchange session window.
+
+    This is a research shortlist over the current instrument master, not a historical
+    point-in-time universe or a backtest.
+    """
+    if asof.tzinfo is None:
+        raise ValueError("asof must be timezone-aware")
+    if not 1 <= limit <= 200:
+        raise ValueError("limit must be between 1 and 200")
+    if not 60 <= lookback_sessions <= 250:
+        raise ValueError("lookback_sessions must be between 60 and 250")
+    cutoff = asof.astimezone(UTC).replace(tzinfo=None)
+    rows = connection.execute(
+        """
+        WITH exchange_sessions AS (
+            SELECT exchange, trade_date,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY exchange ORDER BY trade_date DESC
+                   ) AS session_rank
+            FROM trade_calendar
+            WHERE is_open AND trade_date <= ?
+        ),
+        recent_bars AS (
+            SELECT b.instrument_id, i.name, i.exchange, b.trade_date,
+                   b.high, b.low, b.close, b.volume, b.turnover
+            FROM daily_bars b
+            JOIN instrument_master i ON i.instrument_id = b.instrument_id
+            JOIN exchange_sessions c
+              ON c.exchange = i.exchange AND c.trade_date = b.trade_date
+            WHERE c.session_rank <= ?
+              AND b.source_asof IS NOT NULL
+              AND b.source_asof <= ?
+        ),
+        lagged AS (
+            SELECT *,
+                   LAG(close, 1) OVER w AS previous_close,
+                   LAG(close, 5) OVER w AS close_5_sessions_ago,
+                   LAG(close, 20) OVER w AS close_20_sessions_ago
+            FROM recent_bars
+            WINDOW w AS (
+                PARTITION BY instrument_id ORDER BY trade_date
+            )
+        ),
+        changes AS (
+            SELECT *,
+                   CASE
+                     WHEN previous_close IS NULL THEN NULL
+                     WHEN close > previous_close THEN close - previous_close
+                     ELSE 0
+                   END AS gain,
+                   CASE
+                     WHEN previous_close IS NULL THEN NULL
+                     WHEN close < previous_close THEN previous_close - close
+                     ELSE 0
+                   END AS loss,
+                   CASE
+                     WHEN previous_close IS NULL THEN high - low
+                     ELSE GREATEST(
+                       high - low,
+                       ABS(high - previous_close),
+                       ABS(low - previous_close)
+                     )
+                   END AS true_range
+            FROM lagged
+        ),
+        features AS (
+            SELECT *,
+                   COUNT(*) OVER (
+                       PARTITION BY instrument_id
+                   ) AS history_bars,
+                   AVG(close) OVER (
+                       PARTITION BY instrument_id ORDER BY trade_date
+                       ROWS BETWEEN 19 PRECEDING AND CURRENT ROW
+                   ) AS sma20,
+                   AVG(close) OVER (
+                       PARTITION BY instrument_id ORDER BY trade_date
+                       ROWS BETWEEN 59 PRECEDING AND CURRENT ROW
+                   ) AS sma60,
+                   AVG(volume) OVER (
+                       PARTITION BY instrument_id ORDER BY trade_date
+                       ROWS BETWEEN 20 PRECEDING AND 1 PRECEDING
+                   ) AS average_volume20,
+                   AVG(gain) OVER (
+                       PARTITION BY instrument_id ORDER BY trade_date
+                       ROWS BETWEEN 14 PRECEDING AND CURRENT ROW
+                   ) AS average_gain14,
+                   AVG(loss) OVER (
+                       PARTITION BY instrument_id ORDER BY trade_date
+                       ROWS BETWEEN 14 PRECEDING AND CURRENT ROW
+                   ) AS average_loss14,
+                   COUNT(gain) OVER (
+                       PARTITION BY instrument_id ORDER BY trade_date
+                       ROWS BETWEEN 14 PRECEDING AND CURRENT ROW
+                   ) AS rsi_observations,
+                   AVG(true_range) OVER (
+                       PARTITION BY instrument_id ORDER BY trade_date
+                       ROWS BETWEEN 13 PRECEDING AND CURRENT ROW
+                   ) AS average_true_range14
+            FROM changes
+        ),
+        latest AS (
+            SELECT *,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY instrument_id ORDER BY trade_date DESC
+                   ) AS latest_rank
+            FROM features
+        )
+        SELECT instrument_id, name, exchange, trade_date, close, history_bars,
+               close_5_sessions_ago, close_20_sessions_ago, sma20, sma60,
+               average_volume20, average_gain14, average_loss14,
+               rsi_observations, average_true_range14, volume
+        FROM latest
+        WHERE latest_rank = 1
+        ORDER BY instrument_id
+        """,
+        [trade_date, lookback_sessions, cutoff],
+    ).fetchall()
+
+    candidates: list[TechnicalCandidate] = []
+    eligible = 0
+    for row in rows:
+        (
+            instrument_id,
+            name,
+            exchange,
+            latest_date,
+            close,
+            history_bars,
+            close_5,
+            close_20,
+            sma20,
+            sma60,
+            average_volume20,
+            average_gain14,
+            average_loss14,
+            rsi_observations,
+            average_true_range14,
+            volume,
+        ) = row
+        close_value = float(close)
+        return_5d = (
+            None if close_5 is None else (close_value / float(close_5) - 1) * 100
+        )
+        return_20d = (
+            None if close_20 is None else (close_value / float(close_20) - 1) * 100
+        )
+        sma20_value = None if sma20 is None else float(sma20)
+        sma60_value = None if sma60 is None else float(sma60)
+        relative_volume = (
+            None
+            if average_volume20 is None or float(average_volume20) <= 0
+            else int(volume) / float(average_volume20)
+        )
+        rsi = None
+        if rsi_observations >= 14:
+            gain = float(average_gain14 or 0)
+            loss = float(average_loss14 or 0)
+            rsi = (
+                50.0
+                if gain == 0 and loss == 0
+                else 100.0
+                if loss == 0
+                else 100 - 100 / (1 + gain / loss)
+            )
+        atr_pct = (
+            None
+            if average_true_range14 is None or close_value <= 0
+            else float(average_true_range14) / close_value * 100
+        )
+
+        quality = "ready"
+        if int(history_bars) < 60:
+            quality = "insufficient_history"
+        elif latest_date != trade_date:
+            quality = "stale_latest_bar"
+
+        score = None
+        reasons: list[str] = []
+        risk_flags: list[str] = []
+        if quality == "ready":
+            eligible += 1
+            score = 0
+            if sma20_value is not None and sma60_value is not None:
+                if close_value > sma20_value > sma60_value:
+                    score += 2
+                    reasons.append("close_above_rising_average_stack")
+                elif close_value > sma20_value:
+                    score += 1
+                    reasons.append("close_above_sma20")
+                elif close_value < sma20_value < sma60_value:
+                    score -= 2
+                    reasons.append("close_below_falling_average_stack")
+            if return_20d is not None:
+                if return_20d >= 5:
+                    score += 2
+                    reasons.append("positive_20_session_momentum")
+                elif return_20d > 0:
+                    score += 1
+                    reasons.append("positive_20_session_return")
+                elif return_20d < 0:
+                    score -= 1
+                    reasons.append("negative_20_session_return")
+            if return_5d is not None:
+                if return_5d > 0:
+                    score += 1
+                    reasons.append("positive_5_session_momentum")
+                elif return_5d < 0:
+                    score -= 1
+                    reasons.append("negative_5_session_return")
+            if relative_volume is not None:
+                if relative_volume >= 1.5:
+                    score += 1
+                    reasons.append("volume_above_20_session_average")
+                elif relative_volume < 0.7:
+                    score -= 1
+                    reasons.append("volume_below_20_session_average")
+            if rsi is not None:
+                if 50 <= rsi <= 70:
+                    score += 1
+                    reasons.append("rsi_in_positive_momentum_band")
+                elif rsi > 80:
+                    score -= 1
+                    risk_flags.append("rsi_overbought")
+                elif rsi < 30:
+                    risk_flags.append("rsi_oversold")
+            if atr_pct is not None and atr_pct >= 8:
+                risk_flags.append("high_14_session_atr")
+        else:
+            risk_flags.append(quality)
+
+        candidates.append(
+            TechnicalCandidate(
+                instrument_id=instrument_id,
+                name=name,
+                exchange=exchange,
+                trade_date=latest_date,
+                close=close_value,
+                history_bars=int(history_bars),
+                quality_status=quality,
+                return_5d_pct=return_5d,
+                return_20d_pct=return_20d,
+                sma20=sma20_value,
+                sma60=sma60_value,
+                rsi14=rsi,
+                relative_volume20=relative_volume,
+                atr14_pct=atr_pct,
+                score=score,
+                reasons=tuple(reasons),
+                risk_flags=tuple(risk_flags),
+            )
+        )
+
+    candidates.sort(
+        key=lambda item: (
+            item.score is None,
+            -(item.score if item.score is not None else 0),
+            -(
+                item.return_20d_pct
+                if item.return_20d_pct is not None
+                else -10_000
+            ),
+            item.instrument_id,
+        )
+    )
+    return TechnicalScreen(
+        trade_date=trade_date,
+        asof=asof.astimezone(UTC),
+        observed_instruments=len(rows),
+        eligible_instruments=eligible,
+        excluded_instruments=len(rows) - eligible,
+        lookback_sessions=lookback_sessions,
+        items=tuple(candidates[:limit]),
+    )

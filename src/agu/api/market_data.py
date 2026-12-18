@@ -18,6 +18,7 @@ from agu.market_limit_analysis import (
 )
 from agu.market_regime import MarketRegimeInput, calculate_market_regime
 from agu.storage import open_database
+from agu.technical_screen import calculate_technical_screen
 
 _CORE_TABLES = (
     "instrument_master",
@@ -177,6 +178,37 @@ class MarketRegimeResponse(BaseModel):
     explanation: str
 
 
+class TechnicalCandidateResponse(BaseModel):
+    instrument_id: str
+    name: str
+    exchange: str
+    trade_date: date
+    close: float
+    history_bars: int
+    quality_status: str
+    return_5d_pct: float | None
+    return_20d_pct: float | None
+    sma20: float | None
+    sma60: float | None
+    rsi14: float | None
+    relative_volume20: float | None
+    atr14_pct: float | None
+    score: int | None
+    reasons: list[str]
+    risk_flags: list[str]
+
+
+class TechnicalScreenResponse(BaseModel):
+    trade_date: date
+    asof: datetime
+    observed_instruments: int
+    eligible_instruments: int
+    excluded_instruments: int
+    lookback_sessions: int
+    universe_basis: str
+    items: list[TechnicalCandidateResponse]
+
+
 class MarketBreadthResponse(BaseModel):
     trade_date: date
     asof: datetime
@@ -212,6 +244,70 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 row_counts=row_counts,
                 daily_bars_start=date_range[0],
                 daily_bars_end=date_range[1],
+            )
+        finally:
+            connection.close()
+
+
+    @router.get("/screening/technical", response_model=TechnicalScreenResponse)
+    def technical_screen(
+        trade_date: date,
+        asof: datetime,
+        limit: int = Query(default=50, ge=1, le=200),
+        lookback_sessions: int = Query(default=120, ge=60, le=250),
+    ) -> TechnicalScreenResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            ) from exc
+        try:
+            result = calculate_technical_screen(
+                connection,
+                trade_date,
+                asof=asof,
+                limit=limit,
+                lookback_sessions=lookback_sessions,
+            )
+            return TechnicalScreenResponse(
+                trade_date=result.trade_date,
+                asof=result.asof,
+                observed_instruments=result.observed_instruments,
+                eligible_instruments=result.eligible_instruments,
+                excluded_instruments=result.excluded_instruments,
+                lookback_sessions=result.lookback_sessions,
+                universe_basis=(
+                    "current instrument master; screening only, not a historical backtest universe"
+                ),
+                items=[
+                    TechnicalCandidateResponse(
+                        instrument_id=item.instrument_id,
+                        name=item.name,
+                        exchange=item.exchange,
+                        trade_date=item.trade_date,
+                        close=item.close,
+                        history_bars=item.history_bars,
+                        quality_status=item.quality_status,
+                        return_5d_pct=item.return_5d_pct,
+                        return_20d_pct=item.return_20d_pct,
+                        sma20=item.sma20,
+                        sma60=item.sma60,
+                        rsi14=item.rsi14,
+                        relative_volume20=item.relative_volume20,
+                        atr14_pct=item.atr14_pct,
+                        score=item.score,
+                        reasons=list(item.reasons),
+                        risk_flags=list(item.risk_flags),
+                    )
+                    for item in result.items
+                ],
             )
         finally:
             connection.close()
