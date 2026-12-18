@@ -103,6 +103,7 @@ def test_similar_pattern_scan_matches_shape_and_excludes_overlapping_sample(tmp_
                     session,
                     True,
                     sessions[index - 1] if index else None,
+                    reference_asof,
                 )
                 for index, session in enumerate(sessions)
             ],
@@ -201,6 +202,7 @@ def test_similar_pattern_api_requires_sample_metadata_and_returns_matches(tmp_pa
                     session,
                     True,
                     sessions[index - 1] if index else None,
+                    reference_asof,
                 )
                 for index, session in enumerate(sessions)
             ],
@@ -260,6 +262,7 @@ def test_similar_pattern_rejects_non_daily_sample_and_invalid_asof(tmp_path: Pat
                     session,
                     True,
                     sessions[index - 1] if index else None,
+                    reference_asof,
                 )
                 for index, session in enumerate(sessions)
             ],
