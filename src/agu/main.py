@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from agu.api.market_data import build_market_data_router
@@ -52,6 +54,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(build_system_router(runtime_settings))
     app.include_router(build_market_data_router(runtime_settings))
+
+    configured_dist = os.getenv("AGU_WEB_DIST_DIR")
+    web_dist = (
+        Path(configured_dist).expanduser().resolve()
+        if configured_dist
+        else Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    )
+    if (web_dist / "index.html").is_file():
+        app.mount(
+            "/",
+            StaticFiles(directory=str(web_dist), html=True),
+            name="frontend",
+        )
     return app
 
 

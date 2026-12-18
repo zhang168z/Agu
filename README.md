@@ -58,11 +58,11 @@ The initial architecture is modular and local-first. A component is added only w
 
 ## Frontend development
 
-The React/Vite dashboard lives in `frontend/`. Start the API on `127.0.0.1:8000`, then run `npm install` and `npm run dev` from that directory. Vite proxies `/api` requests to the local API. The production bundle is created with `npm run build`; static serving is a separate deployment integration step.
+The React/Vite dashboard lives in `frontend/`. Start the API on `127.0.0.1:8000`, then run `npm install` and `npm run dev` from that directory. Vite proxies `/api` requests to the local API. The production bundle is created with `npm run build` and is served by FastAPI at `/` when `frontend/dist/index.html` exists. Set `AGU_WEB_DIST_DIR` when the bundle is stored elsewhere.
 
 ## Development
 
-The initial API, schema v4 migrations, provider contract, transactional reference/daily/index/sector imports, durable checkpoints, quality reports, Parquet archive helpers, point-in-time market breadth/activity, index regime indicators, and sector rotation ranking are in place. Frontend, licensed provider-specific adapters, and screening/backtesting/research workflows remain future implementation gates.
+The API, schema v6 migrations, provider contract, transactional reference/daily/index/sector imports, durable checkpoints, quality reports, Parquet archive helpers, point-in-time market breadth/activity, index regime indicators, and sector rotation ranking are in place. A React/ECharts market overview dashboard is available; licensed provider-specific adapters and screening/backtesting/research workflows remain future implementation gates.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md), and [docs/DECISIONS.md](docs/DECISIONS.md).
 
@@ -80,8 +80,9 @@ Agu provides analytical research support, not personalized investment advice. Ma
    `python -m pip install --upgrade pip`
    `python -m pip install -e ".[dev]"`
 3. Copy `.env.example` to `.env`. Before initializing storage, set `AGU_DATA_DIR` to the chosen data volume after checking the physical-disk layout.
-4. Start the API bound to loopback only:
+4. Build the local dashboard from `frontend/` with `npm install` and `npm run build`.
+5. Start the API bound to loopback only:
    `uvicorn agu.main:app --host 127.0.0.1 --port 8000`
-5. Review `GET /api/v1/system/storage/plan`. Only after the displayed path and free-space reserve are correct, call `POST /api/v1/system/storage/initialize`.
+6. Open `http://127.0.0.1:8000/` for the dashboard. Review `GET /api/v1/system/storage/plan`. Only after the displayed path and free-space reserve are correct, call `POST /api/v1/system/storage/initialize`.
 
 The API does not create the database at startup. Keep it bound to `127.0.0.1`; do not expose the unauthenticated local administration endpoints to a network.
