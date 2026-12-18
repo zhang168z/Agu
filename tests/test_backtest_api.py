@@ -122,6 +122,9 @@ def _seed_backtest_database(settings):
         source="fixture",
         batch_id="bars",
     )
+    connection.execute(
+        "UPDATE daily_bar_versions SET ingested_at = source_asof"
+    )
     connection.close()
     return signal_day, execution_day
 
