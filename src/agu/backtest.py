@@ -105,6 +105,7 @@ def run_backtest(
     sessions: Sequence[date],
     bars_by_date: Mapping[date, Mapping[str, DailyExecutionBar]],
     config: BacktestConfig,
+    input_limitations: Sequence[str] = (),
 ) -> BacktestResult:
     """Run next-session open orders with T+1, costs, conservative fills, and daily NAV.
 
@@ -259,5 +260,6 @@ def run_backtest(
                 "Corporate actions, dividends, financing costs, and taxes not included "
                 "in ExecutionCostConfig are not modelled."
             ),
+            *input_limitations,
         ),
     )
