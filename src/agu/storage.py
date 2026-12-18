@@ -10,7 +10,7 @@ import duckdb
 
 from agu.config import Settings
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 
 class InsufficientDiskSpaceError(RuntimeError):
@@ -498,6 +498,32 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
             )
             connection.execute(
                 "INSERT INTO agu_schema_migrations (version) VALUES (12)"
+            )
+
+        if current_version < 13:
+            connection.execute(
+                "ALTER TABLE trade_calendar ADD COLUMN IF NOT EXISTS source_asof TIMESTAMP"
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS trade_calendar_versions (
+                    exchange VARCHAR NOT NULL,
+                    trade_date DATE NOT NULL,
+                    is_open BOOLEAN NOT NULL,
+                    previous_trade_date DATE,
+                    source VARCHAR NOT NULL,
+                    source_asof TIMESTAMP NOT NULL,
+                    payload_hash VARCHAR NOT NULL,
+                    ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (
+                        exchange, trade_date, source, source_asof, payload_hash
+                    ),
+                    CHECK (length(payload_hash) = 64)
+                )
+                """
+            )
+            connection.execute(
+                "INSERT INTO agu_schema_migrations (version) VALUES (13)"
             )
         connection.execute("COMMIT")
     except Exception:
