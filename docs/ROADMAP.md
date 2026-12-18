@@ -44,7 +44,8 @@ Breadth uses only bars with a non-null source timestamp available at the request
 ## Gate 3 — Screening and research
 - [x] Add bounded technical indicators (5/20-session returns, SMA20/60, RSI14, relative volume20, ATR14).
 - [x] Add explainable rule-based ranking, history-completeness gates, and a read-only technical screening API.
-- [ ] Reconstruct a separate survivorship-free historical universe and exchange-calendar snapshot at each candidate/decision date; query-time version snapshots alone are not sufficient for backtests.
+- [x] Add a strict event-date universe resolver using versioned instrument master, effective-dated classifications, and exchange-calendar snapshots with source/ingestion cutoffs.
+- [ ] Validate complete historical provider coverage and integrate the resolver into screening and backtesting before claiming survivorship-free results.
 - [x] Add point-in-time TTM revenue/profit/cash-flow and core balance-sheet ratio snapshot.
 - [ ] Add fundamentals quality, valuation multiples, peer normalization, and volume/price pattern filters.
 - [ ] Candidate dossier with evidence links and freshness.
