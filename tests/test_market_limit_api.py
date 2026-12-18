@@ -25,7 +25,7 @@ def test_market_limit_summary_api_returns_coverage_and_known_counts(tmp_path: Pa
             connection,
             [
                 TradingSession("SZ", date(2026, 12, 16), True),
-                TradingSession("SZ", date(2026, 12, 17), True),
+                TradingSession("SZ", date(2026, 12, 17), True, date(2026, 12, 16)),
             ],
             source="fixture",
             batch_id="calendar",
