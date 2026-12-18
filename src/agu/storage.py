@@ -10,7 +10,7 @@ import duckdb
 
 from agu.config import Settings
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 class InsufficientDiskSpaceError(RuntimeError):
@@ -314,6 +314,31 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                 """
             )
             connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (6)")
+        if current_version < 7:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS chart_samples (
+                    sample_id VARCHAR PRIMARY KEY,
+                    instrument_id VARCHAR,
+                    trade_date DATE,
+                    timeframe VARCHAR NOT NULL,
+                    label VARCHAR NOT NULL,
+                    image_relpath VARCHAR NOT NULL UNIQUE,
+                    original_filename VARCHAR NOT NULL,
+                    content_type VARCHAR NOT NULL,
+                    image_sha256 VARCHAR NOT NULL,
+                    file_size_bytes BIGINT NOT NULL,
+                    notes VARCHAR,
+                    tags_json VARCHAR NOT NULL DEFAULT '[]',
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    CHECK (timeframe IN ('daily', 'weekly', 'monthly', 'intraday')),
+                    CHECK (label IN ('preferred', 'rejected', 'neutral')),
+                    CHECK (file_size_bytes > 0)
+                )
+                """
+            )
+            connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (7)")
         connection.execute("COMMIT")
     except Exception:
         connection.execute("ROLLBACK")

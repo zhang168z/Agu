@@ -52,8 +52,9 @@ Breadth uses only bars with a non-null source timestamp available at the request
 - [ ] Strategy versioning and manual promotion gate.
 
 ## Gate 5 — Personal chart library
-- [ ] Local upload and metadata labeling.
-- [ ] Similarity baseline and forward-return windows (5/10/20/60 sessions).
+- [x] Local chart image upload, metadata, preferred/rejected/neutral feedback, and private local retrieval.
+- [ ] Normalized OHLC/volume pattern signatures and nearest-neighbor similarity baseline.
+- [ ] Forward-return windows (5/10/20/60 sessions) with point-in-time data lineage.
 - [ ] Sample-size, selection-bias, and regime breakdown reporting.
 - [ ] Explicit user consent before any image or personal context leaves the device.
 

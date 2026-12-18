@@ -39,6 +39,7 @@ def test_database_initializes_core_contracts_and_is_idempotent(tmp_path: Path) -
             "sector_membership",
             "sector_daily_bars",
             "price_limit_rules",
+            "chart_samples",
             "agu_schema_migrations",
         }
         actual = {
@@ -50,11 +51,11 @@ def test_database_initializes_core_contracts_and_is_idempotent(tmp_path: Path) -
         assert expected.issubset(actual)
         assert connection.execute(
             "SELECT MAX(version) FROM agu_schema_migrations"
-        ).fetchone()[0] == 6
+        ).fetchone()[0] == 7
         initialize_schema(connection)
         assert connection.execute(
             "SELECT COUNT(*) FROM agu_schema_migrations"
-        ).fetchone()[0] == 6
+        ).fetchone()[0] == 7
     finally:
         connection.close()
 
@@ -80,7 +81,7 @@ def test_read_only_connection_does_not_create_temp_directories(tmp_path: Path) -
 
     connection = open_database(settings, read_only=True)
     try:
-        assert connection.execute("SELECT COUNT(*) FROM agu_schema_migrations").fetchone()[0] == 6
+        assert connection.execute("SELECT COUNT(*) FROM agu_schema_migrations").fetchone()[0] == 7
         assert not temp_dir.exists()
     finally:
         connection.close()
@@ -127,7 +128,7 @@ def test_disk_reserve_is_checked_before_any_storage_path_is_created(
 
 
 
-def test_schema_v2_database_migrates_to_v6(tmp_path: Path) -> None:
+def test_schema_v2_database_migrates_to_v7(tmp_path: Path) -> None:
     database_path = tmp_path / "legacy-v2.duckdb"
     connection = duckdb.connect(str(database_path))
     try:
@@ -152,13 +153,14 @@ def test_schema_v2_database_migrates_to_v6(tmp_path: Path) -> None:
         initialize_schema(connection)
         assert connection.execute(
             "SELECT MAX(version) FROM agu_schema_migrations"
-        ).fetchone()[0] == 6
+        ).fetchone()[0] == 7
         assert connection.execute(
             """SELECT COUNT(*) FROM information_schema.tables
                WHERE table_name IN (
                    'index_daily_bars', 'sector_master', 'sector_membership',
-                   'sector_daily_bars', 'price_limit_rules', 'instrument_classifications'
+                   'sector_daily_bars', 'price_limit_rules', 'instrument_classifications',
+                   'chart_samples'
                )"""
-        ).fetchone()[0] == 6
+        ).fetchone()[0] == 7
     finally:
         connection.close()

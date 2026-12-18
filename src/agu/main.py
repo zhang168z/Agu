@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from agu.api.market_data import build_market_data_router
+from agu.api.patterns import build_patterns_router
 from agu.api.system import build_system_router
 from agu.config import Settings
 
@@ -54,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(build_system_router(runtime_settings))
     app.include_router(build_market_data_router(runtime_settings))
+    app.include_router(build_patterns_router(runtime_settings))
 
     configured_dist = os.getenv("AGU_WEB_DIST_DIR")
     web_dist = (
