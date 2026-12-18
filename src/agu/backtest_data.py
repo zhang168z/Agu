@@ -485,7 +485,9 @@ def load_execution_market_data(
             ),
             (
                 "Price-limit classification uses versioned rules, classifications, "
-                "calendar, and previous-close bars available by the dataset cutoff."
+                "calendar, and previous-close bars available by the dataset cutoff, "
+                "not a separate pre-open cutoff for each historical session; later "
+                "revisions may change historical limit-state labels."
             ),
             (
                 "If listing-date history predates available calendar history, "
