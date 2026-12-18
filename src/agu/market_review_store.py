@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
+import datetime as dt
 import hashlib
 import json
-from dataclasses import dataclass
-from datetime import UTC, date, datetime
 
 
 COMPONENTS = (
@@ -19,25 +19,25 @@ COMPONENTS = (
 )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclasses.dataclass(frozen=True, slots=True)
 class MarketReviewSnapshot:
     snapshot_id: str
-    trade_date: date
-    asof: datetime
+    trade_date: dt.date
+    asof: dt.datetime
     index_id: str
     payload_hash: str
     source_timestamps: dict[str, str | None]
     report: dict[str, object]
-    created_at: datetime
+    created_at: dt.datetime
 
 
-@dataclass(frozen=True, slots=True)
+@dataclasses.dataclass(frozen=True, slots=True)
 class MarketReviewPersistResult:
     snapshot: MarketReviewSnapshot
     created: bool
 
 
-def _normalize_report(report: dict[str, object]) -> tuple[Any, ...]:
+def _normalize_report(report: dict[str, object]) -> tuple[object, ...]:
     if not isinstance(report, dict):
         raise ValueError("report must be a JSON object")
     required = {"trade_date", "asof", "index", "breadth", "activity",
@@ -45,16 +45,16 @@ def _normalize_report(report: dict[str, object]) -> tuple[Any, ...]:
     missing = required.difference(report)
     if missing:
         raise ValueError(f"market review is missing fields: {', '.join(sorted(missing))}")
-    trade_date = date.fromisoformat(report["trade_date"])
+    trade_date = dt.date.fromisoformat(report["trade_date"])
     asof_value = report["asof"]
     asof = (
-        datetime.fromisoformat(asof_value)
+        dt.datetime.fromisoformat(asof_value)
         if isinstance(asof_value, str)
         else asof_value
     )
-    if not isinstance(asof, datetime) or asof.tzinfo is None:
+    if not isinstance(asof, dt.datetime) or asof.tzinfo is None:
         raise ValueError("report asof must include a timezone offset")
-    asof = asof.astimezone(UTC)
+    asof = asof.astimezone(dt.UTC)
     index_payload = report["index"]
     if not isinstance(index_payload, dict) or not index_payload.get("index_id"):
         raise ValueError("market review must include index.index_id")
@@ -68,10 +68,10 @@ def _normalize_report(report: dict[str, object]) -> tuple[Any, ...]:
             raise ValueError(f"market review component {component} must be an object")
         timestamp = payload.get("asof")
         if timestamp is not None:
-            parsed = datetime.fromisoformat(timestamp) if isinstance(timestamp, str) else timestamp
-            if not isinstance(parsed, datetime) or parsed.tzinfo is None:
+            parsed = dt.datetime.fromisoformat(timestamp) if isinstance(timestamp, str) else timestamp
+            if not isinstance(parsed, dt.datetime) or parsed.tzinfo is None:
                 raise ValueError(f"component {component} asof must include a timezone offset")
-            parsed = parsed.astimezone(UTC)
+            parsed = parsed.astimezone(dt.UTC)
             if parsed > asof:
                 raise ValueError(
                     f"component {component} timestamp cannot be later than report asof"
@@ -93,9 +93,7 @@ def _normalize_report(report: dict[str, object]) -> tuple[Any, ...]:
     )
     payload_hash = hashlib.sha256(report_json.encode()).hexdigest()
     snapshot_id = hashlib.sha256(
-        f"{trade_date.isoformat()}|{asof.isoformat()}|{index_id}|{payload_hash}".encode(
-            "utf-8"
-        )
+        f"{trade_date.isoformat()}|{asof.isoformat()}|{index_id}|{payload_hash}".encode()
     ).hexdigest()
     return (
         snapshot_id,
@@ -164,20 +162,20 @@ def get_market_review_snapshot(
     return MarketReviewSnapshot(
         snapshot_id=row[0],
         trade_date=row[1],
-        asof=row[2].replace(tzinfo=UTC),
+        asof=row[2].replace(tzinfo=dt.UTC),
         index_id=row[3],
         payload_hash=row[4],
         source_timestamps=json.loads(row[5]),
         report=json.loads(row[6]),
-        created_at=row[7].replace(tzinfo=UTC),
+        created_at=row[7].replace(tzinfo=dt.UTC),
     )
 
 
 def list_market_review_snapshots(
     connection,
     *,
-    start_date: date | None = None,
-    end_date: date | None = None,
+    start_date: dt.date | None = None,
+    end_date: dt.date | None = None,
     index_id: str | None = None,
     limit: int = 100,
 ) -> tuple[MarketReviewSnapshot, ...]:
