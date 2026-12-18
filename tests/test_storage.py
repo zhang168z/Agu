@@ -82,7 +82,7 @@ def test_read_only_connection_does_not_create_temp_directories(tmp_path: Path) -
 
     connection = open_database(settings, read_only=True)
     try:
-        assert connection.execute("SELECT COUNT(*) FROM agu_schema_migrations").fetchone()[0] == 7
+        assert connection.execute("SELECT COUNT(*) FROM agu_schema_migrations").fetchone()[0] == 8
         assert not temp_dir.exists()
     finally:
         connection.close()
@@ -154,7 +154,7 @@ def test_schema_v2_database_migrates_to_v8(tmp_path: Path) -> None:
         initialize_schema(connection)
         assert connection.execute(
             "SELECT MAX(version) FROM agu_schema_migrations"
-        ).fetchone()[0] == 7
+        ).fetchone()[0] == 8
         assert connection.execute(
             """SELECT COUNT(*) FROM information_schema.tables
                WHERE table_name IN (

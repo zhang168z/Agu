@@ -24,6 +24,7 @@ _CORE_TABLES = (
     "instrument_master",
     "trade_calendar",
     "daily_bars",
+    "daily_bar_versions",
     "adjustment_factors",
     "instrument_classifications",
     "data_batches",

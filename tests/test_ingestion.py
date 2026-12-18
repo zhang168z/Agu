@@ -110,7 +110,7 @@ def test_repeated_batch_id_is_rejected(tmp_path: Path) -> None:
 def test_multiple_versions_in_one_batch_keep_newest_canonical_row(tmp_path: Path) -> None:
     connection = make_connection(tmp_path)
     newest = bar(close="10.50", asof="2026-12-17T09:00:00+00:00")
-    older = bar(close="8.00", asof="2026-12-16T08:00:00+00:00")
+    older = bar(close="10.00", asof="2026-12-16T08:00:00+00:00")
     try:
         ingest_daily_bars(
             connection,
