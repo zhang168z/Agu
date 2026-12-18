@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from agu.config import Settings
@@ -103,6 +103,17 @@ def test_event_date_universe_excludes_future_ingestion_and_unknown_history(tmp_p
             classifications,
             source="classification-a",
             batch_id="classifications-base",
+        )
+        import_instrument_classifications(
+            connection,
+            [
+                InstrumentClassification(
+                    "600005.SH", "SH", "GROWTH", "NORMAL",
+                    date(2020, 1, 1), available_at, date(2010, 1, 1),
+                )
+            ],
+            source="classification-b",
+            batch_id="classification-conflict",
         )
         connection.execute(
             "UPDATE instrument_master_versions SET ingested_at = ?",
