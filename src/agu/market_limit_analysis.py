@@ -1,4 +1,4 @@
-"""Point-in-time daily market price-limit classification and coverage."""
+"""Point-in-time daily market price-limit classification and bounded coverage."""
 
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from agu.market_limits import (
 from agu.price_limits import (
     LimitState,
     PriceLimitRule,
+    StreakObservation,
+    calculate_limit_up_streaks,
     observe_daily_limit,
     select_rule,
 )
@@ -28,6 +30,8 @@ class MarketLimitReport:
     classified_count: int
     unknown_count: int
     summary: MarketLimitSummary
+    states: dict[str, LimitState]
+    exchanges: dict[str, str]
 
 
 def calculate_market_limit_report(
@@ -36,7 +40,7 @@ def calculate_market_limit_report(
     *,
     asof: datetime,
 ) -> MarketLimitReport:
-    """Classify available daily bars using only rules/classifications known by asof."""
+    """Classify one session using bounded current/previous-day bar reads."""
     if asof.tzinfo is None:
         raise ValueError("asof must be timezone-aware")
     cutoff = asof.astimezone(UTC).replace(tzinfo=None)
@@ -45,23 +49,6 @@ def calculate_market_limit_report(
             "SELECT COUNT(*) FROM daily_bars WHERE trade_date = ?", [trade_date]
         ).fetchone()[0]
     )
-
-    bars = connection.execute(
-        """
-        WITH eligible AS (
-            SELECT instrument_id, trade_date, open, high, low, close, source_asof,
-                   LAG(close) OVER (
-                       PARTITION BY instrument_id ORDER BY trade_date
-                   ) AS previous_close
-            FROM daily_bars
-            WHERE trade_date <= ? AND source_asof IS NOT NULL AND source_asof <= ?
-        )
-        SELECT instrument_id, open, high, low, close, previous_close
-        FROM eligible
-        WHERE trade_date = ?
-        """,
-        [trade_date, cutoff, trade_date],
-    ).fetchall()
 
     classifications = connection.execute(
         """
@@ -119,17 +106,72 @@ def calculate_market_limit_report(
     for exchange, session_date in calendar_rows:
         sessions_by_exchange.setdefault(exchange, []).append(session_date)
 
+    previous_rows = connection.execute(
+        """
+        SELECT exchange, previous_trade_date
+        FROM trade_calendar
+        WHERE trade_date = ? AND is_open
+        """,
+        [trade_date],
+    ).fetchall()
+    previous_by_exchange = {
+        exchange: previous_date for exchange, previous_date in previous_rows
+    }
+
+    bars = connection.execute(
+        """
+        SELECT instrument_id, open, high, low, close, source, source_asof
+        FROM daily_bars
+        WHERE trade_date = ? AND source_asof IS NOT NULL AND source_asof <= ?
+        """,
+        [trade_date, cutoff],
+    ).fetchall()
+
+    previous_dates = sorted(
+        {value for value in previous_by_exchange.values() if value is not None}
+    )
+    previous_closes: dict[tuple[str, date], Decimal] = {}
+    if previous_dates:
+        placeholders = ", ".join("?" for _ in previous_dates)
+        previous_rows = connection.execute(
+            f"""
+            SELECT instrument_id, trade_date, close
+            FROM daily_bars
+            WHERE trade_date IN ({placeholders})
+              AND source_asof IS NOT NULL AND source_asof <= ?
+            """,
+            [*previous_dates, cutoff],
+        ).fetchall()
+        previous_closes = {
+            (row[0], row[1]): Decimal(row[2]) for row in previous_rows
+        }
+
     observations: list[InstrumentLimitState] = []
+    states: dict[str, LimitState] = {}
+    exchanges: dict[str, str] = {}
     classified_count = 0
-    for instrument_id, open_price, high, low, close, previous_close in bars:
+    for (
+        instrument_id,
+        open_price,
+        high,
+        low,
+        close,
+        _bar_source,
+        _bar_asof,
+    ) in bars:
         candidates = classification_map.get(instrument_id, [])
-        if not candidates or previous_close is None:
-            observations.append(InstrumentLimitState(instrument_id, LimitState.UNKNOWN))
+        if not candidates:
+            state = LimitState.UNKNOWN
+            observations.append(InstrumentLimitState(instrument_id, state))
+            states[instrument_id] = state
             continue
+
         latest_asof = candidates[0][8]
         latest = [row for row in candidates if row[8] == latest_asof]
         if len(latest) != 1:
-            observations.append(InstrumentLimitState(instrument_id, LimitState.UNKNOWN))
+            state = LimitState.UNKNOWN
+            observations.append(InstrumentLimitState(instrument_id, state))
+            states[instrument_id] = state
             continue
 
         classification = latest[0]
@@ -138,6 +180,13 @@ def calculate_market_limit_report(
             classification[2],
             classification[3],
             classification[4],
+        )
+        exchanges[instrument_id] = exchange
+        previous_date = previous_by_exchange.get(exchange)
+        previous_close = (
+            previous_closes.get((instrument_id, previous_date))
+            if previous_date is not None
+            else None
         )
         try:
             rule = select_rule(
@@ -159,23 +208,27 @@ def calculate_market_limit_report(
                     bisect_right(sessions, trade_date)
                     - bisect_left(sessions, listing_date)
                 )
-        try:
-            result = observe_daily_limit(
-                rule,
-                trade_date=trade_date,
-                listing_session=listing_session,
-                previous_close=Decimal(previous_close),
-                open_price=Decimal(open_price),
-                high=Decimal(high),
-                low=Decimal(low),
-                close=Decimal(close),
-            )
-        except ValueError:
+        if previous_close is None:
             result = None
+        else:
+            try:
+                result = observe_daily_limit(
+                    rule,
+                    trade_date=trade_date,
+                    listing_session=listing_session,
+                    previous_close=previous_close,
+                    open_price=Decimal(open_price),
+                    high=Decimal(high),
+                    low=Decimal(low),
+                    close=Decimal(close),
+                )
+            except ValueError:
+                result = None
         state = LimitState.UNKNOWN if result is None else result.state
         if state != LimitState.UNKNOWN:
             classified_count += 1
         observations.append(InstrumentLimitState(instrument_id, state))
+        states[instrument_id] = state
 
     summary = summarize_market_limits(observations)
     missing = max(0, observed_count - len(observations))
@@ -193,4 +246,146 @@ def calculate_market_limit_report(
         classified_count=classified_count,
         unknown_count=summary.unknown_count,
         summary=summary,
+        states=states,
+        exchanges=exchanges,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class MarketLimitLadder:
+    trade_date: date
+    lookback_sessions: int
+    classified_instruments: int
+    streak_known_count: int
+    streak_unknown_count: int
+    first_board_count: int
+    second_board_count: int
+    third_board_count: int
+    four_plus_board_count: int
+    max_known_board_height: int | None
+    promotion_sample_count: int
+    promoted_count: int
+    promotion_rate_pct: Decimal | None
+    streak_coverage_pct: float | None
+
+
+def calculate_market_limit_ladder(
+    connection,
+    trade_date: date,
+    *,
+    asof: datetime,
+    lookback_sessions: int = 20,
+    target_report: MarketLimitReport | None = None,
+) -> MarketLimitLadder:
+    """Calculate conservative board heights and first-to-second promotion statistics."""
+    if not 2 <= lookback_sessions <= 60:
+        raise ValueError("lookback_sessions must be between 2 and 60")
+    current = target_report or calculate_market_limit_report(
+        connection, trade_date, asof=asof
+    )
+    exchanges = sorted(set(current.exchanges.values()))
+    sessions_by_exchange: dict[str, list[date]] = {exchange: [] for exchange in exchanges}
+    if exchanges:
+        placeholders = ", ".join("?" for _ in exchanges)
+        rows = connection.execute(
+            f"""
+            SELECT exchange, trade_date
+            FROM trade_calendar
+            WHERE is_open AND trade_date <= ? AND exchange IN ({placeholders})
+            ORDER BY exchange, trade_date
+            """,
+            [trade_date, *exchanges],
+        ).fetchall()
+        for exchange, session_date in rows:
+            sessions_by_exchange[exchange].append(session_date)
+
+    selected_sessions = {
+        exchange: sessions[-lookback_sessions:]
+        for exchange, sessions in sessions_by_exchange.items()
+    }
+    required_dates = sorted(
+        {session for sessions in selected_sessions.values() for session in sessions}
+    )
+    reports_by_date = {trade_date: current}
+    for session_date in required_dates:
+        if session_date not in reports_by_date:
+            reports_by_date[session_date] = calculate_market_limit_report(
+                connection, session_date, asof=asof
+            )
+
+    streak_known = 0
+    streak_unknown = 0
+    first_board = 0
+    second_board = 0
+    third_board = 0
+    four_plus = 0
+    max_height = 0
+    promotion_sample = 0
+    promoted = 0
+
+    for instrument_id, exchange in current.exchanges.items():
+        dates = selected_sessions.get(exchange, [])
+        if trade_date not in dates:
+            streak_unknown += 1
+            continue
+        history = [
+            StreakObservation(date.min, LimitState.UNKNOWN),
+            *[
+                StreakObservation(
+                    session_date,
+                    reports_by_date[session_date].states.get(
+                        instrument_id, LimitState.UNKNOWN
+                    ),
+                )
+                for session_date in dates
+            ],
+        ]
+        streaks = calculate_limit_up_streaks(history)
+        current_streak = streaks.get(trade_date)
+        current_state = current.states.get(instrument_id, LimitState.UNKNOWN)
+        if current_streak is None:
+            streak_unknown += 1
+        else:
+            streak_known += 1
+            max_height = max(max_height, current_streak)
+            if current_streak == 1:
+                first_board += 1
+            elif current_streak == 2:
+                second_board += 1
+            elif current_streak == 3:
+                third_board += 1
+            elif current_streak >= 4:
+                four_plus += 1
+
+        previous_streak = (
+            streaks.get(dates[-2]) if len(dates) >= 2 else None
+        )
+        if previous_streak == 1 and current_state != LimitState.UNKNOWN:
+            promotion_sample += 1
+            if current_state in {
+                LimitState.LIMIT_UP,
+                LimitState.ONE_WORD_LIMIT_UP,
+            }:
+                promoted += 1
+
+    total = len(current.exchanges)
+    return MarketLimitLadder(
+        trade_date=trade_date,
+        lookback_sessions=lookback_sessions,
+        classified_instruments=total,
+        streak_known_count=streak_known,
+        streak_unknown_count=streak_unknown,
+        first_board_count=first_board,
+        second_board_count=second_board,
+        third_board_count=third_board,
+        four_plus_board_count=four_plus,
+        max_known_board_height=max_height if streak_known else None,
+        promotion_sample_count=promotion_sample,
+        promoted_count=promoted,
+        promotion_rate_pct=(
+            Decimal(promoted) / Decimal(promotion_sample) * 100
+            if promotion_sample
+            else None
+        ),
+        streak_coverage_pct=(streak_known / total * 100) if total else None,
     )

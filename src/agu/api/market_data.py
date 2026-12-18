@@ -11,7 +11,10 @@ from pydantic import BaseModel
 from agu.config import Settings
 from agu.index_regime import calculate_index_regime
 from agu.market_breadth import calculate_market_breadth
-from agu.market_limit_analysis import calculate_market_limit_report
+from agu.market_limit_analysis import (
+    calculate_market_limit_ladder,
+    calculate_market_limit_report,
+)
 from agu.market_regime import MarketRegimeInput, calculate_market_regime
 from agu.storage import open_database
 
@@ -109,6 +112,24 @@ class MarketActivityResponse(BaseModel):
     turnover_coverage_count: int
     turnover_coverage_pct: float | None
     total_turnover: Decimal | None
+
+
+class MarketLimitLadderResponse(BaseModel):
+    trade_date: date
+    asof: datetime
+    lookback_sessions: int
+    classified_instruments: int
+    streak_known_count: int
+    streak_unknown_count: int
+    first_board_count: int
+    second_board_count: int
+    third_board_count: int
+    four_plus_board_count: int
+    max_known_board_height: int | None
+    promotion_sample_count: int
+    promoted_count: int
+    promotion_rate_pct: float | None
+    streak_coverage_pct: float | None
 
 
 class MarketLimitSummaryResponse(BaseModel):
@@ -436,6 +457,58 @@ def build_market_data_router(settings: Settings) -> APIRouter:
         finally:
             connection.close()
 
+
+
+    @router.get("/limits/ladder", response_model=MarketLimitLadderResponse)
+    def market_limit_ladder(
+        trade_date: date,
+        asof: datetime,
+        lookback_sessions: int = Query(default=20, ge=2, le=60),
+    ) -> MarketLimitLadderResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            ) from exc
+        try:
+            report = calculate_market_limit_report(connection, trade_date, asof=asof)
+            ladder = calculate_market_limit_ladder(
+                connection,
+                trade_date,
+                asof=asof,
+                lookback_sessions=lookback_sessions,
+                target_report=report,
+            )
+            return MarketLimitLadderResponse(
+                trade_date=ladder.trade_date,
+                asof=asof.astimezone(UTC),
+                lookback_sessions=ladder.lookback_sessions,
+                classified_instruments=ladder.classified_instruments,
+                streak_known_count=ladder.streak_known_count,
+                streak_unknown_count=ladder.streak_unknown_count,
+                first_board_count=ladder.first_board_count,
+                second_board_count=ladder.second_board_count,
+                third_board_count=ladder.third_board_count,
+                four_plus_board_count=ladder.four_plus_board_count,
+                max_known_board_height=ladder.max_known_board_height,
+                promotion_sample_count=ladder.promotion_sample_count,
+                promoted_count=ladder.promoted_count,
+                promotion_rate_pct=(
+                    None
+                    if ladder.promotion_rate_pct is None
+                    else float(ladder.promotion_rate_pct)
+                ),
+                streak_coverage_pct=ladder.streak_coverage_pct,
+            )
+        finally:
+            connection.close()
 
     @router.get("/regime/summary", response_model=MarketRegimeResponse)
     def market_regime_summary(

@@ -18,8 +18,9 @@ the score is null. With sufficient components, the score maps to risk_off (<= -2
 weak (-1), neutral (0), strong (1), or hot (>= 2). The reported component count and
 coverage make missing inputs visible; no missing component is imputed as neutral.
 
-This version deliberately does not yet use first-board promotion, board height, failed
-breakout counts, intraday seal strength, or turnover expansion. Those metrics require
-complete point-in-time observations and/or licensed intraday data. Thresholds are
+The regime v1 score does not yet incorporate the separately exposed first-board promotion
+and board-height ladder. Failed-breakout counts, intraday seal strength, and turnover
+expansion remain outside this version; those require complete point-in-time observations
+and/or licensed intraday data. Thresholds are
 versioned heuristics and must be evaluated against historical out-of-sample periods
 before being used in any strategy.

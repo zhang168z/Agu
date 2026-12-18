@@ -28,7 +28,8 @@ Gate 1 automated exit criteria are met on CI; provider licensing review and targ
 - [x] Add immutable point-in-time instrument board/status/listing-date classification imports and market-wide daily limit summary API.
 - [ ] Add licensed exchange rule ingestion and validate historical security classification coverage.
 - [x] Add daily market-wide limit-up/down, one-word board, touch-but-unsealed counts, and explicit known/unknown coverage.
-- [ ] Add first-board promotion, board-height ladder, and daily sentiment-cycle metrics.
+- [x] Add session-based board-height ladder and first-to-second-board promotion statistics with explicit unknown-streak coverage.
+- [ ] Add daily sentiment-cycle metrics, failed-breakout breadth, and turnover expansion.
 - [x] Add experimental point-in-time market regime scoring from index trend, breadth, and price-limit pressure.
 - [ ] Add daily review reports, turnover expansion, first-board promotion, and board-height ladder with source timestamps.
 

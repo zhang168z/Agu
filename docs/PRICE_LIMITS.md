@@ -28,7 +28,7 @@ time-to-seal, or actual fillability. Those require licensed minute, tick, or ord
 data. Never label a daily OHLC touch as a confirmed intraday break count.
 
 Consecutive limit-up counts use a complete exchange trading-session sequence, not
-calendar days. Unknown/missing observations break certainty.
+calendar days. Unknown/missing observations break certainty. The market-limit ladder API uses a bounded, configurable lookback (2–60 exchange sessions) and reports only known streak heights. If the lookback begins during an unresolved limit-up run, the streak remains unknown rather than being mislabeled as a first board. Promotion rate counts only names with a known prior one-board state and a known current-session state. Ladder coverage is limited to current-session bars with a unique point-in-time instrument classification; it is not a claim of full-market universe coverage.
 
 ## Official references informing the contract
 

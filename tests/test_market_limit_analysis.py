@@ -26,7 +26,7 @@ def test_market_limit_report_is_point_in_time_and_counts_missing_coverage(tmp_pa
             connection,
             [
                 TradingSession("SZ", date(2026, 12, 16), True),
-                TradingSession("SZ", date(2026, 12, 17), True),
+                TradingSession("SZ", date(2026, 12, 17), True, date(2026, 12, 16)),
             ],
             source="fixture",
             batch_id="calendar",

@@ -101,3 +101,16 @@ def test_market_limit_summary_api_returns_coverage_and_known_counts(tmp_path: Pa
     assert regime.status_code == 200
     assert regime.json()["phase"] == "insufficient_data"
     assert regime.json()["score"] is None
+
+    ladder = client.get(
+        "/api/v1/market-data/limits/ladder",
+        params={
+            "trade_date": "2026-12-17",
+            "asof": "2026-12-17T09:00:00+00:00",
+            "lookback_sessions": 2,
+        },
+    )
+    assert ladder.status_code == 200
+    assert ladder.json()["classified_instruments"] == 1
+    assert ladder.json()["streak_unknown_count"] == 1
+    assert ladder.json()["promotion_rate_pct"] is None
