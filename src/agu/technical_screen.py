@@ -108,23 +108,7 @@ def calculate_technical_screen(
 
     rows = connection.execute(
         """
-        WITH bar_ranked AS (
-            SELECT *,
-                   COUNT(DISTINCT payload_hash) OVER (
-                       PARTITION BY instrument_id, trade_date, source_asof
-                   ) AS payload_variants,
-                   ROW_NUMBER() OVER (
-                       PARTITION BY instrument_id, trade_date
-                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
-                   ) AS version_rank
-            FROM daily_bar_versions
-            WHERE source_asof <= ? AND ingested_at <= ?
-        ),
-        bar_snapshot AS (
-            SELECT * FROM bar_ranked
-            WHERE version_rank = 1 AND payload_variants = 1
-        ),
-        master_ranked AS (
+        WITH master_ranked AS (
             SELECT *,
                    COUNT(DISTINCT payload_hash) OVER (
                        PARTITION BY instrument_id, source_asof
@@ -164,6 +148,33 @@ def calculate_technical_screen(
             FROM calendar_snapshot
             WHERE is_open AND trade_date <= ?
         ),
+        session_bounds AS (
+            SELECT exchange, MIN(trade_date) AS start_date
+            FROM exchange_sessions
+            WHERE session_rank <= ?
+            GROUP BY exchange
+        ),
+        bar_ranked AS (
+            SELECT b.*,
+                   COUNT(DISTINCT b.payload_hash) OVER (
+                       PARTITION BY b.instrument_id, b.trade_date, b.source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY b.instrument_id, b.trade_date
+                       ORDER BY b.source_asof DESC, b.ingested_at DESC, b.payload_hash
+                   ) AS version_rank
+            FROM daily_bar_versions b
+            JOIN master_snapshot i ON i.instrument_id = b.instrument_id
+            JOIN session_bounds bounds ON bounds.exchange = i.exchange
+            WHERE b.source_asof <= ? AND b.ingested_at <= ?
+              AND b.trade_date >= bounds.start_date
+              AND b.trade_date <= ?
+              AND b.instrument_id IN (SELECT UNNEST(?))
+        ),
+        bar_snapshot AS (
+            SELECT * FROM bar_ranked
+            WHERE version_rank = 1 AND payload_variants = 1
+        ),
         recent_bars AS (
             SELECT b.instrument_id, i.name, i.exchange, b.trade_date,
                    b.high, b.low, b.close, b.volume, b.turnover
@@ -171,8 +182,6 @@ def calculate_technical_screen(
             JOIN master_snapshot i ON i.instrument_id = b.instrument_id
             JOIN exchange_sessions c
               ON c.exchange = i.exchange AND c.trade_date = b.trade_date
-            WHERE c.session_rank <= ?
-              AND b.instrument_id IN (SELECT UNNEST(?))
         ),
         lagged AS (
             SELECT *,
@@ -261,10 +270,11 @@ def calculate_technical_screen(
             cutoff,
             cutoff,
             cutoff,
+            trade_date,
+            lookback_sessions,
             cutoff,
             cutoff,
             trade_date,
-            lookback_sessions,
             universe_ids,
         ],
     ).fetchall()
