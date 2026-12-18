@@ -105,6 +105,8 @@ export interface TechnicalCandidate {
   instrument_id: string;
   name: string;
   exchange: string;
+  board: string;
+  security_status: string;
   trade_date: string;
   close: number;
   history_bars: number;
@@ -128,6 +130,9 @@ export interface TechnicalScreen {
   eligible_instruments: number;
   excluded_instruments: number;
   lookback_sessions: number;
+  universe_instruments: number;
+  universe_classification_coverage_pct: number | null;
+  universe_data_warnings: string[];
   universe_basis: string;
   items: TechnicalCandidate[];
 }
