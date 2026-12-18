@@ -383,7 +383,10 @@ def build_patterns_router(settings: Settings) -> APIRouter:
                         "Similarity is a normalized OHLCV shape distance, not a "
                         "probability, forecast, or trading signal."
                     ),
-                    "Forward outcomes are descriptive close-to-close statistics, not executable backtest returns.",
+                    (
+                        "Forward outcomes are descriptive close-to-close statistics, "
+                        "not executable backtest returns."
+                    ),
                 ],
                 forward_evaluation=ForwardEvaluationResponse(
                     horizons=list(forward.horizons),
