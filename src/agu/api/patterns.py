@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from agu.config import Settings
+from agu.pattern_matching import find_similar_patterns
 from agu.pattern_samples import (
     ChartSample,
     create_chart_sample,
@@ -22,7 +23,6 @@ from agu.pattern_samples import (
     list_chart_samples,
     update_chart_sample_feedback,
 )
-from agu.pattern_matching import find_similar_patterns
 from agu.storage import open_database
 
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -345,9 +345,18 @@ def build_patterns_router(settings: Settings) -> APIRouter:
                 candidates_scanned=result.candidates_scanned,
                 method=result.method,
                 limitations=[
-                    "Only samples with a linked instrument_id, trade_date, and daily timeframe can be matched.",
-                    "Uses the current instrument master and latest canonical daily-bar rows; overwritten source revisions cannot be reconstructed.",
-                    "Similarity is a normalized OHLCV shape distance, not a probability, forecast, or trading signal.",
+                    (
+                        "Only samples with a linked instrument_id, trade_date, "
+                        "and daily timeframe can be matched."
+                    ),
+                    (
+                        "Uses the current instrument master and latest canonical "
+                        "daily-bar rows; overwritten source revisions cannot be reconstructed."
+                    ),
+                    (
+                        "Similarity is a normalized OHLCV shape distance, not a "
+                        "probability, forecast, or trading signal."
+                    ),
                     "Forward returns are not calculated by this endpoint.",
                 ],
                 matches=[

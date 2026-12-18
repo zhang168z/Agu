@@ -1,6 +1,6 @@
 from datetime import UTC, date, datetime, timedelta
+from math import cos, sin
 from pathlib import Path
-from math import sin, cos
 
 from fastapi.testclient import TestClient
 
