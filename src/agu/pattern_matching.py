@@ -128,8 +128,9 @@ def find_similar_patterns(
     """Match a labelled sample against consecutive historical OHLCV windows.
 
     The scan is bounded to the requested exchange sessions and streams one instrument
-    group at a time. Daily bars and instrument metadata are selected from immutable
-    source versions available by the requested asof cutoff. This is a point-in-time
+    group at a time. Daily bars, instrument metadata, and exchange sessions are
+    selected from immutable source versions available by the requested asof cutoff.
+    This is a point-in-time
     data snapshot at query time, not a survivorship-free universe reconstructed for
     each historical candidate date.
     """
@@ -192,12 +193,28 @@ def find_similar_patterns(
             SELECT * FROM master_ranked
             WHERE version_rank = 1 AND payload_variants = 1
         ),
+        calendar_ranked AS (
+            SELECT *,
+                   COUNT(DISTINCT payload_hash) OVER (
+                       PARTITION BY exchange, trade_date, source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY exchange, trade_date
+                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
+                   ) AS version_rank
+            FROM trade_calendar_versions
+            WHERE source_asof <= ? AND ingested_at <= ?
+        ),
+        calendar_snapshot AS (
+            SELECT * FROM calendar_ranked
+            WHERE version_rank = 1 AND payload_variants = 1
+        ),
         ranked_sessions AS (
             SELECT exchange, trade_date,
                    ROW_NUMBER() OVER (
                        PARTITION BY exchange ORDER BY trade_date DESC
                    ) AS session_rank
-            FROM trade_calendar
+            FROM calendar_snapshot
             WHERE is_open AND trade_date <= ?
         )
         SELECT b.instrument_id, i.name, i.exchange, b.trade_date,
@@ -218,6 +235,8 @@ def find_similar_patterns(
             cutoff,
             cutoff,
             cutoff,
+            cutoff,
+            cutoff,
             cutoff.date(),
             sample_instrument,
             sample_date,
@@ -226,7 +245,7 @@ def find_similar_patterns(
     ).fetchall()
     if not target_rows:
         raise LookupError(
-            "no versioned daily bars and instrument metadata are available by asof"
+            "no versioned bars, instrument metadata, and exchange sessions are available by asof"
         )
     target_bars = [_to_bar(row) for row in target_rows]
     target_index = next(
@@ -273,12 +292,28 @@ def find_similar_patterns(
             SELECT * FROM master_ranked
             WHERE version_rank = 1 AND payload_variants = 1
         ),
+        calendar_ranked AS (
+            SELECT *,
+                   COUNT(DISTINCT payload_hash) OVER (
+                       PARTITION BY exchange, trade_date, source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY exchange, trade_date
+                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
+                   ) AS version_rank
+            FROM trade_calendar_versions
+            WHERE source_asof <= ? AND ingested_at <= ?
+        ),
+        calendar_snapshot AS (
+            SELECT * FROM calendar_ranked
+            WHERE version_rank = 1 AND payload_variants = 1
+        ),
         ranked_sessions AS (
             SELECT exchange, trade_date,
                    ROW_NUMBER() OVER (
                        PARTITION BY exchange ORDER BY trade_date DESC
                    ) AS session_rank
-            FROM trade_calendar
+            FROM calendar_snapshot
             WHERE is_open AND trade_date <= ?
         )
         SELECT b.instrument_id, i.name, i.exchange, b.trade_date,
@@ -296,6 +331,8 @@ def find_similar_patterns(
     cursor = connection.execute(
         query,
         [
+            cutoff,
+            cutoff,
             cutoff,
             cutoff,
             cutoff,
