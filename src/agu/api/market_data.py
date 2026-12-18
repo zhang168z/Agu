@@ -418,7 +418,9 @@ def build_market_data_router(settings: Settings) -> APIRouter:
             if index.trend_signal in {"no_data", "insufficient_history"}:
                 warnings.append("Selected index trend history is unavailable or insufficient.")
             if regime.phase == "insufficient_data":
-                warnings.append("Fewer than two independent market-regime components are available.")
+                warnings.append(
+                    "Fewer than two independent market-regime components are available."
+                )
             return MarketDailyReviewResponse(
                 trade_date=trade_date,
                 asof=asof.astimezone(UTC),
