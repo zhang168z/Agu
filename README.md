@@ -32,10 +32,10 @@ The initial architecture is modular and local-first. DuckDB creation checks the 
 
 1. **Foundation:** repository conventions, configuration, health checks, bounded storage connection, logging, and CI.
 2. **Data foundation:** instrument master, trading calendar, daily bars, adjustment factors, provenance, incremental ingestion, and data-quality checks.
-3. **Market overview:** first version of breadth, turnover coverage, index trend/risk indicators, and effective-dated sector rotation is implemented; limit-up/down observations, broader market regime, and daily review remain.
+3. **Market overview:** breadth, turnover coverage, index trend/risk indicators, sector rotation, daily limit-up/down summaries, market-regime scoring, and immutable daily-review snapshots are implemented.
 4. **Screening and research:** explainable filters, technical/volume-price features, candidate dossiers, and evidence-linked reports.
 5. **Backtesting:** point-in-time universe, T+1, suspensions, price limits, fees, slippage, unfilled orders, out-of-sample and walk-forward evaluation.
-6. **Personal chart library:** user-uploaded chart examples, similarity retrieval, forward-return statistics, and explicit consent boundaries.
+6. **Personal chart library:** user-uploaded chart examples, similarity retrieval, descriptive 5/10/20/60-session forward-return statistics, and explicit consent boundaries are implemented.
 7. **Agent workflows:** market, technical, fundamentals, industry/news, capital-flow, and risk research with a supervising evidence validator.
 
 ## Non-goals for the first release
