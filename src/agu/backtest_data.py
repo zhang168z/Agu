@@ -299,14 +299,17 @@ def load_execution_market_data(
                     )
                 event_master_by_session[(instrument_id, session)] = selected
 
-    listing_date_conflict_count = sum(
-        1
-        for instrument_id in normalized_ids
-        if (master := event_master_by_session.get((instrument_id, sessions[0])))
-        is not None
-        and master[2] is not None
-        and master[2] > sessions[0]
-    )
+    listing_date_conflict_count = 0
+    for instrument_id in normalized_ids:
+        first_session_master = event_master_by_session.get(
+            (instrument_id, sessions[0])
+        )
+        if (
+            first_session_master is not None
+            and first_session_master[2] is not None
+            and first_session_master[2] > sessions[0]
+        ):
+            listing_date_conflict_count += 1
 
     needed_dates = set(sessions)
     for exchange in exchanges:
