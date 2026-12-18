@@ -123,6 +123,18 @@ def _seed_backtest_database(settings):
         batch_id="bars",
     )
     connection.execute(
+        "UPDATE instrument_master_versions SET ingested_at = source_asof"
+    )
+    connection.execute(
+        "UPDATE instrument_classifications SET ingested_at = source_asof"
+    )
+    connection.execute(
+        "UPDATE trade_calendar_versions SET ingested_at = source_asof"
+    )
+    connection.execute(
+        "UPDATE price_limit_rules SET ingested_at = source_asof"
+    )
+    connection.execute(
         "UPDATE daily_bar_versions SET ingested_at = source_asof"
     )
     connection.close()
