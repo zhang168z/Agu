@@ -6,8 +6,8 @@ generate trading signals or claim that daily OHLCV proves opening-auction fills.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
