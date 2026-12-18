@@ -494,7 +494,7 @@ def test_technical_strategy_uses_event_time_versions_and_executes_next_session(t
         bars = []
         for index, session in enumerate(full_sessions):
             close = Decimal("10") + Decimal(index) * Decimal("0.05")
-            volume = 2_000 if session == signal_date else 1_000
+            volume = 200_000 if session == signal_date else 100_000
             bars.append(
                 DailyBar(
                     instrument_id,
