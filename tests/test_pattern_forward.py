@@ -114,6 +114,14 @@ def test_forward_returns_use_only_point_in_time_versions_and_exchange_sessions()
             ingested_at=datetime(2026, 1, 20),
             digest="future-bar-revision",
         )
+        insert_bar(
+            connection,
+            sessions[1],
+            77.0,
+            source_asof=datetime(2026, 1, 1),
+            ingested_at=datetime(2026, 1, 20),
+            digest="late-ingested-bar-revision",
+        )
         insert_session(
             connection,
             sessions[2],
@@ -236,6 +244,54 @@ def test_calendar_gap_makes_later_forward_horizons_unavailable():
             2: None,
             3: None,
         }
+    finally:
+        connection.close()
+
+
+def test_conflicting_same_timestamp_bar_versions_are_excluded():
+    connection = versioned_connection()
+    try:
+        sessions = [date(2026, 1, 5), date(2026, 1, 6)]
+        for index, session in enumerate(sessions):
+            insert_session(
+                connection,
+                session,
+                True,
+                sessions[index - 1] if index else None,
+                source_asof=datetime(2026, 1, 1),
+                ingested_at=datetime(2026, 1, 1),
+                digest=f"calendar-{index}",
+            )
+        insert_bar(
+            connection,
+            sessions[0],
+            10.0,
+            source_asof=datetime(2026, 1, 1),
+            ingested_at=datetime(2026, 1, 1),
+            digest="event-bar",
+        )
+        for close, digest in ((11.0, "future-a"), (12.0, "future-b")):
+            insert_bar(
+                connection,
+                sessions[1],
+                close,
+                source_asof=datetime(2026, 1, 1),
+                ingested_at=datetime(2026, 1, 1),
+                digest=digest,
+            )
+        match = SimpleNamespace(
+            instrument_id="600000.SH",
+            exchange="SH",
+            end_date=sessions[0],
+        )
+        result = evaluate_forward_returns(
+            connection,
+            [match],
+            asof=datetime(2026, 1, 15, tzinfo=UTC),
+            horizons=(1,),
+        )
+        assert result.outcomes[0].returns_pct == {1: None}
+        assert result.summaries[0].observations == 0
     finally:
         connection.close()
 
