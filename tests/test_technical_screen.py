@@ -8,7 +8,9 @@ from agu.ingestion import DailyBar, ingest_daily_bars
 from agu.main import create_app
 from agu.reference_data import (
     Instrument,
+    InstrumentClassification,
     TradingSession,
+    import_instrument_classifications,
     import_instruments,
     import_trading_calendar,
 )
@@ -31,13 +33,24 @@ def test_technical_screen_is_bounded_explainable_and_asof_safe(tmp_path: Path):
     connection = initialize_database(settings)
     end_date = date(2026, 12, 18)
     sessions = _weekdays(end_date, 65)
+    reference_asof = datetime(2026, 12, 18, 7, tzinfo=UTC)
+    classification_asof = datetime(2026, 12, 18, 7, 30, tzinfo=UTC)
     try:
         import_instruments(
             connection,
             [
-                Instrument("600000.SH", "600000", "SH", "Trend", "stock", "active"),
-                Instrument("600001.SH", "600001", "SH", "Short", "stock", "active"),
-                Instrument("600002.SH", "600002", "SH", "Late", "stock", "active"),
+                Instrument(
+                    "600000.SH", "600000", "SH", "Trend", "stock", "active",
+                    reference_asof, date(2010, 1, 1),
+                ),
+                Instrument(
+                    "600001.SH", "600001", "SH", "Short", "stock", "active",
+                    reference_asof, date(2010, 1, 1),
+                ),
+                Instrument(
+                    "600002.SH", "600002", "SH", "Late", "stock", "active",
+                    reference_asof, date(2010, 1, 1),
+                ),
             ],
             source="fixture",
             batch_id="instruments",
@@ -48,11 +61,31 @@ def test_technical_screen_is_bounded_explainable_and_asof_safe(tmp_path: Path):
                 session_date,
                 True,
                 sessions[index - 1] if index else None,
+                reference_asof,
             )
             for index, session_date in enumerate(sessions)
         ]
         import_trading_calendar(
             connection, calendar, source="fixture", batch_id="calendar"
+        )
+        import_instrument_classifications(
+            connection,
+            [
+                InstrumentClassification(
+                    instrument_id,
+                    "SH",
+                    "MAIN",
+                    "NORMAL",
+                    date(2020, 1, 1),
+                    classification_asof,
+                    date(2010, 1, 1),
+                )
+                for instrument_id in (
+                    "600000.SH", "600001.SH", "600002.SH"
+                )
+            ],
+            source="fixture",
+            batch_id="classifications",
         )
 
         bars: list[DailyBar] = []
@@ -110,6 +143,22 @@ def test_technical_screen_is_bounded_explainable_and_asof_safe(tmp_path: Path):
             batch_id="daily-bars",
             batch_size=37,
         )
+        connection.execute(
+            "UPDATE instrument_master_versions SET ingested_at = ?",
+            [datetime(2026, 12, 18, 7, 15)],
+        )
+        connection.execute(
+            "UPDATE trade_calendar_versions SET ingested_at = ?",
+            [datetime(2026, 12, 18, 7, 15)],
+        )
+        connection.execute(
+            "UPDATE instrument_classifications SET ingested_at = ?",
+            [datetime(2026, 12, 18, 7, 45)],
+        )
+        connection.execute(
+            "UPDATE daily_bar_versions SET ingested_at = ?",
+            [datetime(2026, 12, 18, 8, 30)],
+        )
         result = calculate_technical_screen(
             connection,
             end_date,
@@ -119,7 +168,10 @@ def test_technical_screen_is_bounded_explainable_and_asof_safe(tmp_path: Path):
         )
         assert result.observed_instruments == 2
         assert result.eligible_instruments == 1
-        assert result.excluded_instruments == 1
+        assert result.excluded_instruments == 2
+        assert result.universe_instruments == 3
+        assert result.universe_classification_coverage_pct == 100.0
+        assert result.universe_data_warnings == ()
         strong = result.items[0]
         assert strong.instrument_id == "600000.SH"
         assert strong.quality_status == "ready"
@@ -147,5 +199,8 @@ def test_technical_screen_is_bounded_explainable_and_asof_safe(tmp_path: Path):
     assert response.status_code == 200
     payload = response.json()
     assert payload["eligible_instruments"] == 1
-    assert payload["universe_basis"].startswith("current instrument master")
+    assert payload["universe_basis"].startswith("event-date point-in-time")
+    assert payload["universe_instruments"] == 3
+    assert payload["universe_classification_coverage_pct"] == 100.0
+    assert payload["universe_data_warnings"] == []
     assert payload["items"][0]["instrument_id"] == "600000.SH"
