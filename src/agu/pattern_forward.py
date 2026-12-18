@@ -6,10 +6,10 @@ close-to-close observations, not executable strategy returns.
 """
 from __future__ import annotations
 
-import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from statistics import fmean, median
 
 
 DEFAULT_HORIZONS = (5, 10, 20, 60)
@@ -247,10 +247,10 @@ def evaluate_forward_returns(
                 horizon_sessions=horizon,
                 observations=len(values),
                 mean_return_pct=(
-                    None if not values else round(statistics.fmean(values), 6)
+                    None if not values else round(fmean(values), 6)
                 ),
                 median_return_pct=(
-                    None if not values else round(statistics.median(values), 6)
+                    None if not values else round(median(values), 6)
                 ),
                 positive_rate_pct=(
                     None
