@@ -525,6 +525,9 @@ def test_technical_strategy_uses_event_time_versions_and_executes_next_session(t
             "UPDATE instrument_classifications SET ingested_at = source_asof"
         )
         connection.execute(
+            "UPDATE price_limit_rules SET ingested_at = source_asof"
+        )
+        connection.execute(
             "UPDATE daily_bar_versions SET ingested_at = source_asof"
         )
 
