@@ -183,3 +183,15 @@ def test_sessions_must_be_sorted_and_unique():
             bars_by_date={},
             config=config(),
         )
+
+
+def test_backtest_result_carries_market_data_limitations():
+    trade_date = date(2026, 12, 18)
+    result = run_backtest(
+        [],
+        sessions=[trade_date],
+        bars_by_date={},
+        config=config(),
+        input_limitations=("execution data uses a dataset-level cutoff",),
+    )
+    assert "execution data uses a dataset-level cutoff" in result.assumptions

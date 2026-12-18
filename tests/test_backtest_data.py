@@ -1,0 +1,299 @@
+from datetime import UTC, date, datetime
+from decimal import Decimal
+
+from agu.backtest import BacktestConfig, run_backtest
+from agu.backtest_data import load_execution_market_data
+from agu.config import Settings
+from agu.execution import ExecutionCostConfig
+from agu.ingestion import DailyBar, ingest_daily_bars
+from agu.price_limits import LimitState, PriceLimitRule, persist_price_limit_rules
+from agu.reference_data import (
+    Instrument,
+    InstrumentClassification,
+    TradingSession,
+    import_instrument_classifications,
+    import_instruments,
+    import_trading_calendar,
+)
+from agu.storage import initialize_database
+
+
+def test_execution_data_uses_versioned_bars_rules_and_previous_close(tmp_path):
+    settings = Settings(
+        tmp_path / "market",
+        "INFO",
+        1,
+        "512MB",
+        1,
+        1,
+    )
+    connection = initialize_database(settings)
+    instrument_id = "600000.SH"
+    first_session = date(2026, 12, 18)
+    second_session = date(2026, 12, 21)
+    previous_session = date(2026, 12, 17)
+    base_asof = datetime(2026, 12, 17, 8, 0, tzinfo=UTC)
+    later_source_asof = datetime(2026, 12, 20, 6, 0, tzinfo=UTC)
+    dataset_cutoff = datetime(2026, 12, 22, 23, 0, tzinfo=UTC)
+    try:
+        import_instruments(
+            connection,
+            [
+                Instrument(
+                    instrument_id,
+                    "600000",
+                    "SH",
+                    "Alpha",
+                    "stock",
+                    "active",
+                    base_asof,
+                    date(2010, 1, 1),
+                )
+            ],
+            source="fixture",
+            batch_id="master",
+        )
+        import_instrument_classifications(
+            connection,
+            [
+                InstrumentClassification(
+                    instrument_id,
+                    "SH",
+                    "MAIN",
+                    "NORMAL",
+                    date(2020, 1, 1),
+                    base_asof,
+                    date(2010, 1, 1),
+                )
+            ],
+            source="fixture",
+            batch_id="classification",
+        )
+        import_trading_calendar(
+            connection,
+            [
+                TradingSession(
+                    "SH",
+                    previous_session,
+                    True,
+                    date(2026, 12, 16),
+                    base_asof,
+                ),
+                TradingSession(
+                    "SH",
+                    first_session,
+                    True,
+                    previous_session,
+                    base_asof,
+                ),
+                TradingSession(
+                    "SH",
+                    second_session,
+                    True,
+                    first_session,
+                    base_asof,
+                ),
+            ],
+            source="fixture",
+            batch_id="calendar",
+        )
+        persist_price_limit_rules(
+            connection,
+            [
+                PriceLimitRule(
+                    "SH",
+                    "MAIN",
+                    "NORMAL",
+                    date(2010, 1, 1),
+                    None,
+                    Decimal("0.10"),
+                    0,
+                    Decimal("0.01"),
+                    "fixture",
+                    base_asof,
+                )
+            ],
+        )
+        ingest_daily_bars(
+            connection,
+            [
+                DailyBar(
+                    instrument_id,
+                    previous_session,
+                    "9.90",
+                    "10.10",
+                    "9.80",
+                    "10.00",
+                    100_000,
+                    source_asof=base_asof,
+                ),
+                DailyBar(
+                    instrument_id,
+                    first_session,
+                    "10.00",
+                    "11.00",
+                    "10.00",
+                    "11.00",
+                    200_000,
+                    source_asof=base_asof,
+                ),
+                DailyBar(
+                    instrument_id,
+                    second_session,
+                    "11.00",
+                    "11.50",
+                    "10.90",
+                    "11.20",
+                    150_000,
+                    source_asof=base_asof,
+                ),
+            ],
+            source="fixture",
+            batch_id="bars-base",
+        )
+        ingest_daily_bars(
+            connection,
+            [
+                DailyBar(
+                    instrument_id,
+                    first_session,
+                    "10.00",
+                    "10.80",
+                    "9.80",
+                    "10.50",
+                    180_000,
+                    source_asof=later_source_asof,
+                )
+            ],
+            source="fixture",
+            batch_id="bars-later-revision",
+        )
+        connection.execute(
+            "UPDATE daily_bar_versions SET ingested_at = ? WHERE source_asof = ?",
+            [
+                datetime(2026, 12, 23, 0, 0),
+                later_source_asof.replace(tzinfo=None),
+            ],
+        )
+
+        result = load_execution_market_data(
+            connection,
+            [instrument_id],
+            start_date=first_session,
+            end_date=second_session,
+            asof=dataset_cutoff,
+        )
+
+        assert result.sessions == (first_session, second_session)
+        assert result.master_available_instruments == 1
+        assert result.missing_master_count == 0
+        assert result.missing_bar_count == 0
+        assert result.unknown_listing_date_count == 0
+        assert result.ambiguous_bar_count == 0
+        assert result.missing_classification_count == 0
+        assert result.missing_previous_close_count == 0
+        assert result.missing_price_rule_count == 0
+        assert result.unknown_limit_count == 0
+        first = result.bars_by_date[first_session][instrument_id]
+        second = result.bars_by_date[second_session][instrument_id]
+        assert first.close == Decimal("11.00")
+        assert first.limit_state == LimitState.LIMIT_UP
+        assert first.upper_limit == Decimal("11.00")
+        assert first.lower_limit == Decimal("9.00")
+        assert second.limit_state == LimitState.NORMAL
+        assert second.upper_limit == Decimal("12.10")
+        assert second.lower_limit == Decimal("9.90")
+        assert result.limitations
+        assert result.warnings == ()
+
+        backtest = run_backtest(
+            [],
+            sessions=result.sessions,
+            bars_by_date=result.bars_by_date,
+            config=BacktestConfig(
+                initial_cash=Decimal("10000"),
+                execution_costs=ExecutionCostConfig(
+                    commission_rate=Decimal("0.0003"),
+                    minimum_commission=Decimal("5"),
+                    stamp_tax_rate=Decimal("0.0005"),
+                    transfer_fee_rate=Decimal("0.00001"),
+                    slippage_bps=Decimal("10"),
+                ),
+            ),
+            input_limitations=result.limitations,
+        )
+        assert len(backtest.equity_curve) == 2
+        assert all(
+            limitation in backtest.assumptions
+            for limitation in result.limitations
+        )
+    finally:
+        connection.close()
+
+
+def test_execution_data_rejects_non_common_exchange_calendars(tmp_path):
+    settings = Settings(tmp_path / "market", "INFO", 1, "512MB", 1, 1)
+    connection = initialize_database(settings)
+    try:
+        import_instruments(
+            connection,
+            [
+                Instrument(
+                    "600000.SH",
+                    "600000",
+                    "SH",
+                    "Shanghai",
+                    "stock",
+                    "active",
+                    datetime(2026, 12, 17, 8, tzinfo=UTC),
+                    date(2010, 1, 1),
+                ),
+                Instrument(
+                    "000001.SZ",
+                    "000001",
+                    "SZ",
+                    "Shenzhen",
+                    "stock",
+                    "active",
+                    datetime(2026, 12, 17, 8, tzinfo=UTC),
+                    date(2010, 1, 1),
+                ),
+            ],
+            source="fixture",
+            batch_id="master",
+        )
+        import_trading_calendar(
+            connection,
+            [
+                TradingSession(
+                    "SH",
+                    date(2026, 12, 18),
+                    True,
+                    date(2026, 12, 17),
+                    datetime(2026, 12, 17, 8, tzinfo=UTC),
+                ),
+                TradingSession(
+                    "SZ",
+                    date(2026, 12, 19),
+                    True,
+                    date(2026, 12, 18),
+                    datetime(2026, 12, 17, 8, tzinfo=UTC),
+                ),
+            ],
+            source="fixture",
+            batch_id="calendar",
+        )
+        try:
+            load_execution_market_data(
+                connection,
+                ["600000.SH", "000001.SZ"],
+                start_date=date(2026, 12, 18),
+                end_date=date(2026, 12, 19),
+                asof=datetime(2026, 12, 22, 23, tzinfo=UTC),
+            )
+        except LookupError as exc:
+            assert "same open-session dates" in str(exc)
+        else:
+            raise AssertionError("different exchange sessions must be rejected")
+    finally:
+        connection.close()
