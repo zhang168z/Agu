@@ -10,7 +10,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -22,6 +22,7 @@ from agu.pattern_samples import (
     list_chart_samples,
     update_chart_sample_feedback,
 )
+from agu.pattern_matching import find_similar_patterns
 from agu.storage import open_database
 
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -60,6 +61,28 @@ class ChartSampleListResponse(BaseModel):
 class ChartSampleFeedbackRequest(BaseModel):
     label: Literal["preferred", "rejected", "neutral"] | None = None
     notes: str | None = None
+
+
+class PatternMatchResponse(BaseModel):
+    instrument_id: str
+    name: str
+    exchange: str
+    start_date: date
+    end_date: date
+    similarity_pct: float
+
+
+class SimilarPatternResponse(BaseModel):
+    sample_id: str
+    sample_label: str
+    sample_instrument_id: str
+    sample_trade_date: date
+    asof: datetime
+    window_sessions: int
+    candidates_scanned: int
+    method: str
+    limitations: list[str]
+    matches: list[PatternMatchResponse]
 
 
 def _response(sample: ChartSample) -> ChartSampleResponse:
@@ -277,6 +300,68 @@ def build_patterns_router(settings: Settings) -> APIRouter:
         except ValueError as exc:
             connection.execute("ROLLBACK")
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        finally:
+            connection.close()
+
+
+    @router.get(
+        "/samples/{sample_id}/similar",
+        response_model=SimilarPatternResponse,
+    )
+    def similar_chart_patterns(
+        sample_id: str,
+        asof: datetime,
+        lookback_sessions: int = Query(default=120, ge=60, le=250),
+        limit: int = Query(default=20, ge=1, le=100),
+    ) -> SimilarPatternResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        connection = _open_existing_database(read_only=True)
+        try:
+            if get_chart_sample(connection, sample_id) is None:
+                raise HTTPException(status_code=404, detail="Chart sample not found.")
+            try:
+                result = find_similar_patterns(
+                    connection,
+                    sample_id=sample_id,
+                    asof=asof,
+                    lookback_sessions=lookback_sessions,
+                    limit=limit,
+                )
+            except LookupError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            return SimilarPatternResponse(
+                sample_id=result.sample_id,
+                sample_label=result.sample_label,
+                sample_instrument_id=result.sample_instrument_id,
+                sample_trade_date=result.sample_trade_date,
+                asof=result.asof,
+                window_sessions=result.window_sessions,
+                candidates_scanned=result.candidates_scanned,
+                method=result.method,
+                limitations=[
+                    "Only samples with a linked instrument_id, trade_date, and daily timeframe can be matched.",
+                    "Uses the current instrument master and latest canonical daily-bar rows; overwritten source revisions cannot be reconstructed.",
+                    "Similarity is a normalized OHLCV shape distance, not a probability, forecast, or trading signal.",
+                    "Forward returns are not calculated by this endpoint.",
+                ],
+                matches=[
+                    PatternMatchResponse(
+                        instrument_id=item.instrument_id,
+                        name=item.name,
+                        exchange=item.exchange,
+                        start_date=item.start_date,
+                        end_date=item.end_date,
+                        similarity_pct=item.similarity_pct,
+                    )
+                    for item in result.matches
+                ],
+            )
         finally:
             connection.close()
 

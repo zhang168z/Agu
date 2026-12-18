@@ -168,3 +168,25 @@ export interface ChartSampleList {
   items: ChartSample[];
   count: number;
 }
+
+export interface SimilarPatternMatch {
+  instrument_id: string;
+  name: string;
+  exchange: string;
+  start_date: string;
+  end_date: string;
+  similarity_pct: number;
+}
+
+export interface SimilarPatternResult {
+  sample_id: string;
+  sample_label: "preferred" | "rejected" | "neutral";
+  sample_instrument_id: string;
+  sample_trade_date: string;
+  asof: string;
+  window_sessions: number;
+  candidates_scanned: number;
+  method: string;
+  limitations: string[];
+  matches: SimilarPatternMatch[];
+}

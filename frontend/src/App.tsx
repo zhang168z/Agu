@@ -15,6 +15,7 @@ import {
   type DailyReview,
   type ChartSample,
   type ChartSampleList,
+  type SimilarPatternResult,
 } from "./api";
 
 interface DashboardData {
@@ -125,6 +126,8 @@ export default function App() {
   const [sampleTags, setSampleTags] = useState("");
   const [sampleBusy, setSampleBusy] = useState(false);
   const [sampleMessage, setSampleMessage] = useState("");
+  const [patternResults, setPatternResults] = useState<Record<string, SimilarPatternResult>>({});
+  const [patternBusyId, setPatternBusyId] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -217,6 +220,34 @@ export default function App() {
       }));
     } catch (error) {
       setSampleMessage(error instanceof Error ? error.message : "反馈更新失败。");
+    }
+  };
+
+
+  const findSampleMatches = async (sample: ChartSample) => {
+    if (!sample.instrument_id || !sample.trade_date) {
+      setSampleMessage("相似形态检索需要样本关联股票代码和图表日期。");
+      return;
+    }
+    setPatternBusyId(sample.sample_id);
+    setSampleMessage("");
+    const asof = `${tradeDate}T${asofTime}:00+08:00`;
+    try {
+      const response = await fetch(
+        `/api/v1/patterns/samples/${sample.sample_id}/similar?asof=${encodeURIComponent(asof)}&lookback_sessions=120&limit=10`,
+      );
+      if (!response.ok) {
+        const detail = await response.text();
+        throw new Error(
+          `相似形态检索失败（HTTP ${response.status}）：${detail.slice(0, 180)}`,
+        );
+      }
+      const result = (await response.json()) as SimilarPatternResult;
+      setPatternResults((current) => ({ ...current, [sample.sample_id]: result }));
+    } catch (error) {
+      setSampleMessage(error instanceof Error ? error.message : "相似形态检索失败。");
+    } finally {
+      setPatternBusyId(null);
     }
   };
 
@@ -420,12 +451,41 @@ export default function App() {
                   <button type="button" onClick={() => void updateSampleLabel(sample.sample_id, "rejected")}>不喜欢</button>
                   <button type="button" onClick={() => void updateSampleLabel(sample.sample_id, "neutral")}>中性</button>
                 </div>
+                <button
+                  type="button"
+                  className="sample-match-button"
+                  disabled={patternBusyId === sample.sample_id || !sample.instrument_id || !sample.trade_date}
+                  onClick={() => void findSampleMatches(sample)}
+                >
+                  {patternBusyId === sample.sample_id ? "匹配中…" : "查找历史相似形态"}
+                </button>
+                {patternResults[sample.sample_id] && (
+                  <div className="pattern-matches">
+                    <small>
+                      扫描 {patternResults[sample.sample_id].candidates_scanned.toLocaleString("zh-CN")} 个候选窗口；
+                      20 个交易日形态相似度（不是预测概率）
+                    </small>
+                    {patternResults[sample.sample_id].limitations.map((limitation) => (
+                      <small key={limitation}>{limitation}</small>
+                    ))}
+                    {patternResults[sample.sample_id].matches.map((match) => (
+                      <div className="pattern-match-row" key={`${match.instrument_id}-${match.end_date}`}>
+                        <span>{match.name} ({match.instrument_id})</span>
+                        <span>{match.start_date}—{match.end_date}</span>
+                        <strong>{match.similarity_pct.toFixed(1)}%</strong>
+                      </div>
+                    ))}
+                    {patternResults[sample.sample_id].matches.length === 0 && (
+                      <small>当前截止时间内没有符合条件的连续历史窗口。</small>
+                    )}
+                  </div>
+                )}
               </div>
             </article>
           ))}
           {data.samples.length === 0 && <div className="empty-state sample-empty">尚无图形样本。上传图表并标记反馈后，会出现在这里。</div>}
         </div>
-        <div className="subtle-note">当前版本只保存图片、元数据和人工反馈；尚未自动识别图形或训练个人偏好模型。</div>
+        <div className="subtle-note">相似形态检索使用已关联股票的本地日线 OHLCV；未关联代码/日期的图片仍只作为人工样本保存。相似度是形态距离指标，不是未来收益预测。</div>
       </Panel>
       <Panel title="数据资产与质量" hint="本地 DuckDB · 只读概览">
         <div className="asset-summary">
