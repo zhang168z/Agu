@@ -127,6 +127,7 @@ class TechnicalMomentumBacktestRequest(BaseModel):
     initial_cash: Decimal = Field(gt=0)
     max_positions: int = Field(default=10, ge=1, le=50)
     allocation_fraction: Decimal = Field(default=Decimal("0.10"), gt=0, le=1)
+    cash_buffer_fraction: Decimal = Field(default=Decimal("0.05"), ge=0, lt=Decimal("0.5"))
     minimum_score: int = Field(default=4, ge=-5, le=10)
     signal_frequency_sessions: int = Field(default=5, ge=1, le=60)
     lookback_sessions: int = Field(default=120, ge=60, le=250)
@@ -236,6 +237,7 @@ def build_backtests_router(settings: Settings) -> APIRouter:
                 strategy_config=TechnicalMomentumConfig(
                     max_positions=request.max_positions,
                     allocation_fraction=request.allocation_fraction,
+                    cash_buffer_fraction=request.cash_buffer_fraction,
                     minimum_score=request.minimum_score,
                     signal_frequency_sessions=request.signal_frequency_sessions,
                     lookback_sessions=request.lookback_sessions,
