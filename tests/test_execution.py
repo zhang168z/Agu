@@ -70,7 +70,15 @@ def test_buy_sell_cash_fees_and_t_plus_one_ledger():
 
     same_day_sell = ledger.apply_order(
         OrderRequest("600000.SH", first_day, OrderSide.SELL, 100),
-        normal_bar(first_day, open_price="10.20", high="10.30", low="10.10", close="10.20", upper="11.22", lower="9.18"),
+        normal_bar(
+            first_day,
+            open_price="10.20",
+            high="10.30",
+            low="10.10",
+            close="10.20",
+            upper="11.22",
+            lower="9.18",
+        ),
         costs(),
     )
     assert same_day_sell.status == ExecutionStatus.REJECTED
