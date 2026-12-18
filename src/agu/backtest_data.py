@@ -299,7 +299,6 @@ def load_execution_market_data(
                     )
                 event_master_by_session[(instrument_id, session)] = selected
 
-    listing_date_conflict_count = 0
     for instrument_id in normalized_ids:
         first_session_master = event_master_by_session.get(
             (instrument_id, sessions[0])
@@ -441,7 +440,8 @@ def load_execution_market_data(
     rule_rows = connection.execute(
         """
         SELECT exchange, board, security_status, effective_from, effective_to,
-               limit_pct, no_limit_first_sessions, tick_size, source, source_asof
+               limit_pct, no_limit_first_sessions, tick_size, source, source_asof,
+               ingested_at
         FROM price_limit_rules
         WHERE effective_from <= ?
           AND (effective_to IS NULL OR effective_to >= ?)
@@ -450,7 +450,7 @@ def load_execution_market_data(
         """,
         [end_date, start_date, cutoff, cutoff],
     ).fetchall()
-    rules_by_key: dict[tuple[str, str, str], list[PriceLimitRule]] = {}
+    rules_by_key: dict[tuple[str, str, str], list[tuple[PriceLimitRule, datetime]]] = {}
     for row in rule_rows:
         rule = PriceLimitRule(
             exchange=row[0],
@@ -464,7 +464,9 @@ def load_execution_market_data(
             source=row[8],
             source_asof=row[9].replace(tzinfo=UTC),
         )
-        rules_by_key.setdefault((row[0], row[1], row[2]), []).append(rule)
+        rules_by_key.setdefault((row[0], row[1], row[2]), []).append(
+            (rule, row[10])
+        )
 
     bars_by_date: dict[date, dict[str, DailyExecutionBar]] = {
         session: {} for session in sessions
@@ -484,8 +486,13 @@ def load_execution_market_data(
     unknown_listing_date_count = 0
 
     for trade_date in sessions:
-        for instrument_id, master in master_by_id.items():
-            _, exchange, master_listing_date, delist_date, _ = master
+        session_cutoff = _session_preopen_cutoff(trade_date)
+        session_cutoff_aware = session_cutoff.replace(tzinfo=UTC)
+        for instrument_id in normalized_ids:
+            master = event_master_by_session.get((instrument_id, trade_date))
+            if master is None:
+                continue
+            _, exchange, master_listing_date, delist_date = master[:4]
             if master_listing_date is not None and master_listing_date > trade_date:
                 not_yet_listed_count += 1
                 continue
@@ -505,6 +512,7 @@ def load_execution_market_data(
             classification, classification_ambiguous = _select_classification(
                 classifications_by_id.get(instrument_id, []),
                 trade_date=trade_date,
+                asof=session_cutoff,
             )
             if classification_ambiguous:
                 ambiguous_classification_count += 1
@@ -545,15 +553,20 @@ def load_execution_market_data(
             rule_ambiguous = False
             if classification is not None:
                 try:
-                    rule = select_rule(
-                        rules_by_key.get(
+                    rule_candidates = [
+                        item[0]
+                        for item in rules_by_key.get(
                             (exchange, classification[2], classification[3]), []
-                        ),
+                        )
+                        if item[1] <= session_cutoff
+                    ]
+                    rule = select_rule(
+                        rule_candidates,
                         exchange=exchange,
                         board=classification[2],
                         security_status=classification[3],
                         trade_date=trade_date,
-                        asof=asof,
+                        asof=session_cutoff_aware,
                     )
                 except ValueError:
                     rule_ambiguous = True
