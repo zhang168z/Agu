@@ -212,6 +212,7 @@ def test_signal_schedule_uses_preopen_cutoff_and_blocks_risk_flags(monkeypatch):
         limit,
         lookback_sessions,
         exchanges,
+        decision_session,
     ):
         observed["screen_asof"] = asof
         return TechnicalScreen(
