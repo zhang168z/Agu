@@ -13,6 +13,8 @@ class TechnicalCandidate:
     instrument_id: str
     name: str
     exchange: str
+    board: str
+    security_status: str
     trade_date: date
     close: float
     history_bars: int
@@ -86,6 +88,7 @@ def calculate_technical_screen(
         asof=asof,
     )
     universe_ids = [item.instrument_id for item in universe.members]
+    member_by_id = {item.instrument_id: item for item in universe.members}
     warnings = _universe_warnings(universe)
     cutoff = asof.astimezone(UTC).replace(tzinfo=None)
 
@@ -327,6 +330,7 @@ def calculate_technical_screen(
         score = None
         reasons: list[str] = []
         risk_flags: list[str] = []
+        member = member_by_id[instrument_id]
         if quality == "ready":
             eligible += 1
             score = 0
@@ -377,12 +381,18 @@ def calculate_technical_screen(
                 risk_flags.append("high_14_session_atr")
         else:
             risk_flags.append(quality)
+        if member.security_status.upper() in {
+            "ST", "*ST", "RISK_WARNING", "DELISTING"
+        }:
+            risk_flags.append("special_treatment_or_risk_status")
 
         candidates.append(
             TechnicalCandidate(
                 instrument_id=instrument_id,
                 name=name,
                 exchange=exchange,
+                board=member.board,
+                security_status=member.security_status,
                 trade_date=latest_date,
                 close=close_value,
                 history_bars=int(history_bars),
