@@ -41,7 +41,7 @@ def test_storage_initialize_creates_versioned_database(tmp_path: Path) -> None:
     assert response.status_code == 200
     payload = response.json()
     assert payload["status"] == "ready"
-    assert payload["schema_version"] == 9
+    assert payload["schema_version"] == 10
     assert "daily_bars" in payload["tables"]
     assert (data_dir / "agu.duckdb").is_file()
     assert client.get("/api/v1/system/storage/plan").json()["database_exists"] is True

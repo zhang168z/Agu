@@ -20,6 +20,10 @@ from agu.market_limit_analysis import (
     calculate_market_limit_report,
 )
 from agu.market_regime import MarketRegimeInput, calculate_market_regime
+from agu.market_review_store import (
+    list_market_review_snapshots,
+    persist_market_review_snapshot,
+)
 from agu.storage import open_database
 from agu.technical_screen import calculate_technical_screen
 
@@ -29,6 +33,7 @@ _CORE_TABLES = (
     "daily_bars",
     "daily_bar_versions",
     "financial_report_versions",
+    "market_review_versions",
     "adjustment_factors",
     "instrument_classifications",
     "data_batches",
@@ -114,6 +119,27 @@ class FundamentalSnapshotResponse(BaseModel):
     gross_margin_pct: Decimal | None
     net_margin_pct: Decimal | None
     warnings: list[str]
+
+
+class MarketReviewSnapshotResponse(BaseModel):
+    snapshot_id: str
+    trade_date: date
+    asof: datetime
+    index_id: str
+    payload_hash: str
+    source_timestamps: dict[str, str | None]
+    report: MarketDailyReviewResponse
+    created_at: datetime
+
+
+class MarketReviewSnapshotWriteResponse(BaseModel):
+    created: bool
+    snapshot: MarketReviewSnapshotResponse
+
+
+class MarketReviewSnapshotListResponse(BaseModel):
+    count: int
+    items: list[MarketReviewSnapshotResponse]
 
 
 class SectorRotationItem(BaseModel):
@@ -298,6 +324,132 @@ class MarketDailyReviewResponse(BaseModel):
 def build_market_data_router(settings: Settings) -> APIRouter:
     router = APIRouter(prefix="/api/v1/market-data", tags=["market-data"])
 
+
+
+    @router.post(
+        "/daily-review/snapshots",
+        response_model=MarketReviewSnapshotWriteResponse,
+    )
+    def save_daily_review_snapshot(
+        report: MarketDailyReviewResponse,
+    ) -> MarketReviewSnapshotWriteResponse:
+        database_path = settings.data_dir / "agu.duckdb"
+        if not database_path.is_file():
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            )
+        try:
+            connection = open_database(settings, read_only=False)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            ) from exc
+        try:
+            has_table = connection.execute(
+                """
+                SELECT COUNT(*) FROM information_schema.tables
+                WHERE table_schema='main' AND table_name='market_review_versions'
+                """
+            ).fetchone()[0]
+            if not has_table:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Market review persistence is unavailable. "
+                        "Initialize schema version 10."
+                    ),
+                )
+            try:
+                result = persist_market_review_snapshot(
+                    connection,
+                    report.model_dump(mode="json"),
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            snapshot = result.snapshot
+            return MarketReviewSnapshotWriteResponse(
+                created=result.created,
+                snapshot=MarketReviewSnapshotResponse(
+                    snapshot_id=snapshot.snapshot_id,
+                    trade_date=snapshot.trade_date,
+                    asof=snapshot.asof,
+                    index_id=snapshot.index_id,
+                    payload_hash=snapshot.payload_hash,
+                    source_timestamps=snapshot.source_timestamps,
+                    report=report,
+                    created_at=snapshot.created_at,
+                ),
+            )
+        finally:
+            connection.close()
+
+    @router.get(
+        "/daily-review/snapshots",
+        response_model=MarketReviewSnapshotListResponse,
+    )
+    def query_daily_review_snapshots(
+        start_date: date | None = None,
+        end_date: date | None = None,
+        index_id: str | None = None,
+        limit: int = Query(default=100, ge=1, le=500),
+    ) -> MarketReviewSnapshotListResponse:
+        if start_date is not None and end_date is not None and start_date > end_date:
+            raise HTTPException(
+                status_code=422,
+                detail="start_date must not be after end_date",
+            )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            ) from exc
+        try:
+            has_table = connection.execute(
+                """
+                SELECT COUNT(*) FROM information_schema.tables
+                WHERE table_schema='main' AND table_name='market_review_versions'
+                """
+            ).fetchone()[0]
+            if not has_table:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Market review persistence is unavailable. "
+                        "Initialize schema version 10."
+                    ),
+                )
+            try:
+                snapshots = list_market_review_snapshots(
+                    connection,
+                    start_date=start_date,
+                    end_date=end_date,
+                    index_id=index_id,
+                    limit=limit,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            return MarketReviewSnapshotListResponse(
+                count=len(snapshots),
+                items=[
+                    MarketReviewSnapshotResponse(
+                        snapshot_id=item.snapshot_id,
+                        trade_date=item.trade_date,
+                        asof=item.asof,
+                        index_id=item.index_id,
+                        payload_hash=item.payload_hash,
+                        source_timestamps=item.source_timestamps,
+                        report=MarketDailyReviewResponse.model_validate(item.report),
+                        created_at=item.created_at,
+                    )
+                    for item in snapshots
+                ],
+            )
+        finally:
+            connection.close()
 
     @router.get("/daily-review", response_model=MarketDailyReviewResponse)
     def daily_review(

@@ -36,7 +36,7 @@ Gate 1 automated exit criteria are met on CI; provider licensing review and targ
 - [ ] Add daily sentiment-cycle metrics and failed-breakout breadth using accurately named daily-OHLC proxies.
 - [x] Add experimental point-in-time market regime scoring from index trend, breadth, and price-limit pressure.
 - [x] Add an on-demand consolidated daily-review API with component coverage warnings.
-- [ ] Persist daily review reports with component-level source timestamps and immutable report versions.
+- [x] Persist daily review reports with component-level source timestamps and immutable report versions.
 
 Breadth uses only bars with a non-null source timestamp available at the requested cutoff. The observed count is not a full historical-universe coverage denominator: suspended instruments and missing historical membership are not inferred.
 
