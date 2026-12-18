@@ -680,7 +680,7 @@ def load_execution_market_data(
                 "If listing-date history predates available calendar history, "
                 "first-session limit rules remain unknown rather than guessed."
             ),
+        ),
         missing_master_session_count=missing_master_session_count,
         ambiguous_master_session_count=ambiguous_master_session_count,
-        ),
     )
