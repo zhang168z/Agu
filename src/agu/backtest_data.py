@@ -663,9 +663,9 @@ def load_execution_market_data(
                 "the supplied dataset cutoff."
             ),
             (
-                "The cutoff is not a separate event-time cutoff for each historical "
-                "session; later revisions before this dataset cutoff may affect "
-                "historical execution outcomes."
+                "Realized OHLCV outcome bars are selected at the dataset cutoff; "
+                "later corrections available by that cutoff may change historical "
+                "bar values."
             ),
             (
                 "Strategy signals must be generated separately from event-date "
