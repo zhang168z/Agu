@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from datetime import date
-from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from enum import StrEnum
 
 from agu.price_limits import LimitState
@@ -131,6 +131,10 @@ class ExecutionResult:
         return self.commission + self.stamp_tax + self.transfer_fee
 
 
+def _money(value: Decimal) -> Decimal:
+    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 def _round_to_tick(price: Decimal, tick_size: Decimal, side: OrderSide) -> Decimal:
     rounding = ROUND_CEILING if side == OrderSide.BUY else ROUND_FLOOR
     units = (price / tick_size).quantize(Decimal("1"), rounding=rounding)
@@ -224,11 +228,10 @@ def _simulate_open_fill(
                 )
 
         notional = fill_price * order.quantity
-        commission = max(
-            config.minimum_commission,
-            notional * config.commission_rate,
+        commission = _money(
+            max(config.minimum_commission, notional * config.commission_rate)
         )
-        transfer_fee = notional * config.transfer_fee_rate
+        transfer_fee = _money(notional * config.transfer_fee_rate)
         total_cost = notional + commission + transfer_fee
         if total_cost > cash:
             return _empty_result(order, ExecutionStatus.REJECTED, "insufficient_cash")
@@ -282,12 +285,11 @@ def _simulate_open_fill(
             )
 
     notional = fill_price * order.quantity
-    commission = max(
-        config.minimum_commission,
-        notional * config.commission_rate,
+    commission = _money(
+        max(config.minimum_commission, notional * config.commission_rate)
     )
-    stamp_tax = notional * config.stamp_tax_rate
-    transfer_fee = notional * config.transfer_fee_rate
+    stamp_tax = _money(notional * config.stamp_tax_rate)
+    transfer_fee = _money(notional * config.transfer_fee_rate)
     net_proceeds = notional - commission - stamp_tax - transfer_fee
     return ExecutionResult(
         status=ExecutionStatus.FILLED,
@@ -342,7 +344,6 @@ class PortfolioLedger:
             self.fills.append(result)
             return result
 
-        self.cash += result.cash_delta
         if order.side == OrderSide.BUY:
             assert result.fill_price is not None
             cost_basis = (
@@ -356,6 +357,7 @@ class PortfolioLedger:
                     cost_basis_per_share=cost_basis,
                 )
             )
+            self.cash += result.cash_delta
         else:
             assert result.fill_price is not None
             remaining = result.filled_quantity
@@ -381,6 +383,7 @@ class PortfolioLedger:
             if remaining:
                 raise RuntimeError("sellable position changed during order application")
             self.lots = updated_lots
+            self.cash += result.cash_delta
             result = replace(result, realized_pnl=realized_pnl - result.total_fees)
         self.fills.append(result)
         return result
