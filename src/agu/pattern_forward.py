@@ -149,5 +149,9 @@ def evaluate_forward_returns(
                 "a survivorship-bias-free universe."
             ),
             "This is descriptive ex-post research, not a forecast, probability, or trading signal.",
+            (
+                "Overlapping matches from the same instrument may not be independent; "
+                "summary observations are not deduplicated."
+            ),
         ),
     )
