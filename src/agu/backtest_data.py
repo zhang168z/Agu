@@ -46,6 +46,27 @@ class ExecutionMarketData:
     unknown_limit_count: int
     limitations: tuple[str, ...]
 
+    @property
+    def warnings(self) -> tuple[str, ...]:
+        checks = (
+            ("missing_master", self.missing_master_count),
+            ("ambiguous_master", self.ambiguous_master_count),
+            ("not_yet_listed", self.not_yet_listed_count),
+            ("delisted", self.delisted_count),
+            ("unknown_listing_date", self.unknown_listing_date_count),
+            ("missing_bars", self.missing_bar_count),
+            ("ambiguous_bars", self.ambiguous_bar_count),
+            ("missing_classifications", self.missing_classification_count),
+            ("ambiguous_classifications", self.ambiguous_classification_count),
+            ("listing_date_conflicts", self.listing_date_conflict_count),
+            ("missing_previous_closes", self.missing_previous_close_count),
+            ("missing_price_rules", self.missing_price_rule_count),
+            ("ambiguous_price_rules", self.ambiguous_price_rule_count),
+            ("invalid_bars", self.invalid_bar_count),
+            ("unknown_limit_states", self.unknown_limit_count),
+        )
+        return tuple(f"{label}:{count}" for label, count in checks if count)
+
 
 def _select_classification(
     rows: list[tuple],
