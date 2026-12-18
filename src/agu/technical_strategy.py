@@ -20,6 +20,8 @@ from agu.backtest import (
 )
 from agu.backtest_data import (
     ExecutionMarketData,
+    MAX_EXECUTION_INSTRUMENTS,
+    MAX_EXECUTION_SESSIONS,
     load_execution_market_data,
 )
 from agu.execution import OrderRequest, OrderSide
