@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from agu.config import Settings
 from agu.daily_bar_history import query_daily_bars_asof
+from agu.financial_reports import query_financial_reports_asof
 from agu.index_regime import calculate_index_regime
 from agu.market_activity import calculate_turnover_expansion
 from agu.market_breadth import calculate_market_breadth
@@ -26,6 +27,7 @@ _CORE_TABLES = (
     "trade_calendar",
     "daily_bars",
     "daily_bar_versions",
+    "financial_report_versions",
     "adjustment_factors",
     "instrument_classifications",
     "data_batches",
@@ -65,6 +67,27 @@ class DailyBarHistoryResponse(BaseModel):
     ambiguous_keys: int
     history_basis: str
     items: list[DailyBarItem]
+
+
+class FinancialReportItem(BaseModel):
+    instrument_id: str
+    statement_type: str
+    period_end: date
+    period_basis: str
+    announcement_at: datetime
+    currency: str
+    metrics: dict[str, Decimal | None]
+    source: str
+    source_asof: datetime
+
+
+class FinancialReportHistoryResponse(BaseModel):
+    source: str
+    asof: datetime
+    count: int
+    ambiguous_keys: int
+    history_basis: str
+    items: list[FinancialReportItem]
 
 
 class SectorRotationItem(BaseModel):
@@ -534,6 +557,90 @@ def build_market_data_router(settings: Settings) -> APIRouter:
         finally:
             connection.close()
 
+
+
+    @router.get(
+        "/fundamentals/reports/asof",
+        response_model=FinancialReportHistoryResponse,
+    )
+    def query_financial_reports_asof_api(
+        source: str,
+        asof: datetime,
+        instrument_id: str | None = None,
+        statement_type: str | None = None,
+        start_period: date | None = None,
+        end_period: date | None = None,
+        limit: int = Query(default=500, ge=1, le=2_000),
+    ) -> FinancialReportHistoryResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        if start_period is not None and end_period is not None and start_period > end_period:
+            raise HTTPException(
+                status_code=422,
+                detail="start_period must not be after end_period",
+            )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            ) from exc
+        try:
+            has_reports = connection.execute(
+                """
+                SELECT COUNT(*) FROM information_schema.tables
+                WHERE table_schema='main' AND table_name='financial_report_versions'
+                """
+            ).fetchone()[0]
+            if not has_reports:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Financial report history is unavailable. Initialize schema version 9.",
+                )
+            try:
+                result = query_financial_reports_asof(
+                    connection,
+                    source=source,
+                    asof=asof,
+                    instrument_id=instrument_id,
+                    statement_type=statement_type,
+                    start_period=start_period,
+                    end_period=end_period,
+                    limit=limit,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            items = [
+                FinancialReportItem(
+                    instrument_id=item.instrument_id,
+                    statement_type=item.statement_type,
+                    period_end=item.period_end,
+                    period_basis=item.period_basis,
+                    announcement_at=item.announcement_at,
+                    currency=item.currency,
+                    metrics=item.metrics,
+                    source=item.source,
+                    source_asof=item.source_asof,
+                )
+                for item in result.items
+            ]
+            return FinancialReportHistoryResponse(
+                source=result.source,
+                asof=result.asof,
+                count=len(items),
+                ambiguous_keys=result.ambiguous_keys,
+                history_basis=(
+                    "append-only financial_report_versions; source, announcement, "
+                    "and provider-availability cutoffs"
+                ),
+                items=items,
+            )
+        finally:
+            connection.close()
 
     @router.get("/daily-bars/asof", response_model=DailyBarHistoryResponse)
     def query_daily_bars_asof_api(

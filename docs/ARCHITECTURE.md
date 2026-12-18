@@ -39,7 +39,7 @@ Initial logical entities:
 - canonical daily bars, append-only timestamped daily-bar source versions, and adjustment factors
 - index daily bars with source snapshot timestamps and bounded import batches
 - index daily bars, sector master, sector daily bars, and sector/industry membership with effective dates
-- financial statements with announcement/publication timestamps
+- append-only financial statement versions with report periods, announcement timestamps, provider availability timestamps, and source-specific point-in-time reads
 - corporate actions and events
 - news and announcements with source and publication time
 - market breadth and sentiment observations

@@ -2,7 +2,7 @@
 
 A local-first research and stock-selection workbench for China's A-share market. The platform is designed for evidence-backed research, reproducible screening and backtesting, and user-controlled learning from chart examples. It is a research tool, not an auto-trading system.
 
-> Status: foundation and the first market-overview capabilities are implemented. Schema v6 covers instrument/reference data, daily bars, index bars, and effective-dated sector membership. The four-way Ubuntu/Windows × Python 3.12/3.13 CI matrix passes. Target Windows 10 machine validation, licensed provider adapters, and the remaining product gates are still pending.
+> Status: foundation and the first market-overview capabilities are implemented. Schema v9 covers instrument/reference data, append-only daily-bar source versions, financial-report versions, index bars, and effective-dated sector membership. The four-way Ubuntu/Windows × Python 3.12/3.13 CI matrix passes. Target Windows 10 machine validation, licensed provider adapters, and the remaining product gates are still pending.
 
 ## Product principles
 
@@ -62,7 +62,7 @@ The React/Vite dashboard lives in `frontend/`. Start the API on `127.0.0.1:8000`
 
 ## Development
 
-The API, schema v7 migrations, provider contract, transactional reference/daily/index/sector imports, durable checkpoints, quality reports, Parquet archive helpers, point-in-time market breadth/activity, index regime indicators, and sector rotation ranking are in place. A React/ECharts market overview dashboard an explainable technical-screening endpoint, and a consolidated on-demand daily-review endpoint are available. A local chart-sample library stores user feedback without sending images to external services; licensed provider-specific adapters, historical point-in-time universe snapshots, fundamentals, backtesting, and research-agent workflows remain future implementation gates.
+The API, schema v9 migrations, provider contract, transactional reference/daily/index/sector imports, append-only timestamped daily-bar and financial-report versions, source-specific as-of reads, durable checkpoints, quality reports, Parquet archive helpers, point-in-time market breadth/activity, index regime indicators, and sector rotation ranking are in place. A React/ECharts market overview dashboard, explainable technical-screening endpoint, and consolidated on-demand daily-review endpoint are available. The local chart-sample library supports explicit user feedback and nearest-neighbour OHLCV shape retrieval for linked daily samples. Licensed provider adapters, historical point-in-time universe snapshots, fundamental ratio/quality analysis, forward-return validation, backtesting, and research-agent workflows remain future implementation gates.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md), and [docs/DECISIONS.md](docs/DECISIONS.md).
 
