@@ -22,6 +22,9 @@ from agu.price_limits import (
     select_rule,
 )
 
+MAX_EXECUTION_INSTRUMENTS = 1000
+MAX_EXECUTION_SESSIONS = 250
+
 
 @dataclass(frozen=True, slots=True)
 class ExecutionMarketData:
