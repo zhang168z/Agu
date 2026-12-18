@@ -134,9 +134,10 @@ def load_execution_market_data(
 ) -> ExecutionMarketData:
     """Load bounded execution bars and price-limit states for an explicit universe.
 
-    The dataset cutoff may be later than the historical execution dates. This
-    loader is for realized execution outcomes, not signal generation; callers
-    must generate signals separately with event-date cutoffs.
+    Realized OHLCV bars use the dataset cutoff, while master, classification,
+    rule, calendar, and previous-close references use each session's 09:00
+    Asia/Shanghai cutoff. Strategy signals must still be generated separately
+    from their own event-date point-in-time snapshots.
     """
     if asof.tzinfo is None:
         raise ValueError("asof must be timezone-aware")
@@ -475,7 +476,6 @@ def load_execution_market_data(
     ambiguous_bar_count = 0
     missing_classification_count = 0
     ambiguous_classification_count = 0
-    listing_date_conflict_count = 0
     missing_previous_close_count = 0
     missing_price_rule_count = 0
     ambiguous_price_rule_count = 0
