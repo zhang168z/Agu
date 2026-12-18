@@ -220,7 +220,7 @@ def test_signal_schedule_uses_preopen_cutoff_and_blocks_risk_flags(monkeypatch):
 
     config = TechnicalMomentumConfig(
         max_positions=1,
-        allocation_fraction=Decimal("0.5"),
+        allocation_fraction=Decimal("0.6"),
         minimum_score=4,
         signal_frequency_sessions=1,
         lookback_sessions=60,
