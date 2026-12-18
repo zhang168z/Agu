@@ -336,6 +336,11 @@ def generate_technical_order_schedule(
                     excluded.get("exchange_not_configured", 0) + 1
                 )
                 continue
+            if len(selected_ids) >= config.max_positions:
+                excluded["max_positions_reached"] = (
+                    excluded.get("max_positions_reached", 0) + 1
+                )
+                continue
             if not _next_session_is_known(
                 connection,
                 exchange=candidate.exchange,
@@ -382,8 +387,6 @@ def generate_technical_order_schedule(
             )
             selected_ids.add(candidate.instrument_id)
             selected_this_date += 1
-            if len(selected_ids) >= config.max_positions:
-                break
 
         audits.append(
             TechnicalScreenAudit(
