@@ -43,6 +43,7 @@ class TradingSession:
     trade_date: date
     is_open: bool
     previous_trade_date: date | None = None
+    source_asof: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,11 +215,14 @@ def _import_batch[T](
 def _calendar_values(row: TradingSession) -> tuple[object, ...]:
     if not row.exchange.strip():
         raise ValueError("exchange cannot be empty")
+    if row.source_asof is not None and row.source_asof.tzinfo is None:
+        raise ValueError("calendar source_asof must be timezone-aware")
     return (
         row.exchange.strip(),
         row.trade_date,
         row.is_open,
         row.previous_trade_date,
+        _timestamp(row.source_asof),
     )
 
 
@@ -295,15 +299,47 @@ def import_instruments(connection, rows, *, source, batch_id, batch_size=5_000):
     )
 
 
+def _calendar_version_values(
+    values: tuple[object, ...], source: str
+) -> tuple[object, ...] | None:
+    source_asof = values[4]
+    if source_asof is None:
+        return None
+    payload = [
+        value.isoformat() if isinstance(value, (date, datetime)) else value
+        for value in values
+    ]
+    payload.append(source)
+    payload_hash = hashlib.sha256(
+        json.dumps(
+            payload, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+    ).hexdigest()
+    return (*values[:4], source, source_asof, payload_hash)
+
+
+_CALENDAR_VERSION_SQL = """
+    INSERT INTO trade_calendar_versions (
+        exchange, trade_date, is_open, previous_trade_date,
+        source, source_asof, payload_hash
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT DO NOTHING
+"""
+
+
 def import_trading_calendar(connection, rows, *, source, batch_id, batch_size=5_000):
     sql = """
         INSERT INTO trade_calendar
-        (exchange, trade_date, is_open, previous_trade_date, source)
-        VALUES (?, ?, ?, ?, ?)
+        (exchange, trade_date, is_open, previous_trade_date, source_asof, source)
+        VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(exchange, trade_date) DO UPDATE SET
           is_open=excluded.is_open,
           previous_trade_date=excluded.previous_trade_date,
+          source_asof=excluded.source_asof,
           source=excluded.source
+        WHERE trade_calendar.source_asof IS NULL OR
+          (excluded.source_asof IS NOT NULL AND
+           excluded.source_asof >= trade_calendar.source_asof)
     """
     return _import_batch(
         connection,
@@ -314,6 +350,8 @@ def import_trading_calendar(connection, rows, *, source, batch_id, batch_size=5_
         batch_size=batch_size,
         normalize=_calendar_values,
         sql=sql,
+        version_sql=_CALENDAR_VERSION_SQL,
+        version_builder=_calendar_version_values,
     )
 
 
