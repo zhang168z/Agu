@@ -29,9 +29,10 @@ Gate 1 automated exit criteria are met on CI; provider licensing review and targ
 - [ ] Add licensed exchange rule ingestion and validate historical security classification coverage.
 - [x] Add daily market-wide limit-up/down, one-word board, touch-but-unsealed counts, and explicit known/unknown coverage.
 - [x] Add session-based board-height ladder and first-to-second-board promotion statistics with explicit unknown-streak coverage.
-- [ ] Add daily sentiment-cycle metrics, failed-breakout breadth, and turnover expansion.
+- [x] Add matched-universe, point-in-time turnover expansion with explicit prior-session and turnover coverage.
+- [ ] Add daily sentiment-cycle metrics and failed-breakout breadth using accurately named daily-OHLC proxies.
 - [x] Add experimental point-in-time market regime scoring from index trend, breadth, and price-limit pressure.
-- [ ] Add daily review reports, turnover expansion, first-board promotion, and board-height ladder with source timestamps.
+- [ ] Add daily review reports that consolidate market regime, breadth, turnover, limit ladder, and source timestamps.
 
 Breadth uses only bars with a non-null source timestamp available at the requested cutoff. The observed count is not a full historical-universe coverage denominator: suspended instruments and missing historical membership are not inferred.
 

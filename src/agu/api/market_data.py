@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from agu.config import Settings
 from agu.index_regime import calculate_index_regime
+from agu.market_activity import calculate_turnover_expansion
 from agu.market_breadth import calculate_market_breadth
 from agu.market_limit_analysis import (
     calculate_market_limit_ladder,
@@ -103,6 +104,18 @@ class IndexBarItem(BaseModel):
 class IndexBarsResponse(BaseModel):
     items: list[IndexBarItem]
     count: int
+
+
+class TurnoverExpansionResponse(BaseModel):
+    trade_date: date
+    asof: datetime
+    current_observed_instruments: int
+    matched_previous_bars: int
+    matched_turnover_instruments: int
+    turnover_coverage_pct: float | None
+    current_turnover: Decimal | None
+    previous_turnover: Decimal | None
+    expansion_pct: Decimal | None
 
 
 class MarketActivityResponse(BaseModel):
@@ -378,6 +391,42 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 for row in rows
             ]
             return IndexBarsResponse(items=items, count=len(items))
+        finally:
+            connection.close()
+
+
+    @router.get("/activity/turnover-expansion", response_model=TurnoverExpansionResponse)
+    def turnover_expansion(
+        trade_date: date,
+        asof: datetime,
+    ) -> TurnoverExpansionResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            ) from exc
+        try:
+            result = calculate_turnover_expansion(
+                connection, trade_date, asof=asof
+            )
+            return TurnoverExpansionResponse(
+                trade_date=result.trade_date,
+                asof=result.asof,
+                current_observed_instruments=result.current_observed_instruments,
+                matched_previous_bars=result.matched_previous_bars,
+                matched_turnover_instruments=result.matched_turnover_instruments,
+                turnover_coverage_pct=result.turnover_coverage_pct,
+                current_turnover=result.current_turnover,
+                previous_turnover=result.previous_turnover,
+                expansion_pct=result.expansion_pct,
+            )
         finally:
             connection.close()
 
