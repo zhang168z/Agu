@@ -537,12 +537,12 @@ def test_technical_strategy_uses_event_time_versions_and_executes_next_session(t
                 DailyBar(
                     instrument_id,
                     signal_date,
-                    original_close + Decimal("0.05"),
-                    original_close + Decimal("0.15"),
-                    original_close - Decimal("0.05"),
-                    original_close + Decimal("0.05"),
-                    100_000,
-                    (original_close + Decimal("0.05")) * 100_000,
+                    Decimal("99"),
+                    Decimal("100"),
+                    Decimal("98"),
+                    Decimal("99"),
+                    10_000,
+                    Decimal("990000"),
                     late_source_asof,
                 )
             ],
@@ -597,6 +597,9 @@ def test_technical_strategy_uses_event_time_versions_and_executes_next_session(t
         assert decision.decision_asof == decision_asof
         assert decision.reference_close == original_close
         assert result.result.metrics.filled_order_count == 1
+        assert result.execution_data.bars_by_date[execution_date][
+            instrument_id
+        ].limit_state == LimitState.NORMAL
         assert result.result.trades[0].result.status.value == "filled"
         assert any(
             "buys each selected instrument once" in limitation
