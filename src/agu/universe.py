@@ -62,7 +62,10 @@ def resolve_point_in_time_universe(
 ) -> PointInTimeUniverse:
     """Resolve listed stocks using only source and ingestion versions known by asof.
 
-    asof must be timezone-aware and on or before the requested trade date.
+    asof must be timezone-aware and no later than the event date, unless an
+    explicit next-session decision date is supplied. In that case, the cutoff
+    must be no later than 09:00 Asia/Shanghai on that decision date; callers
+    must separately verify that the next session was known and open.
     Missing or ambiguous exchange-calendar coverage blocks the entire result.
     Instruments with unknown listing dates or classifications are excluded and
     counted rather than silently treated as eligible.
