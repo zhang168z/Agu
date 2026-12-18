@@ -171,6 +171,60 @@ def test_one_word_limits_suspension_and_unknown_rules_never_assume_fills():
     assert result.reason == "unknown_price_limit_rule"
 
 
+def test_opening_at_either_price_limit_is_not_assumed_filled():
+    trade_date = date(2026, 12, 18)
+    ledger = PortfolioLedger(
+        cash=Decimal("100000"),
+        lots=[
+            PositionLot(
+                "600000.SH",
+                date(2026, 12, 17),
+                100,
+                Decimal("10"),
+            )
+        ],
+    )
+    upper_locked = DailyExecutionBar(
+        "600000.SH",
+        trade_date,
+        Decimal("11"),
+        Decimal("11"),
+        Decimal("10.80"),
+        Decimal("11"),
+        100_000,
+        Decimal("0.01"),
+        LimitState.LIMIT_UP,
+        Decimal("11"),
+        Decimal("9"),
+    )
+    lower_locked = DailyExecutionBar(
+        "600000.SH",
+        trade_date,
+        Decimal("9"),
+        Decimal("9.20"),
+        Decimal("9"),
+        Decimal("9"),
+        100_000,
+        Decimal("0.01"),
+        LimitState.LIMIT_DOWN,
+        Decimal("11"),
+        Decimal("9"),
+    )
+    buy = ledger.apply_order(
+        OrderRequest("600000.SH", trade_date, OrderSide.BUY, 100),
+        upper_locked,
+        costs(),
+    )
+    sell = ledger.apply_order(
+        OrderRequest("600000.SH", trade_date, OrderSide.SELL, 100),
+        lower_locked,
+        costs(),
+    )
+    assert buy.status == ExecutionStatus.UNFILLED
+    assert sell.status == ExecutionStatus.UNFILLED
+    assert buy.reason == sell.reason == "opening_at_price_limit"
+
+
 def test_no_limit_first_session_can_fill_without_price_bounds():
     trade_date = date(2026, 12, 18)
     bar = DailyExecutionBar(
