@@ -123,6 +123,8 @@ def _import_batch[T](
     source, batch_id = source.strip(), batch_id.strip()
     if not source or not batch_id:
         raise ValueError("source and batch_id cannot be empty")
+    if (version_sql is None) != (version_builder is None):
+        raise ValueError("version_sql and version_builder must be supplied together")
     if not 1 <= batch_size <= 50_000:
         raise ValueError("batch_size must be between 1 and 50000")
     started = datetime.now(UTC).replace(tzinfo=None)
