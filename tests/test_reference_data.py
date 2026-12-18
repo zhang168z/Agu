@@ -33,6 +33,9 @@ def test_reference_imports_are_idempotent_and_version_aware(tmp_path):
         import_instruments(db, [newer], source="fixture", batch_id="i1", batch_size=1)
         import_instruments(db, [older], source="fixture", batch_id="i2", batch_size=1)
         assert db.execute("SELECT name FROM instrument_master").fetchone()[0] == "浦发银行"
+        assert db.execute(
+            "SELECT COUNT(*) FROM instrument_master_versions"
+        ).fetchone()[0] == 2
         import_trading_calendar(
             db,
             [TradingSession("SSE", date(2026, 12, 17), True)],
