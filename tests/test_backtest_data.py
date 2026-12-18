@@ -189,6 +189,7 @@ def test_execution_data_uses_versioned_bars_rules_and_previous_close(tmp_path):
         assert result.master_available_instruments == 1
         assert result.missing_master_count == 0
         assert result.missing_bar_count == 0
+        assert result.unknown_listing_date_count == 0
         assert result.ambiguous_bar_count == 0
         assert result.missing_classification_count == 0
         assert result.missing_previous_close_count == 0
