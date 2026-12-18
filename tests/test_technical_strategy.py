@@ -141,6 +141,7 @@ def test_load_a_share_sessions_rejects_conflicting_calendar_versions():
 def _candidate(
     instrument_id,
     *,
+    trade_date,
     score,
     risk_flags=(),
 ):
@@ -150,7 +151,7 @@ def _candidate(
         exchange="SH",
         board="MAIN",
         security_status="NORMAL",
-        trade_date=date(2026, 1, 1),
+        trade_date=trade_date,
         close=10.0,
         history_bars=120,
         quality_status="ready",
@@ -174,9 +175,14 @@ def test_signal_schedule_uses_preopen_cutoff_and_blocks_risk_flags(monkeypatch):
         date(2026, 1, 1) + timedelta(days=index)
         for index in range(61)
     )
-    selected_candidate = _candidate("600000.SH", score=5)
+    selected_candidate = _candidate(
+        "600000.SH",
+        trade_date=sessions[-2],
+        score=5,
+    )
     blocked_candidate = _candidate(
         "600001.SH",
+        trade_date=sessions[-2],
         score=8,
         risk_flags=("special_treatment_or_risk_status",),
     )
