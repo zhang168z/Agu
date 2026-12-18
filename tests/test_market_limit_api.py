@@ -118,3 +118,17 @@ def test_market_limit_summary_api_returns_coverage_and_known_counts(tmp_path: Pa
     assert ladder.json()["classified_instruments"] == 1
     assert ladder.json()["streak_unknown_count"] == 1
     assert ladder.json()["promotion_rate_pct"] is None
+
+    review = client.get(
+        "/api/v1/market-data/daily-review",
+        params={
+            "index_id": "000001.SH",
+            "trade_date": "2026-12-17",
+            "asof": "2026-12-17T09:00:00+00:00",
+        },
+    )
+    assert review.status_code == 200
+    review_payload = review.json()
+    assert review_payload["trade_date"] == "2026-12-17"
+    assert review_payload["regime"]["phase"] == "insufficient_data"
+    assert review_payload["warnings"]

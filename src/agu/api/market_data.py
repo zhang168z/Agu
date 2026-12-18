@@ -222,8 +222,217 @@ class MarketBreadthResponse(BaseModel):
     advance_ratio_pct: float | None
 
 
+class MarketDailyReviewResponse(BaseModel):
+    trade_date: date
+    asof: datetime
+    index: IndexRegimeResponse
+    breadth: MarketBreadthResponse
+    activity: MarketActivityResponse
+    turnover_expansion: TurnoverExpansionResponse
+    limits: MarketLimitSummaryResponse
+    ladder: MarketLimitLadderResponse
+    regime: MarketRegimeResponse
+    warnings: list[str]
+
+
 def build_market_data_router(settings: Settings) -> APIRouter:
     router = APIRouter(prefix="/api/v1/market-data", tags=["market-data"])
+
+
+    @router.get("/daily-review", response_model=MarketDailyReviewResponse)
+    def daily_review(
+        index_id: str,
+        trade_date: date,
+        asof: datetime,
+    ) -> MarketDailyReviewResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            ) from exc
+        try:
+            index = calculate_index_regime(
+                connection, index_id, trade_date, asof=asof
+            )
+            breadth = calculate_market_breadth(
+                connection, trade_date, asof=asof
+            )
+            limits = calculate_market_limit_report(
+                connection, trade_date, asof=asof
+            )
+            ladder = calculate_market_limit_ladder(
+                connection,
+                trade_date,
+                asof=asof,
+                target_report=limits,
+            )
+            expansion = calculate_turnover_expansion(
+                connection, trade_date, asof=asof
+            )
+            cutoff = asof.astimezone(UTC).replace(tzinfo=None)
+            activity_row = connection.execute(
+                """
+                SELECT COUNT(*) AS observed,
+                       COUNT(turnover) AS turnover_count,
+                       SUM(turnover) AS total_turnover
+                FROM daily_bars b
+                JOIN instrument_master i ON i.instrument_id=b.instrument_id
+                JOIN trade_calendar c
+                  ON c.exchange=i.exchange AND c.trade_date=b.trade_date
+                WHERE b.trade_date=? AND c.is_open
+                  AND b.source_asof IS NOT NULL AND b.source_asof<=?
+                """,
+                [trade_date, cutoff],
+            ).fetchone()
+            activity_observed = int(activity_row[0])
+            activity_coverage = int(activity_row[1])
+            activity = MarketActivityResponse(
+                trade_date=trade_date,
+                asof=cutoff,
+                observed_instruments=activity_observed,
+                turnover_coverage_count=activity_coverage,
+                turnover_coverage_pct=(
+                    activity_coverage / activity_observed * 100
+                    if activity_observed
+                    else None
+                ),
+                total_turnover=activity_row[2],
+            )
+            limit_coverage = (
+                None
+                if limits.summary.coverage_pct is None
+                else float(limits.summary.coverage_pct)
+            )
+            regime = calculate_market_regime(
+                MarketRegimeInput(
+                    index_trend_signal=index.trend_signal,
+                    advance_ratio_pct=breadth.advance_ratio_pct,
+                    observed_limit_count=limits.observed_count,
+                    limit_up_count=limits.summary.limit_up_count,
+                    limit_down_count=limits.summary.limit_down_count,
+                    limit_coverage_pct=limit_coverage,
+                )
+            )
+            index_payload = IndexRegimeResponse(
+                **{
+                    field: getattr(index, field)
+                    for field in IndexRegimeResponse.model_fields
+                }
+            )
+            breadth_payload = MarketBreadthResponse(
+                trade_date=breadth.trade_date,
+                asof=breadth.asof,
+                observed_count=breadth.observed_count,
+                advancers=breadth.advancers,
+                decliners=breadth.decliners,
+                unchanged=breadth.unchanged,
+                missing_previous_count=breadth.missing_previous_count,
+                median_return_pct=breadth.median_return_pct,
+                advance_decline_ratio=breadth.advance_decline_ratio,
+                advance_ratio_pct=breadth.advance_ratio_pct,
+            )
+            limit_payload = MarketLimitSummaryResponse(
+                trade_date=limits.trade_date,
+                asof=limits.asof,
+                observed_count=limits.observed_count,
+                classified_count=limits.classified_count,
+                unknown_count=limits.summary.unknown_count,
+                limit_up_count=limits.summary.limit_up_count,
+                one_word_limit_up_count=limits.summary.one_word_limit_up_count,
+                touched_up_unsealed_count=limits.summary.touched_up_unsealed_count,
+                limit_down_count=limits.summary.limit_down_count,
+                one_word_limit_down_count=limits.summary.one_word_limit_down_count,
+                touched_down_unsealed_count=limits.summary.touched_down_unsealed_count,
+                coverage_pct=limit_coverage,
+            )
+            ladder_payload = MarketLimitLadderResponse(
+                trade_date=ladder.trade_date,
+                asof=asof.astimezone(UTC),
+                lookback_sessions=ladder.lookback_sessions,
+                classified_instruments=ladder.classified_instruments,
+                streak_known_count=ladder.streak_known_count,
+                streak_unknown_count=ladder.streak_unknown_count,
+                first_board_count=ladder.first_board_count,
+                second_board_count=ladder.second_board_count,
+                third_board_count=ladder.third_board_count,
+                four_plus_board_count=ladder.four_plus_board_count,
+                max_known_board_height=ladder.max_known_board_height,
+                promotion_sample_count=ladder.promotion_sample_count,
+                promoted_count=ladder.promoted_count,
+                promotion_rate_pct=(
+                    None
+                    if ladder.promotion_rate_pct is None
+                    else float(ladder.promotion_rate_pct)
+                ),
+                streak_coverage_pct=ladder.streak_coverage_pct,
+            )
+            expansion_payload = TurnoverExpansionResponse(
+                trade_date=expansion.trade_date,
+                asof=expansion.asof,
+                current_observed_instruments=expansion.current_observed_instruments,
+                matched_previous_bars=expansion.matched_previous_bars,
+                matched_turnover_instruments=expansion.matched_turnover_instruments,
+                turnover_coverage_pct=expansion.turnover_coverage_pct,
+                current_turnover=expansion.current_turnover,
+                previous_turnover=expansion.previous_turnover,
+                expansion_pct=expansion.expansion_pct,
+            )
+            regime_payload = MarketRegimeResponse(
+                trade_date=trade_date,
+                asof=asof.astimezone(UTC),
+                index_id=index_id,
+                phase=regime.phase,
+                score=regime.score,
+                available_components=regime.available_components,
+                coverage_pct=regime.coverage_pct,
+                index_trend_signal=index.trend_signal,
+                advance_ratio_pct=breadth.advance_ratio_pct,
+                limit_up_count=limits.summary.limit_up_count,
+                limit_down_count=limits.summary.limit_down_count,
+                limit_coverage_pct=limit_coverage,
+                component_scores=regime.component_scores,
+                explanation=regime.explanation,
+            )
+            warnings: list[str] = []
+            if breadth.advance_ratio_pct is None:
+                warnings.append("Market breadth is unavailable or has no comparable closes.")
+            if limit_coverage is None or limit_coverage < 50:
+                warnings.append("Price-limit classification coverage is below 50%.")
+            if (
+                ladder.streak_coverage_pct is None
+                or ladder.streak_coverage_pct < 50
+            ):
+                warnings.append("Known limit-up streak coverage is below 50%.")
+            if (
+                expansion.turnover_coverage_pct is None
+                or expansion.turnover_coverage_pct < 50
+            ):
+                warnings.append("Matched-session turnover coverage is below 50%.")
+            if index.trend_signal in {"no_data", "insufficient_history"}:
+                warnings.append("Selected index trend history is unavailable or insufficient.")
+            if regime.phase == "insufficient_data":
+                warnings.append("Fewer than two independent market-regime components are available.")
+            return MarketDailyReviewResponse(
+                trade_date=trade_date,
+                asof=asof.astimezone(UTC),
+                index=index_payload,
+                breadth=breadth_payload,
+                activity=activity,
+                turnover_expansion=expansion_payload,
+                limits=limit_payload,
+                ladder=ladder_payload,
+                regime=regime_payload,
+                warnings=warnings,
+            )
+        finally:
+            connection.close()
 
     @router.get("/summary", response_model=MarketDataSummaryResponse)
     def market_data_summary() -> MarketDataSummaryResponse:
