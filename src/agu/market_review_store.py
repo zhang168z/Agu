@@ -131,7 +131,7 @@ def persist_market_review_snapshot(
             connection.execute(
                 """
                 INSERT INTO market_review_versions (
-                    snapshot_id, trade_date, asof, index_id, report_json,
+                    snapshot_id, trade_date, review_asof, index_id, report_json,
                     source_timestamps_json, payload_hash, schema_version
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
@@ -154,7 +154,7 @@ def get_market_review_snapshot(
 ) -> MarketReviewSnapshot | None:
     row = connection.execute(
         """
-        SELECT snapshot_id, trade_date, asof, index_id, payload_hash,
+        SELECT snapshot_id, trade_date, review_asof, index_id, payload_hash,
                source_timestamps_json, report_json, created_at
         FROM market_review_versions
         WHERE snapshot_id = ?
@@ -205,7 +205,7 @@ def list_market_review_snapshots(
         f"""
         SELECT snapshot_id FROM market_review_versions
         {where}
-        ORDER BY trade_date DESC, asof DESC, created_at DESC
+        ORDER BY trade_date DESC, review_asof DESC, created_at DESC
         LIMIT ?
         """,
         [*params, limit],

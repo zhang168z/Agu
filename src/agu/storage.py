@@ -407,14 +407,14 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                 CREATE TABLE IF NOT EXISTS market_review_versions (
                     snapshot_id VARCHAR PRIMARY KEY,
                     trade_date DATE NOT NULL,
-                    asof TIMESTAMP NOT NULL,
+                    review_asof TIMESTAMP NOT NULL,
                     index_id VARCHAR NOT NULL,
                     report_json VARCHAR NOT NULL,
                     source_timestamps_json VARCHAR NOT NULL,
                     payload_hash VARCHAR NOT NULL,
                     schema_version INTEGER NOT NULL,
                     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    UNIQUE (trade_date, asof, index_id, payload_hash)
+                    UNIQUE (trade_date, review_asof, index_id, payload_hash)
                 )
                 """
             )
