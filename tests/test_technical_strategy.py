@@ -6,6 +6,18 @@ import pytest
 
 from agu.backtest import BacktestConfig, BacktestOrder
 from agu.backtest_data import ExecutionMarketData
+from agu.config import Settings
+from agu.ingestion import DailyBar, ingest_daily_bars
+from agu.price_limits import LimitState, PriceLimitRule, persist_price_limit_rules
+from agu.reference_data import (
+    Instrument,
+    InstrumentClassification,
+    TradingSession,
+    import_instrument_classifications,
+    import_instruments,
+    import_trading_calendar,
+)
+from agu.storage import initialize_database
 from agu.execution import (
     DailyExecutionBar,
     ExecutionCostConfig,
@@ -389,6 +401,209 @@ def test_strategy_backtest_connects_signals_to_realized_execution_data(monkeypat
     assert result.result.trades[0].result.fill_price == Decimal("10.00")
     assert "test signal cutoff" in result.result.assumptions
     assert "execution data fixture" in result.result.assumptions
+
+
+def _weekdays(end, count):
+    values = []
+    current = end
+    while len(values) < count:
+        if current.weekday() < 5:
+            values.append(current)
+        current -= timedelta(days=1)
+    return list(reversed(values))
+
+
+def test_technical_strategy_uses_event_time_versions_and_executes_next_session(tmp_path):
+    settings = Settings(tmp_path / "market", "INFO", 1, "512MB", 1, 1)
+    connection = initialize_database(settings)
+    end_date = date(2026, 12, 18)
+    full_sessions = _weekdays(end_date, 66)
+    start_date = full_sessions[1]
+    signal_date = full_sessions[60]
+    execution_date = full_sessions[61]
+    reference_asof = datetime(2026, 9, 1, 7, tzinfo=UTC)
+    classification_asof = datetime(2026, 9, 1, 7, 30, tzinfo=UTC)
+    instrument_id = "600000.SH"
+    try:
+        import_instruments(
+            connection,
+            [
+                Instrument(
+                    instrument_id,
+                    "600000",
+                    "SH",
+                    "Momentum",
+                    "stock",
+                    "active",
+                    reference_asof,
+                    date(2010, 1, 1),
+                )
+            ],
+            source="fixture",
+            batch_id="technical-strategy-master",
+        )
+        import_instrument_classifications(
+            connection,
+            [
+                InstrumentClassification(
+                    instrument_id,
+                    "SH",
+                    "MAIN",
+                    "NORMAL",
+                    date(2020, 1, 1),
+                    classification_asof,
+                    date(2010, 1, 1),
+                )
+            ],
+            source="fixture",
+            batch_id="technical-strategy-classification",
+        )
+        calendar = [
+            TradingSession(
+                "SH",
+                session,
+                True,
+                full_sessions[index - 1] if index else session - timedelta(days=1),
+                reference_asof,
+            )
+            for index, session in enumerate(full_sessions)
+        ]
+        import_trading_calendar(
+            connection,
+            calendar,
+            source="fixture",
+            batch_id="technical-strategy-calendar",
+        )
+        persist_price_limit_rules(
+            connection,
+            [
+                PriceLimitRule(
+                    "SH",
+                    "MAIN",
+                    "NORMAL",
+                    date(2010, 1, 1),
+                    None,
+                    Decimal("0.10"),
+                    0,
+                    Decimal("0.01"),
+                    "fixture",
+                    reference_asof,
+                )
+            ],
+        )
+
+        bars = []
+        for index, session in enumerate(full_sessions):
+            close = Decimal("10") + Decimal(index) * Decimal("0.05")
+            volume = 2_000 if session == signal_date else 1_000
+            bars.append(
+                DailyBar(
+                    instrument_id,
+                    session,
+                    close,
+                    close + Decimal("0.10"),
+                    close - Decimal("0.10"),
+                    close,
+                    volume,
+                    close * volume,
+                    datetime.combine(session, time(8), UTC),
+                )
+            )
+        ingest_daily_bars(
+            connection,
+            bars,
+            source="fixture",
+            batch_id="technical-strategy-bars",
+        )
+        connection.execute(
+            "UPDATE instrument_master_versions SET ingested_at = source_asof"
+        )
+        connection.execute(
+            "UPDATE trade_calendar_versions SET ingested_at = source_asof"
+        )
+        connection.execute(
+            "UPDATE instrument_classifications SET ingested_at = source_asof"
+        )
+        connection.execute(
+            "UPDATE daily_bar_versions SET ingested_at = source_asof"
+        )
+
+        decision_asof = _decision_cutoff(execution_date)
+        original_close = Decimal("10") + Decimal(60) * Decimal("0.05")
+        late_source_asof = decision_asof.astimezone(UTC) + timedelta(hours=1)
+        ingest_daily_bars(
+            connection,
+            [
+                DailyBar(
+                    instrument_id,
+                    signal_date,
+                    "99",
+                    "100",
+                    "98",
+                    "99",
+                    10_000,
+                    990_000,
+                    late_source_asof,
+                )
+            ],
+            source="fixture",
+            batch_id="late-signal-bar-revision",
+        )
+        connection.execute(
+            """
+            UPDATE daily_bar_versions
+            SET ingested_at = ?
+            WHERE instrument_id = ? AND trade_date = ? AND source_asof = ?
+            """,
+            [
+                late_source_asof.astimezone(UTC).replace(tzinfo=None),
+                instrument_id,
+                signal_date,
+                late_source_asof.astimezone(UTC).replace(tzinfo=None),
+            ],
+        )
+
+        result = run_technical_momentum_backtest(
+            connection,
+            start_date=start_date,
+            end_date=end_date,
+            data_asof=datetime(2026, 12, 22, 23, tzinfo=UTC),
+            backtest_config=BacktestConfig(
+                initial_cash=Decimal("100000"),
+                execution_costs=ExecutionCostConfig(
+                    commission_rate=Decimal("0"),
+                    minimum_commission=Decimal("0"),
+                    stamp_tax_rate=Decimal("0"),
+                    transfer_fee_rate=Decimal("0"),
+                    slippage_bps=Decimal("0"),
+                ),
+            ),
+            strategy_config=TechnicalMomentumConfig(
+                max_positions=1,
+                allocation_fraction=Decimal("0.5"),
+                minimum_score=1,
+                signal_frequency_sessions=1,
+                lookback_sessions=60,
+                screen_limit=10,
+                exchanges=("SH",),
+                excluded_risk_flags=(),
+            ),
+        )
+
+        assert result.signal_schedule.decisions
+        decision = result.signal_schedule.decisions[0]
+        assert decision.signal_date == signal_date
+        assert decision.execution_date == execution_date
+        assert decision.decision_asof == decision_asof
+        assert decision.reference_close == original_close
+        assert result.result.metrics.filled_order_count == 1
+        assert result.result.trades[0].result.status.value == "filled"
+        assert any(
+            "buy-once" in limitation
+            for limitation in result.result.assumptions
+        )
+    finally:
+        connection.close()
 
 
 def test_strategy_config_rejects_overallocation():
