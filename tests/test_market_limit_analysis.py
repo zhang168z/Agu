@@ -111,7 +111,7 @@ def test_market_limit_report_is_point_in_time_and_counts_missing_coverage(tmp_pa
         )
         assert report.observed_count == 2
         assert report.classified_count == 1
-        assert report.classification_missing_count == 1
+        assert report.unknown_count == 1
         assert report.summary.limit_up_count == 1
         assert report.summary.unknown_count == 1
         assert report.summary.coverage_pct == Decimal("50.0")
