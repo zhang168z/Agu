@@ -27,6 +27,7 @@ def versioned_connection():
             exchange VARCHAR,
             trade_date DATE,
             is_open BOOLEAN,
+            previous_trade_date DATE,
             source_asof TIMESTAMP,
             ingested_at TIMESTAMP,
             payload_hash VARCHAR
@@ -54,14 +55,23 @@ def insert_session(
     connection,
     trade_date,
     is_open,
+    previous_trade_date,
     *,
     source_asof,
     ingested_at,
     digest,
 ):
     connection.execute(
-        "INSERT INTO trade_calendar_versions VALUES (?, ?, ?, ?, ?, ?)",
-        ["SH", trade_date, is_open, source_asof, ingested_at, digest],
+        "INSERT INTO trade_calendar_versions VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [
+            "SH",
+            trade_date,
+            is_open,
+            previous_trade_date,
+            source_asof,
+            ingested_at,
+            digest,
+        ],
     )
 
 
@@ -80,6 +90,7 @@ def test_forward_returns_use_only_point_in_time_versions_and_exchange_sessions()
                 connection,
                 session,
                 True,
+                sessions[index - 1] if index else None,
                 source_asof=datetime(2026, 1, 1),
                 ingested_at=datetime(2026, 1, 1),
                 digest=f"calendar-{index}",
@@ -147,6 +158,7 @@ def test_forward_horizons_beyond_query_cutoff_are_unavailable():
                 connection,
                 session,
                 True,
+                sessions[index - 1] if index else None,
                 source_asof=datetime(2026, 1, 1),
                 ingested_at=datetime(2026, 1, 1),
                 digest=f"calendar-{index}",
@@ -173,6 +185,54 @@ def test_forward_horizons_beyond_query_cutoff_are_unavailable():
         assert result.outcomes[0].returns_pct == {
             1: 10.0,
             2: 20.0,
+            3: None,
+        }
+    finally:
+        connection.close()
+
+
+def test_calendar_gap_makes_later_forward_horizons_unavailable():
+    connection = versioned_connection()
+    try:
+        sessions = [
+            date(2026, 1, 5),
+            date(2026, 1, 6),
+            date(2026, 1, 8),
+            date(2026, 1, 9),
+        ]
+        previous_dates = [None, sessions[0], date(2026, 1, 7), sessions[2]]
+        for index, session in enumerate(sessions):
+            insert_session(
+                connection,
+                session,
+                True,
+                previous_dates[index],
+                source_asof=datetime(2026, 1, 1),
+                ingested_at=datetime(2026, 1, 1),
+                digest=f"calendar-{index}",
+            )
+            insert_bar(
+                connection,
+                session,
+                10.0 + index,
+                source_asof=datetime(2026, 1, 1),
+                ingested_at=datetime(2026, 1, 1),
+                digest=f"bar-{index}",
+            )
+        match = SimpleNamespace(
+            instrument_id="600000.SH",
+            exchange="SH",
+            end_date=sessions[0],
+        )
+        result = evaluate_forward_returns(
+            connection,
+            [match],
+            asof=datetime(2026, 1, 15, tzinfo=UTC),
+            horizons=(1, 2, 3),
+        )
+        assert result.outcomes[0].returns_pct == {
+            1: 10.0,
+            2: None,
             3: None,
         }
     finally:
