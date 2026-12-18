@@ -188,6 +188,16 @@ def test_technical_screen_is_bounded_explainable_and_asof_safe(tmp_path: Path):
         assert result.items[1].security_status == "ST"
         assert "special_treatment_or_risk_status" in result.items[1].risk_flags
         assert result.items[1].score is None
+        sh_only = calculate_technical_screen(
+            connection,
+            end_date,
+            asof=datetime(2026, 12, 18, 9, tzinfo=UTC),
+            limit=10,
+            lookback_sessions=120,
+            exchanges=("SZ",),
+        )
+        assert sh_only.universe_instruments == 0
+        assert sh_only.items == ()
     finally:
         connection.close()
 
