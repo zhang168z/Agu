@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -241,7 +242,7 @@ def _instrument_version_values(
         for value in values
     ]
     payload.append(source)
-    payload_hash = __import__("hashlib").sha256(
+    payload_hash = hashlib.sha256(
         json.dumps(
             payload, separators=(",", ":"), ensure_ascii=False
         ).encode("utf-8")
