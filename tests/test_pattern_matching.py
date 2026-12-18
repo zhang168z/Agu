@@ -1,6 +1,6 @@
 from datetime import UTC, date, datetime, timedelta
-from math import cos, sin
 from pathlib import Path
+from math import sin, cos
 
 from fastapi.testclient import TestClient
 
@@ -123,7 +123,13 @@ def test_similar_pattern_scan_matches_shape_and_excludes_overlapping_sample(tmp_
         assert result.window_sessions == 20
         assert result.candidates_scanned > 0
         assert result.matches
-        assert all(item.instrument_id != "600000.SH" for item in result.matches)
+        assert all(
+            not (
+                item.instrument_id == "600000.SH"
+                and item.start_date <= sample_date <= item.end_date
+            )
+            for item in result.matches
+        )
         peer = next(item for item in result.matches if item.instrument_id == "600001.SH")
         assert peer.start_date == sessions[50]
         assert peer.end_date == sessions[70]
