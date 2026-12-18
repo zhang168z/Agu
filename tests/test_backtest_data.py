@@ -180,13 +180,6 @@ def test_execution_data_uses_versioned_bars_rules_and_previous_close(tmp_path):
                 later_source_asof.replace(tzinfo=None),
             ],
         )
-        connection.execute(
-            "UPDATE daily_bar_versions SET ingested_at = ? WHERE source_asof = ?",
-            [
-                datetime(2026, 12, 23, 0, 0),
-                later_source_asof.replace(tzinfo=None),
-            ],
-        )
 
         result = load_execution_market_data(
             connection,
