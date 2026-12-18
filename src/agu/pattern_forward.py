@@ -7,8 +7,8 @@ point-in-time revisions of canonical daily bars.
 from __future__ import annotations
 
 import statistics
-from dataclasses import dataclass
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
 
 DEFAULT_HORIZONS = (5, 10, 20, 60)
