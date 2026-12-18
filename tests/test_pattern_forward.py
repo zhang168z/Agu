@@ -118,6 +118,7 @@ def test_forward_returns_use_only_point_in_time_versions_and_exchange_sessions()
             connection,
             sessions[2],
             False,
+            sessions[1],
             source_asof=datetime(2026, 1, 20),
             ingested_at=datetime(2026, 1, 20),
             digest="future-calendar-revision",
