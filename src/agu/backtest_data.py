@@ -216,10 +216,17 @@ def load_execution_market_data(
             WHERE c.source_asof <= s.preopen_cutoff
               AND c.ingested_at <= s.preopen_cutoff
         )
-        SELECT exchange, trade_date, is_open, previous_trade_date, payload_variants
-        FROM ranked
-        WHERE version_rank = 1
-        ORDER BY exchange, trade_date
+        SELECT s.exchange,
+               s.trade_date,
+               r.is_open,
+               r.previous_trade_date,
+               r.payload_variants
+        FROM candidate_sessions s
+        LEFT JOIN ranked r
+          ON r.exchange = s.exchange
+         AND r.trade_date = s.trade_date
+         AND r.version_rank = 1
+        ORDER BY s.exchange, s.trade_date
         """,
         [exchanges, start_date - timedelta(days=30), end_date, cutoff, cutoff],
     ).fetchall()
@@ -227,7 +234,12 @@ def load_execution_market_data(
     calendar_by_exchange_date = {
         (row[0], row[1]): row for row in calendar_rows
     }
-    ambiguous_calendar = [row for row in calendar_rows if int(row[4]) != 1]
+    missing_calendar = [row for row in calendar_rows if row[2] is None]
+    if missing_calendar:
+        raise LookupError(
+            "one or more exchange calendar rows were not available by session pre-open"
+        )
+    ambiguous_calendar = [row for row in calendar_rows if row[4] is None or int(row[4]) != 1]
     if ambiguous_calendar:
         raise LookupError("ambiguous point-in-time exchange calendar snapshots")
 
