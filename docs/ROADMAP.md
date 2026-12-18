@@ -58,15 +58,19 @@ Breadth uses only bars with a non-null source timestamp available at the request
 - [x] Add an event-driven runner for explicit next-session order schedules, T+1 ledger execution, cash/position constraints, daily NAV, fees, fill rate, drawdown, and stale marks.
 - [x] Load versioned daily execution bars, prior closes, exchange calendars, classifications, and price-limit rules into the execution model with explicit coverage counters.
 - [x] Expose the explicit-order backtest runner through a local API endpoint returning trades, daily NAV, fees, drawdown, coverage warnings, and modelling assumptions.
-- [ ] Integrate strategy signal generation and point-in-time data retrieval; add corporate actions, partial/queue-aware fills, and out-of-sample/walk-forward evaluation.
+- [x] Integrate a rule-based technical momentum buy-and-hold baseline with event-date point-in-time screens, pre-open decision cutoffs, configurable weekly signal frequency, risk gates, lot sizing, and the existing event-driven execution engine.
+- [ ] Add exits/rebalancing, corporate actions, partial/queue-aware fills, and out-of-sample/walk-forward evaluation.
 - [ ] Out-of-sample and walk-forward evaluation.
 - [x] Append-only strategy versions, validation evidence, and explicit manual promotion/rejection gate.
+
+
+Historical signal replay requires event-time ingestion snapshots; a backfill imported after the decision cutoff is deliberately excluded. The current strategy baseline is buy-once/hold with no exits or rebalancing, and its execution bars are realized outcome data selected at the dataset cutoff.
 
 ## Gate 5 — Personal chart library
 - [x] Local chart image upload, metadata, preferred/rejected/neutral feedback, and private local retrieval.
 - [x] Normalized OHLCV signatures and bounded nearest-neighbor retrieval for linked daily chart samples.
 - [x] Descriptive 5/10/20/60-session close-to-close forward-return summaries for retrieved matches, with explicit non-executable and data-lineage caveats.
-- [ ] Sample-size, overlapping-window dependence, selection-bias, and market-regime breakdown reporting.
+- [x] Add per-horizon sample counts, greedy non-overlapping-window summaries, and persisted event-date market-regime breakdowns; disclose remaining similarity-selection bias and incomplete regime coverage.
 - [ ] Explicit user consent before any image or personal context leaves the device.
 
 ## Gate 6 — Research agents and scheduled workflows
