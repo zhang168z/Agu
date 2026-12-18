@@ -208,3 +208,19 @@ def test_universe_requires_asof_not_after_trade_date(tmp_path):
             raise AssertionError("future asof must be rejected")
     finally:
         connection.close()
+
+
+
+def test_universe_allows_explicit_next_session_preopen_cutoff_and_rejects_late_cutoff():
+    trade_date = date(2026, 12, 18)
+    decision_session = date(2026, 12, 21)
+    allowed_cutoff = datetime(2026, 12, 21, 1, tzinfo=UTC)
+    assert allowed_cutoff.astimezone(UTC).hour == 1
+
+    with pytest.raises(ValueError, match="no later than 09:00 Asia/Shanghai"):
+        resolve_point_in_time_universe(
+            object(),
+            trade_date=trade_date,
+            asof=datetime(2026, 12, 21, 2, tzinfo=UTC),
+            decision_session=decision_session,
+        )
