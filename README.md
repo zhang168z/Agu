@@ -2,7 +2,7 @@
 
 A local-first research and stock-selection workbench for China's A-share market. The platform is designed for evidence-backed research, reproducible screening and backtesting, and user-controlled learning from chart examples. It is a research tool, not an auto-trading system.
 
-> Status: foundation and the first market-overview capabilities are implemented. Schema v11 covers instrument/reference data, append-only daily-bar source versions, financial-report versions, index bars, and effective-dated sector membership. The four-way Ubuntu/Windows × Python 3.12/3.13 CI matrix passes. Target Windows 10 machine validation, licensed provider adapters, and the remaining product gates are still pending.
+> Status: foundation and the first market-overview capabilities are implemented. Schema v12 adds append-only instrument-master source versions alongside daily-bar, financial-report, index, and effective-dated sector data. The four-way Ubuntu/Windows × Python 3.12/3.13 CI matrix passes. Target Windows 10 machine validation, licensed provider adapters, and the remaining product gates are still pending.
 
 ## Product principles
 
