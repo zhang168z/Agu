@@ -8,7 +8,6 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Any
 
 
 STATEMENT_TYPES = {"income", "balance", "cashflow", "indicator"}
@@ -91,7 +90,7 @@ def _period_date(value: date | str) -> date:
 
 
 def _normalize_metrics(
-    values: Mapping[str, Decimal | str | int | float | None],
+    values: dict[str, Decimal | str | int | float | None],
 ) -> dict[str, str | None]:
     if not isinstance(values, dict) or not values or len(values) > 100:
         raise ValueError("metrics must contain 1 to 100 named numeric values")
@@ -119,7 +118,7 @@ def _normalize_report(
     *,
     source: str,
     batch_id: str,
-) -> tuple[Any, ...]:
+) -> tuple[object, ...]:
     instrument_id = report.instrument_id.strip()
     if not instrument_id or len(instrument_id) > 32:
         raise ValueError("instrument_id must contain 1 to 32 characters")
@@ -215,7 +214,7 @@ def ingest_financial_reports(
             """,
             [batch_id, source, started_at],
         )
-        chunk: dict[tuple[Any, ...], tuple[Any, ...]] = {}
+        chunk: dict[tuple[object, ...], tuple[object, ...]] = {}
         for report in reports:
             normalized = _normalize_report(
                 report,
