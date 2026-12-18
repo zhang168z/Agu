@@ -58,6 +58,8 @@ Breadth uses only bars with a non-null source timestamp available at the request
 - [x] Add an event-driven runner for explicit next-session order schedules, T+1 ledger execution, cash/position constraints, daily NAV, fees, fill rate, drawdown, and stale marks.
 - [x] Load versioned daily execution bars, prior closes, exchange calendars, classifications, and price-limit rules into the execution model with explicit coverage counters.
 - [x] Expose the explicit-order backtest runner through a local API endpoint returning trades, daily NAV, fees, drawdown, coverage warnings, and modelling assumptions.
+- [x] Bound each backtest data load to 1,000 instruments and 250 exchange sessions to prevent unbounded local-memory materialization.
+- [ ] Add chunked multi-year backtest execution with incremental NAV/ledger checkpoints and resumable progress.
 - [ ] Integrate strategy signal generation and point-in-time data retrieval; add corporate actions, partial/queue-aware fills, and out-of-sample/walk-forward evaluation.
 - [ ] Out-of-sample and walk-forward evaluation.
 - [x] Append-only strategy versions, validation evidence, and explicit manual promotion/rejection gate.
