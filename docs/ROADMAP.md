@@ -56,6 +56,7 @@ Breadth uses only bars with a non-null source timestamp available at the request
 - [ ] Point-in-time universe and historical instrument status.
 - [x] Add a conservative opening-price execution primitive with configurable fees/slippage, a T+1 lot ledger, and fail-closed handling of missing bars, suspensions, unknown limits, and limit-locked opens.
 - [x] Add an event-driven runner for explicit next-session order schedules, T+1 ledger execution, cash/position constraints, daily NAV, fees, fill rate, drawdown, and stale marks.
+- [x] Load versioned daily execution bars, prior closes, exchange calendars, classifications, and price-limit rules into the execution model with explicit coverage counters.
 - [ ] Integrate strategy signal generation and point-in-time data retrieval; add corporate actions, partial/queue-aware fills, and out-of-sample/walk-forward evaluation.
 - [ ] Out-of-sample and walk-forward evaluation.
 - [x] Append-only strategy versions, validation evidence, and explicit manual promotion/rejection gate.
