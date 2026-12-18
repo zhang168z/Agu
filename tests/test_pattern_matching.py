@@ -237,7 +237,11 @@ def test_similar_pattern_api_requires_sample_metadata_and_returns_matches(tmp_pa
     asof = datetime.now(UTC) + timedelta(days=1)
     response = client.get(
         "/api/v1/patterns/samples/api-sample/similar",
-        params={"asof": asof.isoformat(), "lookback_sessions": 120},
+        params={
+            "asof": asof.isoformat(),
+            "lookback_sessions": 120,
+            "regime_index_id": "000001.SH",
+        },
     )
     assert response.status_code == 200
     payload = response.json()
@@ -259,6 +263,7 @@ def test_similar_pattern_api_requires_sample_metadata_and_returns_matches(tmp_pa
         forward["non_overlapping_match_count"]
     )
     assert forward["regime_coverage_pct"] == 0.0
+    assert forward["regime_index_id"] == "000001.SH"
     assert all(item["observations"] <= len(payload["matches"]) for item in forward["summaries"])
 
 
