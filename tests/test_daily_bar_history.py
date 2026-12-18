@@ -67,7 +67,7 @@ def test_point_in_time_query_selects_latest_source_version_at_cutoff(tmp_path: P
         assert early.items[0].close == 10.5
         assert later.items[0].close == 11
         assert later.ambiguous_keys == 0
-        assert other_source.items[0].close == 9.8
+        assert str(other_source.items[0].close) == "9.800000"
     finally:
         connection.close()
 
