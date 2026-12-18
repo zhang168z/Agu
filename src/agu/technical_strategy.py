@@ -1,0 +1,460 @@
+"""Point-in-time technical momentum signals connected to the event-driven backtest.
+
+Signals are computed separately at each decision cutoff before the next session
+opens. The initial baseline buys each selected instrument once and holds it to
+the end of the test window; it does not claim to be a complete exit/rebalance
+strategy.
+"""
+from __future__ import annotations  # noqa: I001
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta, timezone
+from decimal import Decimal, ROUND_FLOOR
+
+from agu.backtest import (
+    BacktestConfig,
+    BacktestOrder,
+    BacktestResult,
+    run_backtest,
+)
+from agu.backtest_data import (
+    ExecutionMarketData,
+    load_execution_market_data,
+)
+from agu.execution import OrderRequest, OrderSide
+from agu.technical_screen import TechnicalScreen, calculate_technical_screen
+
+
+_CHINA_TZ = timezone(timedelta(hours=8))
+_DEFAULT_EXCLUDED_RISK_FLAGS = (
+    "special_treatment_or_risk_status",
+    "high_14_session_atr",
+    "rsi_overbought",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class TechnicalMomentumConfig:
+    max_positions: int = 10
+    allocation_fraction: Decimal = Decimal("0.10")
+    minimum_score: int = 4
+    signal_frequency_sessions: int = 5
+    lookback_sessions: int = 120
+    screen_limit: int = 200
+    lot_size: int = 100
+    exchanges: tuple[str, ...] = ("SH", "SZ", "BJ")
+    excluded_risk_flags: tuple[str, ...] = _DEFAULT_EXCLUDED_RISK_FLAGS
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.max_positions <= 50:
+            raise ValueError("max_positions must be between 1 and 50")
+        if not Decimal("0") < self.allocation_fraction <= Decimal("1"):
+            raise ValueError("allocation_fraction must be greater than 0 and at most 1")
+        if self.allocation_fraction * self.max_positions > Decimal("1"):
+            raise ValueError("max_positions times allocation_fraction cannot exceed 1")
+        if not -5 <= self.minimum_score <= 10:
+            raise ValueError("minimum_score must be between -5 and 10")
+        if not 1 <= self.signal_frequency_sessions <= 60:
+            raise ValueError("signal_frequency_sessions must be between 1 and 60")
+        if not 60 <= self.lookback_sessions <= 250:
+            raise ValueError("lookback_sessions must be between 60 and 250")
+        if not 1 <= self.screen_limit <= 200:
+            raise ValueError("screen_limit must be between 1 and 200")
+        if self.lot_size <= 0:
+            raise ValueError("lot_size must be positive")
+        if not self.exchanges or len(set(self.exchanges)) != len(self.exchanges):
+            raise ValueError("exchanges must be non-empty and unique")
+        if any(not exchange.strip() for exchange in self.exchanges):
+            raise ValueError("exchange identifiers cannot be empty")
+
+
+@dataclass(frozen=True, slots=True)
+class TechnicalSignalDecision:
+    signal_date: date
+    decision_asof: datetime
+    execution_date: date
+    instrument_id: str
+    score: int
+    reasons: tuple[str, ...]
+    risk_flags: tuple[str, ...]
+    reference_close: Decimal
+    quantity: int
+
+
+@dataclass(frozen=True, slots=True)
+class TechnicalScreenAudit:
+    trade_date: date
+    decision_asof: datetime
+    observed_instruments: int
+    eligible_instruments: int
+    universe_instruments: int
+    classification_coverage_pct: float | None
+    selected_orders: int
+    excluded_by_reason: dict[str, int]
+    warnings: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class TechnicalSignalSchedule:
+    orders: tuple[BacktestOrder, ...]
+    decisions: tuple[TechnicalSignalDecision, ...]
+    audits: tuple[TechnicalScreenAudit, ...]
+    limitations: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class TechnicalStrategyBacktest:
+    strategy_name: str
+    strategy_config: TechnicalMomentumConfig
+    signal_schedule: TechnicalSignalSchedule
+    execution_data: ExecutionMarketData
+    result: BacktestResult
+
+
+def load_a_share_sessions(
+    connection,
+    *,
+    start_date: date,
+    end_date: date,
+    asof: datetime,
+    exchanges: Sequence[str] = ("SH", "SZ", "BJ"),
+) -> tuple[date, ...]:
+    """Load a common, conflict-free A-share session sequence by dataset cutoff."""
+    if asof.tzinfo is None:
+        raise ValueError("asof must be timezone-aware")
+    if start_date > end_date:
+        raise ValueError("start_date must not be after end_date")
+    normalized_exchanges = tuple(dict.fromkeys(exchanges))
+    if not normalized_exchanges or any(not item.strip() for item in normalized_exchanges):
+        raise ValueError("exchanges must contain non-empty identifiers")
+    cutoff = asof.astimezone(UTC).replace(tzinfo=None)
+
+    placeholders = ", ".join("?" for _ in normalized_exchanges)
+    rows = connection.execute(
+        f"""
+        WITH ranked AS (
+            SELECT exchange, trade_date, is_open, previous_trade_date,
+                   COUNT(DISTINCT payload_hash) OVER (
+                       PARTITION BY exchange, trade_date, source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY exchange, trade_date
+                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
+                   ) AS version_rank
+            FROM trade_calendar_versions
+            WHERE exchange IN ({placeholders})
+              AND trade_date BETWEEN ? AND ?
+              AND source_asof <= ? AND ingested_at <= ?
+        )
+        SELECT exchange, trade_date, is_open, previous_trade_date, payload_variants
+        FROM ranked
+        WHERE version_rank = 1
+        ORDER BY exchange, trade_date
+        """,
+        [*normalized_exchanges, start_date, end_date, cutoff, cutoff],
+    ).fetchall()
+
+    by_exchange: dict[str, list[tuple]] = {
+        exchange: [] for exchange in normalized_exchanges
+    }
+    for row in rows:
+        if int(row[4]) != 1:
+            raise LookupError(
+                f"ambiguous point-in-time calendar for {row[0]} on {row[1]}"
+            )
+        by_exchange[row[0]].append(row)
+
+    session_sets = {
+        exchange: tuple(row[1] for row in values if row[2])
+        for exchange, values in by_exchange.items()
+    }
+    if any(not sessions for sessions in session_sets.values()):
+        raise LookupError("an A-share exchange has no open sessions in the requested range")
+    unique_sets = set(session_sets.values())
+    if len(unique_sets) != 1:
+        raise LookupError("configured A-share exchanges do not share the same open sessions")
+    sessions = next(iter(unique_sets))
+
+    for exchange, values in by_exchange.items():
+        open_rows = [row for row in values if row[2]]
+        for previous, current in zip(open_rows, open_rows[1:], strict=False):
+            if current[3] != previous[1]:
+                raise LookupError(
+                    f"calendar continuity gap for {exchange} before {current[1]}"
+                )
+    return sessions
+
+
+def _decision_cutoff(next_session: date) -> datetime:
+    """Use 09:00 China time on the execution date, before the 09:30 open."""
+    return datetime.combine(next_session, time(9, 0), tzinfo=_CHINA_TZ)
+
+
+def _next_session_is_known(
+    connection,
+    *,
+    exchange: str,
+    signal_date: date,
+    next_session: date,
+    asof: datetime,
+) -> bool:
+    cutoff = asof.astimezone(UTC).replace(tzinfo=None)
+    row = connection.execute(
+        """
+        WITH ranked AS (
+            SELECT is_open, previous_trade_date,
+                   COUNT(DISTINCT payload_hash) OVER (
+                       PARTITION BY exchange, trade_date, source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY exchange, trade_date
+                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
+                   ) AS version_rank
+            FROM trade_calendar_versions
+            WHERE exchange = ? AND trade_date = ?
+              AND source_asof <= ? AND ingested_at <= ?
+        )
+        SELECT is_open, previous_trade_date, payload_variants
+        FROM ranked
+        WHERE version_rank = 1
+        """,
+        [exchange, next_session, cutoff, cutoff],
+    ).fetchone()
+    return bool(
+        row is not None
+        and bool(row[0])
+        and row[1] == signal_date
+        and int(row[2]) == 1
+    )
+
+
+def generate_technical_order_schedule(
+    connection,
+    sessions: Sequence[date],
+    *,
+    initial_cash: Decimal,
+    config: TechnicalMomentumConfig = TechnicalMomentumConfig(),
+) -> TechnicalSignalSchedule:
+    """Generate event-date technical signals and next-session buy orders.
+
+    The screen is rerun only at the configured session frequency. Every screen
+    uses a 09:00 Asia/Shanghai decision cutoff on its next execution session.
+    Each instrument is entered at most once; there are no exits or rebalances.
+    """
+    ordered_sessions = tuple(sessions)
+    if len(ordered_sessions) < 2:
+        raise ValueError("at least two open sessions are required")
+    if tuple(sorted(set(ordered_sessions))) != ordered_sessions:
+        raise ValueError("sessions must be unique and strictly increasing")
+    if initial_cash <= 0:
+        raise ValueError("initial_cash must be positive")
+
+    budget = initial_cash * config.allocation_fraction
+    selected_ids: set[str] = set()
+    orders: list[BacktestOrder] = []
+    decisions: list[TechnicalSignalDecision] = []
+    audits: list[TechnicalScreenAudit] = []
+
+    signal_indices = range(
+        config.lookback_sessions - 1,
+        len(ordered_sessions) - 1,
+        config.signal_frequency_sessions,
+    )
+    for signal_index in signal_indices:
+        if len(selected_ids) >= config.max_positions:
+            break
+        signal_date = ordered_sessions[signal_index]
+        next_session = ordered_sessions[signal_index + 1]
+        decision_asof = _decision_cutoff(next_session)
+        screen = calculate_technical_screen(
+            connection,
+            signal_date,
+            asof=decision_asof,
+            limit=config.screen_limit,
+            lookback_sessions=config.lookback_sessions,
+        )
+        excluded: dict[str, int] = {}
+        selected_this_date = 0
+
+        for candidate in screen.items:
+            if candidate.quality_status != "ready" or candidate.score is None:
+                excluded["quality_gate"] = excluded.get("quality_gate", 0) + 1
+                continue
+            if candidate.score < config.minimum_score:
+                excluded["score_below_minimum"] = (
+                    excluded.get("score_below_minimum", 0) + 1
+                )
+                continue
+            blocked_flags = set(candidate.risk_flags).intersection(
+                config.excluded_risk_flags
+            )
+            if blocked_flags:
+                excluded["excluded_risk_flags"] = (
+                    excluded.get("excluded_risk_flags", 0) + 1
+                )
+                continue
+            if candidate.instrument_id in selected_ids:
+                excluded["already_entered"] = excluded.get("already_entered", 0) + 1
+                continue
+            if candidate.exchange not in config.exchanges:
+                excluded["exchange_not_configured"] = (
+                    excluded.get("exchange_not_configured", 0) + 1
+                )
+                continue
+            if not _next_session_is_known(
+                connection,
+                exchange=candidate.exchange,
+                signal_date=signal_date,
+                next_session=next_session,
+                asof=decision_asof,
+            ):
+                excluded["next_session_not_known"] = (
+                    excluded.get("next_session_not_known", 0) + 1
+                )
+                continue
+
+            reference_close = Decimal(str(candidate.close))
+            lots = (budget / reference_close / Decimal(config.lot_size)).to_integral_value(
+                rounding=ROUND_FLOOR
+            )
+            quantity = int(lots) * config.lot_size
+            if quantity <= 0:
+                excluded["budget_below_one_lot"] = (
+                    excluded.get("budget_below_one_lot", 0) + 1
+                )
+                continue
+
+            order = OrderRequest(
+                instrument_id=candidate.instrument_id,
+                trade_date=next_session,
+                side=OrderSide.BUY,
+                quantity=quantity,
+                lot_size=config.lot_size,
+            )
+            orders.append(BacktestOrder(signal_date=signal_date, order=order))
+            decisions.append(
+                TechnicalSignalDecision(
+                    signal_date=signal_date,
+                    decision_asof=decision_asof,
+                    execution_date=next_session,
+                    instrument_id=candidate.instrument_id,
+                    score=candidate.score,
+                    reasons=candidate.reasons,
+                    risk_flags=candidate.risk_flags,
+                    reference_close=reference_close,
+                    quantity=quantity,
+                )
+            )
+            selected_ids.add(candidate.instrument_id)
+            selected_this_date += 1
+            if len(selected_ids) >= config.max_positions:
+                break
+
+        audits.append(
+            TechnicalScreenAudit(
+                trade_date=signal_date,
+                decision_asof=decision_asof,
+                observed_instruments=screen.observed_instruments,
+                eligible_instruments=screen.eligible_instruments,
+                universe_instruments=screen.universe_instruments,
+                classification_coverage_pct=screen.universe_classification_coverage_pct,
+                selected_orders=selected_this_date,
+                excluded_by_reason=excluded,
+                warnings=screen.universe_data_warnings,
+            )
+        )
+
+    return TechnicalSignalSchedule(
+        orders=tuple(orders),
+        decisions=tuple(decisions),
+        audits=tuple(audits),
+        limitations=(
+            (
+                "Signals are generated from event-date point-in-time technical screens "
+                "using a 09:00 Asia/Shanghai cutoff before the next session open."
+            ),
+            (
+                "This baseline buys each selected instrument once and holds it to the "
+                "end of the backtest; it does not implement exits or rebalancing."
+            ),
+            (
+                "Position size is fixed from the signal-date close; next-open gaps can "
+                "cause conservative execution rejection or unfilled orders."
+            ),
+            (
+                "Signal screens run at the configured session frequency; intermediate "
+                "sessions do not generate new entries."
+            ),
+            (
+                "The technical score is a rule-based research heuristic, not a "
+                "validated forecast or investment recommendation."
+            ),
+        ),
+    )
+
+
+def run_technical_momentum_backtest(
+    connection,
+    *,
+    start_date: date,
+    end_date: date,
+    data_asof: datetime,
+    backtest_config: BacktestConfig,
+    strategy_config: TechnicalMomentumConfig = TechnicalMomentumConfig(),
+) -> TechnicalStrategyBacktest:
+    """Run the technical momentum baseline with event-date signals and realized fills."""
+    if data_asof.tzinfo is None:
+        raise ValueError("data_asof must be timezone-aware")
+    if data_asof.astimezone(UTC).date() < end_date:
+        raise ValueError("data_asof must not precede end_date")
+
+    sessions = load_a_share_sessions(
+        connection,
+        start_date=start_date,
+        end_date=end_date,
+        asof=data_asof,
+        exchanges=strategy_config.exchanges,
+    )
+    schedule = generate_technical_order_schedule(
+        connection,
+        sessions,
+        initial_cash=backtest_config.initial_cash,
+        config=strategy_config,
+    )
+    if not schedule.orders:
+        raise LookupError("no qualifying technical signals produced an order")
+
+    instrument_ids = sorted(
+        {item.order.instrument_id for item in schedule.orders}
+    )
+    execution_data = load_execution_market_data(
+        connection,
+        instrument_ids,
+        start_date=start_date,
+        end_date=end_date,
+        asof=data_asof,
+    )
+    if execution_data.sessions != sessions:
+        raise LookupError(
+            "execution-data sessions differ from the point-in-time signal calendar"
+        )
+
+    result = run_backtest(
+        schedule.orders,
+        sessions=sessions,
+        bars_by_date=execution_data.bars_by_date,
+        config=backtest_config,
+        input_limitations=(
+            *execution_data.limitations,
+            *execution_data.warnings,
+            *schedule.limitations,
+        ),
+    )
+    return TechnicalStrategyBacktest(
+        strategy_name="technical_momentum_buy_and_hold_baseline",
+        strategy_config=strategy_config,
+        signal_schedule=schedule,
+        execution_data=execution_data,
+        result=result,
+    )
