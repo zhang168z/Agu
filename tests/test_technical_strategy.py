@@ -193,7 +193,15 @@ def test_signal_schedule_uses_preopen_cutoff_and_blocks_risk_flags(monkeypatch):
     )
     observed = {}
 
-    def fake_screen(connection, trade_date, *, asof, limit, lookback_sessions):
+    def fake_screen(
+        connection,
+        trade_date,
+        *,
+        asof,
+        limit,
+        lookback_sessions,
+        exchanges,
+    ):
         observed["screen_asof"] = asof
         return TechnicalScreen(
             trade_date=trade_date,
