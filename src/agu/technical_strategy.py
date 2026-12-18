@@ -302,6 +302,7 @@ def generate_technical_order_schedule(
             asof=decision_asof,
             limit=config.screen_limit,
             lookback_sessions=config.lookback_sessions,
+            exchanges=config.exchanges,
         )
         excluded: dict[str, int] = {}
         selected_this_date = 0
