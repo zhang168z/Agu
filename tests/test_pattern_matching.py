@@ -82,8 +82,8 @@ def test_similar_pattern_scan_matches_shape_and_excludes_overlapping_sample(tmp_
         import_instruments(
             connection,
             [
-                Instrument("600000.SH", "600000", "SH", "Sample", "stock", "active"),
-                Instrument("600001.SH", "600001", "SH", "Peer", "stock", "active"),
+                Instrument("600000.SH", "600000", "SH", "Sample", "stock", "active", datetime.now(UTC)),
+                Instrument("600001.SH", "600001", "SH", "Peer", "stock", "active", datetime.now(UTC)),
             ],
             source="fixture",
             batch_id="instruments",
@@ -115,7 +115,7 @@ def test_similar_pattern_scan_matches_shape_and_excludes_overlapping_sample(tmp_
         result = find_similar_patterns(
             connection,
             sample_id="sample-1",
-            asof=datetime(2026, 12, 18, 9, tzinfo=UTC),
+            asof=datetime.now(UTC) + timedelta(days=1),
             lookback_sessions=120,
             limit=20,
         )
@@ -146,8 +146,8 @@ def test_similar_pattern_api_requires_sample_metadata_and_returns_matches(tmp_pa
         import_instruments(
             connection,
             [
-                Instrument("600000.SH", "600000", "SH", "Sample", "stock", "active"),
-                Instrument("600001.SH", "600001", "SH", "Peer", "stock", "active"),
+                Instrument("600000.SH", "600000", "SH", "Sample", "stock", "active", datetime.now(UTC)),
+                Instrument("600001.SH", "600001", "SH", "Peer", "stock", "active", datetime.now(UTC)),
             ],
             source="fixture",
             batch_id="instruments",
@@ -177,9 +177,10 @@ def test_similar_pattern_api_requires_sample_metadata_and_returns_matches(tmp_pa
         connection.close()
 
     client = TestClient(create_app(settings))
+    asof = datetime.now(UTC) + timedelta(days=1)
     response = client.get(
         "/api/v1/patterns/samples/api-sample/similar",
-        params={"asof": "2026-12-18T09:00:00+00:00", "lookback_sessions": 120},
+        params={"asof": asof.isoformat(), "lookback_sessions": 120},
     )
     assert response.status_code == 200
     payload = response.json()
@@ -202,7 +203,7 @@ def test_similar_pattern_rejects_non_daily_sample_and_invalid_asof(tmp_path: Pat
     try:
         import_instruments(
             connection,
-            [Instrument("600000.SH", "600000", "SH", "Sample", "stock", "active")],
+            [Instrument("600000.SH", "600000", "SH", "Sample", "stock", "active", datetime.now(UTC))],
             source="fixture",
             batch_id="instruments",
         )
