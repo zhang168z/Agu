@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
@@ -68,6 +69,7 @@ def calculate_technical_screen(
     asof: datetime,
     limit: int = 50,
     lookback_sessions: int = 120,
+    exchanges: Sequence[str] | None = None,
 ) -> TechnicalScreen:
     """Calculate indicators only for an event-date universe known by the decision cutoff.
 
@@ -87,8 +89,18 @@ def calculate_technical_screen(
         trade_date=trade_date,
         asof=asof,
     )
-    universe_ids = [item.instrument_id for item in universe.members]
-    member_by_id = {item.instrument_id: item for item in universe.members}
+    members = universe.members
+    if exchanges is not None:
+        allowed_exchanges = {
+            exchange.strip().upper() for exchange in exchanges if exchange.strip()
+        }
+        if not allowed_exchanges:
+            raise ValueError("exchanges must contain at least one non-empty identifier")
+        members = tuple(
+            item for item in members if item.exchange in allowed_exchanges
+        )
+    universe_ids = [item.instrument_id for item in members]
+    member_by_id = {item.instrument_id: item for item in members}
     warnings = _universe_warnings(universe)
     cutoff = asof.astimezone(UTC).replace(tzinfo=None)
 
@@ -437,9 +449,9 @@ def calculate_technical_screen(
         asof=asof.astimezone(UTC),
         observed_instruments=len(rows),
         eligible_instruments=eligible,
-        excluded_instruments=universe.eligible_count - eligible,
+        excluded_instruments=len(members) - eligible,
         lookback_sessions=lookback_sessions,
-        universe_instruments=universe.eligible_count,
+        universe_instruments=len(members),
         universe_classification_coverage_pct=universe.classification_coverage_pct,
         universe_data_warnings=warnings,
         items=tuple(candidates[:limit]),
