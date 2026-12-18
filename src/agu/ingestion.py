@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -107,6 +108,65 @@ def _normalize_bar(bar: DailyBar, source: str, batch_id: str) -> tuple[Any, ...]
     )
 
 
+
+def _daily_bar_version(normalized: tuple[Any, ...]) -> tuple[Any, ...] | None:
+    source_asof = normalized[9]
+    if source_asof is None:
+        return None
+    payload = [
+        normalized[0],
+        normalized[1].isoformat(),
+        *(format(value.normalize(), "f") for value in normalized[2:6]),
+        normalized[6],
+        None if normalized[7] is None else format(normalized[7].normalize(), "f"),
+        normalized[8],
+        source_asof.isoformat(),
+    ]
+    payload_hash = hashlib.sha256(
+        json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    return (
+        normalized[0],
+        normalized[1],
+        normalized[2],
+        normalized[3],
+        normalized[4],
+        normalized[5],
+        normalized[6],
+        normalized[7],
+        normalized[8],
+        source_asof,
+        payload_hash,
+        normalized[10],
+    )
+
+
+def _prefer_daily_bar(candidate: tuple[Any, ...], current: tuple[Any, ...]) -> bool:
+    candidate_asof = candidate[9]
+    current_asof = current[9]
+    if current_asof is None:
+        return True
+    if candidate_asof is None:
+        return False
+    if candidate_asof != current_asof:
+        return candidate_asof > current_asof
+    candidate_version = _daily_bar_version(candidate)
+    current_version = _daily_bar_version(current)
+    assert candidate_version is not None and current_version is not None
+    return candidate_version[10] < current_version[10]
+
+
+_INSERT_DAILY_BAR_VERSION = """
+INSERT INTO daily_bar_versions (
+    instrument_id, trade_date, open, high, low, close, volume, turnover,
+    source, source_asof, payload_hash, ingest_batch_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (
+    instrument_id, trade_date, source, source_asof, payload_hash
+) DO NOTHING
+"""
+
+
 _UPSERT_DAILY_BAR = """
 INSERT INTO daily_bars (
     instrument_id, trade_date, open, high, low, close, volume, turnover,
@@ -124,7 +184,7 @@ ON CONFLICT (instrument_id, trade_date) DO UPDATE SET
     ingest_batch_id = excluded.ingest_batch_id,
     ingested_at = now()
 WHERE daily_bars.source_asof IS NULL
-   OR (excluded.source_asof IS NOT NULL AND excluded.source_asof >= daily_bars.source_asof
+   OR (excluded.source_asof IS NOT NULL AND excluded.source_asof > daily_bars.source_asof
 )
 """
 
@@ -165,18 +225,40 @@ def ingest_daily_bars(
         )
 
         chunk: dict[tuple[str, date], tuple[Any, ...]] = {}
+        version_chunk: dict[tuple[Any, ...], tuple[Any, ...]] = {}
         for bar in rows:
             normalized = _normalize_bar(bar, source, batch_id)
             key = (normalized[0], normalized[1])
-            chunk[key] = normalized
+            current = chunk.get(key)
+            if current is None or _prefer_daily_bar(normalized, current):
+                chunk[key] = normalized
+            versioned = _daily_bar_version(normalized)
+            if versioned is not None:
+                version_key = (
+                    versioned[0],
+                    versioned[1],
+                    versioned[8],
+                    versioned[9],
+                    versioned[10],
+                )
+                version_chunk[version_key] = versioned
             if len(chunk) >= batch_size:
                 connection.executemany(_UPSERT_DAILY_BAR, list(chunk.values()))
                 processed += len(chunk)
                 chunk.clear()
+            if len(version_chunk) >= batch_size:
+                connection.executemany(
+                    _INSERT_DAILY_BAR_VERSION, list(version_chunk.values())
+                )
+                version_chunk.clear()
 
         if chunk:
             connection.executemany(_UPSERT_DAILY_BAR, list(chunk.values()))
             processed += len(chunk)
+        if version_chunk:
+            connection.executemany(
+                _INSERT_DAILY_BAR_VERSION, list(version_chunk.values())
+            )
         if processed == 0:
             raise ValueError("daily-bar batch is empty")
 

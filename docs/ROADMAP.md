@@ -11,6 +11,7 @@ Exit criteria: a clean checkout can install dependencies, start the API, and pas
 ## Gate 1 — Market-data foundation
 - [x] Define versioned instrument master, exchange-calendar, daily-bar, and adjustment-factor contracts.
 - [x] Add bounded, transactional, idempotent imports for instrument, calendar, adjustment-factor, and daily-bar records.
+- [x] Preserve timestamped daily-bar source revisions in an append-only version table; keep unknown-asof rows out of the point-in-time history.
 - [x] Add provider-scoped durable checkpoints and point-in-time source snapshot protection for instrument/adjustment data.
 - [x] Add deterministic daily-bar quality report and compressed Parquet date-range archive/query helpers.
 - [x] Add synthetic fixtures for reference imports, checkpoint isolation, quality checks, and Parquet round-trip.
