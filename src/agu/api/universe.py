@@ -34,6 +34,7 @@ class PointInTimeUniverseResponse(BaseModel):
     delisted_count: int
     not_yet_listed_count: int
     unknown_listing_date_count: int
+    listing_date_conflict_count: int
     unclassified_count: int
     ambiguous_classification_count: int
     classification_coverage_pct: float | None
@@ -105,6 +106,7 @@ def build_universe_router(settings: Settings) -> APIRouter:
                 delisted_count=result.delisted_count,
                 not_yet_listed_count=result.not_yet_listed_count,
                 unknown_listing_date_count=result.unknown_listing_date_count,
+                listing_date_conflict_count=result.listing_date_conflict_count,
                 unclassified_count=result.unclassified_count,
                 ambiguous_classification_count=result.ambiguous_classification_count,
                 classification_coverage_pct=result.classification_coverage_pct,
