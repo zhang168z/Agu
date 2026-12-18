@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
@@ -44,7 +44,7 @@ class FinancialReport:
     period_basis: str
     announcement_at: datetime | str
     source_asof: datetime | str
-    metrics: Mapping[str, Decimal | str | int | float | None]
+    metrics: dict[str, Decimal | str | int | float | None]
     currency: str = "CNY"
 
 
@@ -93,7 +93,7 @@ def _period_date(value: date | str) -> date:
 def _normalize_metrics(
     values: Mapping[str, Decimal | str | int | float | None],
 ) -> dict[str, str | None]:
-    if not isinstance(values, Mapping) or not values or len(values) > 100:
+    if not isinstance(values, dict) or not values or len(values) > 100:
         raise ValueError("metrics must contain 1 to 100 named numeric values")
     normalized: dict[str, str | None] = {}
     for key, value in values.items():
