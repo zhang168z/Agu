@@ -537,12 +537,12 @@ def test_technical_strategy_uses_event_time_versions_and_executes_next_session(t
                 DailyBar(
                     instrument_id,
                     signal_date,
-                    "99",
-                    "100",
-                    "98",
-                    "99",
-                    10_000,
-                    990_000,
+                    original_close + Decimal("0.05"),
+                    original_close + Decimal("0.15"),
+                    original_close - Decimal("0.05"),
+                    original_close + Decimal("0.05"),
+                    100_000,
+                    (original_close + Decimal("0.05")) * 100_000,
                     late_source_asof,
                 )
             ],
