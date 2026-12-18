@@ -224,6 +224,10 @@ def find_similar_patterns(
             lookback_sessions,
         ],
     ).fetchall()
+    if not target_rows:
+        raise LookupError(
+            "no versioned daily bars and instrument metadata are available by asof"
+        )
     target_bars = [_to_bar(row) for row in target_rows]
     target_index = next(
         (index for index, bar in enumerate(target_bars) if bar.trade_date == sample_date),
