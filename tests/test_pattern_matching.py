@@ -187,6 +187,12 @@ def test_similar_pattern_api_requires_sample_metadata_and_returns_matches(tmp_pa
     assert payload["method"] == "scaled_ohlcv_weighted_rms_v1"
     assert payload["limitations"]
     assert payload["matches"]
+    forward = payload["forward_evaluation"]
+    assert forward["horizons"] == [5, 10, 20, 60]
+    assert len(forward["outcomes"]) == len(payload["matches"])
+    assert [item["horizon_sessions"] for item in forward["summaries"]] == [5, 10, 20, 60]
+    assert all("point-in-time" in item for item in forward["limitations"])
+    assert all(item["observations"] <= len(payload["matches"]) for item in forward["summaries"])
 
 
 def test_similar_pattern_rejects_non_daily_sample_and_invalid_asof(tmp_path: Path):
