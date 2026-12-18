@@ -63,7 +63,7 @@ Breadth uses only bars with a non-null source timestamp available at the request
 ## Gate 5 — Personal chart library
 - [x] Local chart image upload, metadata, preferred/rejected/neutral feedback, and private local retrieval.
 - [x] Normalized OHLCV signatures and bounded nearest-neighbor retrieval for linked daily chart samples.
-- [x] Descriptive 5/10/20/60-session close-to-close forward-return summaries for retrieved matches, with explicit non-executable and data-lineage caveats.
+- [x] Descriptive 5/10/20/60-session close-to-close forward-return summaries using query-cutoff point-in-time bar/calendar versions; fail closed on calendar gaps and disclose non-executable/data-lineage caveats.
 - [ ] Sample-size, overlapping-window dependence, selection-bias, and market-regime breakdown reporting.
 - [ ] Explicit user consent before any image or personal context leaves the device.
 
