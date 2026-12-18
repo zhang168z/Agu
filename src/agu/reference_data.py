@@ -88,6 +88,8 @@ def _validate_instrument(row: Instrument) -> tuple[object, ...]:
         raise ValueError("instrument fields cannot be empty")
     if row.list_date and row.delist_date and row.list_date > row.delist_date:
         raise ValueError("list_date cannot be after delist_date")
+    if row.source_asof is not None and row.source_asof.tzinfo is None:
+        raise ValueError("instrument source_asof must be timezone-aware")
     return (
         row.instrument_id.strip(),
         row.symbol.strip(),
@@ -112,6 +114,10 @@ def _import_batch[T](
     normalize: Callable[[T], tuple[object, ...]],
     sql: str,
     key_builder: Callable[[tuple[object, ...]], tuple[object, ...]] | None = None,
+    version_sql: str | None = None,
+    version_builder: (
+        Callable[[tuple[object, ...], str], tuple[object, ...] | None] | None
+    ) = None,
 ) -> ReferenceImportResult:
     source, batch_id = source.strip(), batch_id.strip()
     if not source or not batch_id:
@@ -135,8 +141,18 @@ def _import_batch[T](
             [batch_id, dataset, source, started],
         )
         chunk: dict[tuple[object, ...], tuple[object, ...]] = {}
+        version_chunk: dict[tuple[object, ...], tuple[object, ...]] = {}
         for item in rows:
             values = normalize(item)
+            if version_sql is not None and version_builder is not None:
+                version_values = version_builder(values, source)
+                if version_values is not None:
+                    version_chunk[version_values] = version_values
+                    if len(version_chunk) >= batch_size:
+                        connection.executemany(
+                            version_sql, list(version_chunk.values())
+                        )
+                        version_chunk.clear()
             if key_builder:
                 key = key_builder(values)
             else:
@@ -153,6 +169,10 @@ def _import_batch[T](
                 sql, [(*value, source) for value in chunk.values()]
             )
             processed += len(chunk)
+        if version_chunk and version_sql is not None:
+            connection.executemany(
+                version_sql, list(version_chunk.values())
+            )
         if processed == 0:
             raise ValueError(f"{dataset} batch is empty")
         connection.execute(
@@ -210,6 +230,34 @@ def _adjustment_values(row: AdjustmentFactor) -> tuple[object, ...]:
     )
 
 
+def _instrument_version_values(
+    values: tuple[object, ...], source: str
+) -> tuple[object, ...] | None:
+    source_asof = values[8]
+    if source_asof is None:
+        return None
+    payload = [
+        value.isoformat() if isinstance(value, (date, datetime)) else value
+        for value in values
+    ]
+    payload.append(source)
+    payload_hash = __import__("hashlib").sha256(
+        json.dumps(
+            payload, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+    ).hexdigest()
+    return (*values[:8], source, source_asof, payload_hash)
+
+
+_INSTRUMENT_VERSION_SQL = """
+    INSERT INTO instrument_master_versions (
+        instrument_id, symbol, exchange, name, instrument_type,
+        list_date, delist_date, status, source, source_asof, payload_hash
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT DO NOTHING
+"""
+
+
 def import_instruments(connection, rows, *, source, batch_id, batch_size=5_000):
     sql = """
         INSERT INTO instrument_master
@@ -239,6 +287,8 @@ def import_instruments(connection, rows, *, source, batch_id, batch_size=5_000):
         batch_size=batch_size,
         normalize=_validate_instrument,
         sql=sql,
+        version_sql=_INSTRUMENT_VERSION_SQL,
+        version_builder=_instrument_version_values,
     )
 
 
