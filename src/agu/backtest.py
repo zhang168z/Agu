@@ -239,12 +239,25 @@ def run_backtest(
         metrics=metrics,
         assumptions=(
             "Orders are supplied by a strategy and execute at the next open session.",
-            "Signal generation and provider source/ingestion provenance are not validated by this engine; callers must supply point-in-time orders and execution inputs.",
-            "Opening fills use configured slippage and daily OHLCV assumptions; queue priority and partial fills are not modelled.",
-            "One-word limit sessions, open-at-limit orders, suspensions, missing bars, and unknown limit rules are not assumed filled.",
+            (
+                "Signal generation and provider source/ingestion provenance are not "
+                "validated by this engine; callers must supply point-in-time orders "
+                "and execution inputs."
+            ),
+            (
+                "Opening fills use configured slippage and daily OHLCV assumptions; "
+                "queue priority and partial fills are not modelled."
+            ),
+            (
+                "One-word limit sessions, open-at-limit orders, suspensions, missing "
+                "bars, and unknown limit rules are not assumed filled."
+            ),
             "T+1 is enforced from acquisition-date position lots.",
             "Missing daily marks carry forward the last traded close and are counted as stale.",
             "Positions without any known close make that day's NAV unavailable.",
-            "Corporate actions, dividends, financing costs, and taxes not included in ExecutionCostConfig are not modelled.",
+            (
+                "Corporate actions, dividends, financing costs, and taxes not included "
+                "in ExecutionCostConfig are not modelled."
+            ),
         ),
     )
