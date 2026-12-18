@@ -116,6 +116,18 @@ def test_execution_data_uses_versioned_bars_rules_and_previous_close(tmp_path):
                 )
             ],
         )
+        connection.execute(
+            "UPDATE instrument_master_versions SET ingested_at = source_asof"
+        )
+        connection.execute(
+            "UPDATE instrument_classifications SET ingested_at = source_asof"
+        )
+        connection.execute(
+            "UPDATE trade_calendar_versions SET ingested_at = source_asof"
+        )
+        connection.execute(
+            "UPDATE price_limit_rules SET ingested_at = source_asof"
+        )
         ingest_daily_bars(
             connection,
             [
@@ -156,6 +168,99 @@ def test_execution_data_uses_versioned_bars_rules_and_previous_close(tmp_path):
         connection.execute(
             "UPDATE daily_bar_versions SET ingested_at = source_asof"
         )
+        import_instruments(
+            connection,
+            [
+                Instrument(
+                    instrument_id,
+                    "600000",
+                    "SH",
+                    "Alpha delisted",
+                    "stock",
+                    "delisted",
+                    later_source_asof,
+                    date(2010, 1, 1),
+                    second_session,
+                )
+            ],
+            source="fixture",
+            batch_id="master-late-revision",
+        )
+        connection.execute(
+            "UPDATE instrument_master_versions SET ingested_at = ? WHERE source_asof = ?",
+            [
+                later_source_asof.replace(tzinfo=None),
+                later_source_asof.replace(tzinfo=None),
+            ],
+        )
+        import_instrument_classifications(
+            connection,
+            [
+                InstrumentClassification(
+                    instrument_id,
+                    "SH",
+                    "GROWTH",
+                    "NORMAL",
+                    date(2020, 1, 1),
+                    later_source_asof,
+                    date(2010, 1, 1),
+                )
+            ],
+            source="fixture",
+            batch_id="classification-late-revision",
+        )
+        connection.execute(
+            "UPDATE instrument_classifications SET ingested_at = ? WHERE source_asof = ?",
+            [
+                later_source_asof.replace(tzinfo=None),
+                later_source_asof.replace(tzinfo=None),
+            ],
+        )
+        import_trading_calendar(
+            connection,
+            [
+                TradingSession(
+                    "SH",
+                    second_session,
+                    False,
+                    first_session,
+                    later_source_asof,
+                )
+            ],
+            source="fixture",
+            batch_id="calendar-late-revision",
+        )
+        connection.execute(
+            "UPDATE trade_calendar_versions SET ingested_at = ? WHERE source_asof = ?",
+            [
+                later_source_asof.replace(tzinfo=None),
+                later_source_asof.replace(tzinfo=None),
+            ],
+        )
+        persist_price_limit_rules(
+            connection,
+            [
+                PriceLimitRule(
+                    "SH",
+                    "MAIN",
+                    "NORMAL",
+                    date(2010, 1, 1),
+                    None,
+                    Decimal("0.20"),
+                    0,
+                    Decimal("0.01"),
+                    "late-fixture",
+                    later_source_asof,
+                )
+            ],
+        )
+        connection.execute(
+            "UPDATE price_limit_rules SET ingested_at = ? WHERE source_asof = ?",
+            [
+                later_source_asof.replace(tzinfo=None),
+                later_source_asof.replace(tzinfo=None),
+            ],
+        )
         ingest_daily_bars(
             connection,
             [
@@ -192,6 +297,9 @@ def test_execution_data_uses_versioned_bars_rules_and_previous_close(tmp_path):
         assert result.sessions == (first_session, second_session)
         assert result.master_available_instruments == 1
         assert result.missing_master_count == 0
+        assert result.missing_master_session_count == 0
+        assert result.ambiguous_master_session_count == 0
+        assert result.delisted_count == 0
         assert result.missing_bar_count == 0
         assert result.unknown_listing_date_count == 0
         assert result.ambiguous_bar_count == 0
