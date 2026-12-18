@@ -468,6 +468,34 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
             connection.execute(
                 "INSERT INTO agu_schema_migrations (version) VALUES (11)"
             )
+
+        if current_version < 12:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS instrument_master_versions (
+                    instrument_id VARCHAR NOT NULL,
+                    symbol VARCHAR NOT NULL,
+                    exchange VARCHAR NOT NULL,
+                    name VARCHAR NOT NULL,
+                    instrument_type VARCHAR NOT NULL,
+                    list_date DATE,
+                    delist_date DATE,
+                    status VARCHAR NOT NULL,
+                    source VARCHAR NOT NULL,
+                    source_asof TIMESTAMP NOT NULL,
+                    payload_hash VARCHAR NOT NULL,
+                    ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (
+                        instrument_id, source, source_asof, payload_hash
+                    ),
+                    CHECK (length(payload_hash) = 64),
+                    CHECK (delist_date IS NULL OR list_date IS NULL OR delist_date >= list_date)
+                )
+                """
+            )
+            connection.execute(
+                "INSERT INTO agu_schema_migrations (version) VALUES (12)"
+            )
         connection.execute("COMMIT")
     except Exception:
         connection.execute("ROLLBACK")
