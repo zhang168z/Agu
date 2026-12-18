@@ -205,6 +205,7 @@ def test_execution_data_uses_versioned_bars_rules_and_previous_close(tmp_path):
         assert second.upper_limit == Decimal("12.10")
         assert second.lower_limit == Decimal("9.90")
         assert result.limitations
+        assert result.warnings == ()
 
         backtest = run_backtest(
             [],
