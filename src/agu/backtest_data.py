@@ -208,8 +208,6 @@ def load_execution_market_data(
                 raise LookupError(
                     f"missing or ambiguous calendar for {exchange} on {session_date}"
                 )
-            if calendar_row[3] is not None:
-                needed_dates.add(calendar_row[3])
 
     bar_rows = connection.execute(
         """
@@ -242,6 +240,80 @@ def load_execution_market_data(
             ambiguous_bars.add(key)
         else:
             bars[key] = row
+
+    previous_instrument_ids = list(master_by_id)
+    previous_instrument_exchanges = [
+        master_by_id[instrument_id][1] for instrument_id in previous_instrument_ids
+    ]
+    previous_session_exchanges = [
+        exchange for exchange in exchanges for _ in sessions
+    ]
+    previous_execution_dates = [
+        session for _exchange in exchanges for session in sessions
+    ]
+    previous_trade_dates = [
+        calendar_by_exchange_date[(exchange, session)][3]
+        for exchange in exchanges
+        for session in sessions
+    ]
+    previous_close_rows = connection.execute(
+        """
+        WITH instrument_rows AS (
+            SELECT UNNEST(?) AS instrument_id, UNNEST(?) AS exchange
+        ),
+        session_rows AS (
+            SELECT UNNEST(?) AS exchange,
+                   UNNEST(?) AS execution_date,
+                   UNNEST(?) AS previous_trade_date
+        ),
+        requested_previous AS (
+            SELECT i.instrument_id,
+                   s.execution_date,
+                   s.previous_trade_date,
+                   CAST(s.execution_date AS TIMESTAMP) + INTERVAL '1 hour'
+                       AS preopen_cutoff
+            FROM instrument_rows i
+            JOIN session_rows s ON s.exchange = i.exchange
+            WHERE s.previous_trade_date IS NOT NULL
+        ),
+        ranked AS (
+            SELECT r.instrument_id,
+                   r.execution_date,
+                   b.close,
+                   COUNT(DISTINCT b.payload_hash) OVER (
+                       PARTITION BY r.instrument_id, r.execution_date, b.source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY r.instrument_id, r.execution_date
+                       ORDER BY b.source_asof DESC, b.ingested_at DESC, b.payload_hash
+                   ) AS version_rank
+            FROM requested_previous r
+            JOIN daily_bar_versions b
+              ON b.instrument_id = r.instrument_id
+             AND b.trade_date = r.previous_trade_date
+            WHERE b.source_asof <= r.preopen_cutoff
+              AND b.ingested_at <= r.preopen_cutoff
+        )
+        SELECT instrument_id, execution_date, close, payload_variants
+        FROM ranked
+        WHERE version_rank = 1
+        """,
+        [
+            previous_instrument_ids,
+            previous_instrument_exchanges,
+            previous_session_exchanges,
+            previous_execution_dates,
+            previous_trade_dates,
+        ],
+    ).fetchall()
+    previous_closes: dict[tuple[str, date], Decimal] = {}
+    ambiguous_previous_closes: set[tuple[str, date]] = set()
+    for row in previous_close_rows:
+        key = (row[0], row[1])
+        if int(row[3]) != 1:
+            ambiguous_previous_closes.add(key)
+        else:
+            previous_closes[key] = Decimal(row[2])
 
     classification_rows = connection.execute(
         """
@@ -353,20 +425,15 @@ def load_execution_market_data(
                 not_yet_listed_count += 1
                 continue
 
-            calendar_row = calendar_by_exchange_date.get((exchange, trade_date))
-            previous_date = None if calendar_row is None else calendar_row[3]
-            previous_row = (
-                None if previous_date is None else bars.get((instrument_id, previous_date))
-            )
-            if previous_row is None:
+            previous_key = (instrument_id, trade_date)
+            if previous_key in ambiguous_previous_closes:
                 missing_previous_close_count += 1
-                if previous_date is not None and (
-                    instrument_id, previous_date
-                ) in ambiguous_bars:
-                    ambiguous_bar_count += 1
-            previous_close = (
-                None if previous_row is None else Decimal(previous_row[5])
-            )
+                ambiguous_bar_count += 1
+                previous_close = None
+            else:
+                previous_close = previous_closes.get(previous_key)
+                if previous_close is None:
+                    missing_previous_close_count += 1
 
             rule = None
             rule_ambiguous = False
@@ -485,9 +552,10 @@ def load_execution_market_data(
             ),
             (
                 "Price-limit classification uses versioned rules, classifications, "
-                "calendar, and previous-close bars available by the dataset cutoff, "
-                "not a separate pre-open cutoff for each historical session; later "
-                "revisions may change historical limit-state labels."
+                "and calendars available by the dataset cutoff. Previous-close bars "
+                "are separately selected using each execution session's 09:00 "
+                "Asia/Shanghai cutoff; later master, classification, rule, or calendar "
+                "revisions may still change historical limit-state labels."
             ),
             (
                 "If listing-date history predates available calendar history, "
