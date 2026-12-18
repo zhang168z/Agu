@@ -26,6 +26,7 @@ def test_turnover_expansion_uses_matched_point_in_time_sessions(tmp_path: Path):
             [
                 Instrument("600000.SH", "600000", "SH", "A", "stock", "active"),
                 Instrument("600001.SH", "600001", "SH", "B", "stock", "active"),
+                Instrument("600002.SH", "600002", "SH", "C", "stock", "active"),
             ],
             source="fixture",
             batch_id="instruments",
@@ -66,7 +67,7 @@ def test_turnover_expansion_uses_matched_point_in_time_sessions(tmp_path: Path):
         assert result.current_turnover == 20000
         assert result.previous_turnover == 17000
         assert result.expansion_pct is not None
-        assert round(result.expansion_pct, 4) == 17.6471
+        assert round(result.expansion_pct, 4) == Decimal("17.6471")
     finally:
         connection.close()
 
