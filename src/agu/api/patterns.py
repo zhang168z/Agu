@@ -26,6 +26,13 @@ from agu.storage import open_database
 
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024
 _CHUNK_BYTES = 1024 * 1024
+_UPLOAD_FILE = File(...)
+_REQUIRED_LABEL = Form(...)
+_OPTIONAL_INSTRUMENT = Form(default=None)
+_OPTIONAL_TRADE_DATE = Form(default=None)
+_DEFAULT_TIMEFRAME = Form(default="daily")
+_OPTIONAL_NOTES = Form(default=None)
+_DEFAULT_TAGS = Form(default="[]")
 
 
 class ChartSampleResponse(BaseModel):
@@ -145,13 +152,13 @@ def build_patterns_router(settings: Settings) -> APIRouter:
 
     @router.post("/samples", response_model=ChartSampleResponse, status_code=201)
     async def upload_chart_sample(
-        file: UploadFile = File(...),
-        label: str = Form(...),
-        instrument_id: str | None = Form(default=None),
-        trade_date: date | None = Form(default=None),
-        timeframe: str = Form(default="daily"),
-        notes: str | None = Form(default=None),
-        tags: str = Form(default="[]"),
+        file: UploadFile = _UPLOAD_FILE,
+        label: str = _REQUIRED_LABEL,
+        instrument_id: str | None = _OPTIONAL_INSTRUMENT,
+        trade_date: date | None = _OPTIONAL_TRADE_DATE,
+        timeframe: str = _DEFAULT_TIMEFRAME,
+        notes: str | None = _OPTIONAL_NOTES,
+        tags: str = _DEFAULT_TAGS,
     ) -> ChartSampleResponse:
         try:
             tag_values = json.loads(tags)
