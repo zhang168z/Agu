@@ -188,7 +188,9 @@ def build_patterns_router(settings: Settings) -> APIRouter:
             """
             SELECT COUNT(*) FROM information_schema.tables
             WHERE table_schema='main'
-              AND table_name IN ('chart_samples', 'instrument_master_versions', 'trade_calendar_versions')
+              AND table_name IN (
+                  'chart_samples', 'instrument_master_versions', 'trade_calendar_versions'
+              )
             """
         ).fetchone()[0]
         if exists != 3:
