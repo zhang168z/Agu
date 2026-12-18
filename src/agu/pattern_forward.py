@@ -153,5 +153,9 @@ def evaluate_forward_returns(
                 "Overlapping matches from the same instrument may not be independent; "
                 "summary observations are not deduplicated."
             ),
+            (
+                "Evaluation covers only the returned top matches, not every candidate "
+                "window scanned by the matcher."
+            ),
         ),
     )
