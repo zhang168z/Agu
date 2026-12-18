@@ -396,6 +396,12 @@ def test_execution_data_rejects_non_common_exchange_calendars(tmp_path):
             source="fixture",
             batch_id="calendar",
         )
+        connection.execute(
+            "UPDATE instrument_master_versions SET ingested_at = source_asof"
+        )
+        connection.execute(
+            "UPDATE trade_calendar_versions SET ingested_at = source_asof"
+        )
         try:
             load_execution_market_data(
                 connection,
