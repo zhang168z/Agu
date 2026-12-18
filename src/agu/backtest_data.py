@@ -1,0 +1,441 @@
+"""Version-aware loader for daily execution bars used by the backtest runner.
+
+The loader selects source and ingestion versions by one explicit dataset cutoff.
+It supplies realized execution outcomes; strategy signals must still be generated
+from their own event-date point-in-time snapshots.
+"""
+
+from __future__ import annotations
+
+from bisect import bisect_left, bisect_right
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from decimal import Decimal
+
+from agu.execution import DailyExecutionBar
+from agu.price_limits import (
+    LimitState,
+    PriceLimitRule,
+    observe_daily_limit,
+    select_rule,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionMarketData:
+    asof: datetime
+    sessions: tuple[date, ...]
+    bars_by_date: dict[date, dict[str, DailyExecutionBar]]
+    requested_instruments: int
+    master_available_instruments: int
+    missing_master_count: int
+    ambiguous_master_count: int
+    missing_bar_count: int
+    ambiguous_bar_count: int
+    missing_classification_count: int
+    ambiguous_classification_count: int
+    listing_date_conflict_count: int
+    missing_previous_close_count: int
+    missing_price_rule_count: int
+    ambiguous_price_rule_count: int
+    invalid_bar_count: int
+    unknown_limit_count: int
+    limitations: tuple[str, ...]
+
+
+def _select_classification(
+    rows: list[tuple],
+    *,
+    trade_date: date,
+) -> tuple[tuple | None, bool]:
+    eligible = [
+        row
+        for row in rows
+        if row[5] <= trade_date and (row[6] is None or row[6] >= trade_date)
+    ]
+    if not eligible:
+        return None, False
+    latest_key = max((row[5], row[8], row[9]) for row in eligible)
+    latest = [row for row in eligible if (row[5], row[8], row[9]) == latest_key]
+    variants = {
+        (row[1], row[2], row[3], row[4], row[6])
+        for row in latest
+    }
+    if len(variants) != 1:
+        return None, True
+    return sorted(latest, key=lambda row: row[7])[0], False
+
+
+def load_execution_market_data(
+    connection,
+    instrument_ids: Sequence[str],
+    *,
+    start_date: date,
+    end_date: date,
+    asof: datetime,
+) -> ExecutionMarketData:
+    """Load bounded execution bars and price-limit states for an explicit universe.
+
+    The dataset cutoff may be later than the historical execution dates. This
+    loader is for realized execution outcomes, not signal generation; callers
+    must generate signals separately with event-date cutoffs.
+    """
+    if asof.tzinfo is None:
+        raise ValueError("asof must be timezone-aware")
+    if start_date > end_date:
+        raise ValueError("start_date must not be after end_date")
+    normalized_ids = tuple(dict.fromkeys(instrument_ids))
+    if not normalized_ids or any(not item.strip() for item in normalized_ids):
+        raise ValueError("instrument_ids must contain non-empty identifiers")
+    cutoff = asof.astimezone(UTC).replace(tzinfo=None)
+
+    master_rows = connection.execute(
+        """
+        WITH ranked AS (
+            SELECT *,
+                   COUNT(DISTINCT payload_hash) OVER (
+                       PARTITION BY instrument_id, source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY instrument_id
+                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
+                   ) AS version_rank
+            FROM instrument_master_versions
+            WHERE instrument_id IN (SELECT UNNEST(?))
+              AND source_asof <= ? AND ingested_at <= ?
+        )
+        SELECT instrument_id, exchange, list_date, delist_date, payload_variants
+        FROM ranked
+        WHERE version_rank = 1
+        """,
+        [list(normalized_ids), cutoff, cutoff],
+    ).fetchall()
+    master_by_id = {
+        row[0]: row for row in master_rows if int(row[4]) == 1
+    }
+    ambiguous_master_count = sum(
+        int(row[4]) != 1 for row in master_rows
+    )
+    missing_master_count = len(normalized_ids) - len(master_rows)
+    if not master_by_id:
+        raise LookupError("no unambiguous instrument-master snapshots are available")
+
+    exchanges = sorted({row[1] for row in master_by_id.values()})
+    calendar_rows = connection.execute(
+        """
+        WITH ranked AS (
+            SELECT *,
+                   COUNT(DISTINCT payload_hash) OVER (
+                       PARTITION BY exchange, trade_date, source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY exchange, trade_date
+                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
+                   ) AS version_rank
+            FROM trade_calendar_versions
+            WHERE exchange IN (SELECT UNNEST(?))
+              AND trade_date <= ?
+              AND source_asof <= ? AND ingested_at <= ?
+        )
+        SELECT exchange, trade_date, is_open, previous_trade_date, payload_variants
+        FROM ranked
+        WHERE version_rank = 1
+        ORDER BY exchange, trade_date
+        """,
+        [exchanges, end_date, cutoff, cutoff],
+    ).fetchall()
+
+    calendar_by_exchange_date = {
+        (row[0], row[1]): row for row in calendar_rows
+    }
+    ambiguous_calendar = [
+        row
+        for row in calendar_rows
+        if int(row[4]) != 1
+        and start_date <= row[1] <= end_date
+    ]
+    if ambiguous_calendar:
+        raise LookupError("ambiguous point-in-time exchange calendar snapshots")
+
+    sessions_by_exchange: dict[str, list[date]] = {
+        exchange: [
+            row[1]
+            for row in calendar_rows
+            if row[0] == exchange and row[2] and int(row[4]) == 1
+        ]
+        for exchange in exchanges
+    }
+    session_sets = {
+        tuple(
+            session
+            for session in sessions
+            if start_date <= session <= end_date
+        )
+        for sessions in sessions_by_exchange.values()
+        for session in [sessions]
+    }
+    if not session_sets or any(not sessions for sessions in session_sets):
+        raise LookupError("no complete open-session calendar in requested date range")
+    if len(session_sets) != 1:
+        raise LookupError("selected exchanges do not share the same open-session dates")
+    sessions = next(iter(session_sets))
+
+    needed_dates = set(sessions)
+    for exchange in exchanges:
+        for session_date in sessions:
+            calendar_row = calendar_by_exchange_date.get((exchange, session_date))
+            if calendar_row is None or int(calendar_row[4]) != 1:
+                raise LookupError(
+                    f"missing or ambiguous calendar for {exchange} on {session_date}"
+                )
+            if calendar_row[3] is not None:
+                needed_dates.add(calendar_row[3])
+
+    bar_rows = connection.execute(
+        """
+        WITH ranked AS (
+            SELECT *,
+                   COUNT(DISTINCT payload_hash) OVER (
+                       PARTITION BY instrument_id, trade_date, source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY instrument_id, trade_date
+                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
+                   ) AS version_rank
+            FROM daily_bar_versions
+            WHERE instrument_id IN (SELECT UNNEST(?))
+              AND trade_date IN (SELECT UNNEST(?))
+              AND source_asof <= ? AND ingested_at <= ?
+        )
+        SELECT instrument_id, trade_date, open, high, low, close, volume,
+               payload_variants
+        FROM ranked
+        WHERE version_rank = 1
+        """,
+        [list(normalized_ids), sorted(needed_dates), cutoff, cutoff],
+    ).fetchall()
+    bars: dict[tuple[str, date], tuple] = {}
+    ambiguous_bars: set[tuple[str, date]] = set()
+    for row in bar_rows:
+        key = (row[0], row[1])
+        if int(row[7]) != 1:
+            ambiguous_bars.add(key)
+        else:
+            bars[key] = row
+
+    classification_rows = connection.execute(
+        """
+        SELECT instrument_id, exchange, board, security_status, listing_date,
+               effective_from, effective_to, source, source_asof, ingested_at
+        FROM instrument_classifications
+        WHERE instrument_id IN (SELECT UNNEST(?))
+          AND effective_from <= ?
+          AND (effective_to IS NULL OR effective_to >= ?)
+          AND source_asof <= ? AND ingested_at <= ?
+        ORDER BY instrument_id, effective_from, source_asof, ingested_at, source
+        """,
+        [list(normalized_ids), end_date, start_date, cutoff, cutoff],
+    ).fetchall()
+    classifications_by_id: dict[str, list[tuple]] = {}
+    for row in classification_rows:
+        classifications_by_id.setdefault(row[0], []).append(row)
+
+    rule_rows = connection.execute(
+        """
+        SELECT exchange, board, security_status, effective_from, effective_to,
+               limit_pct, no_limit_first_sessions, tick_size, source, source_asof
+        FROM price_limit_rules
+        WHERE effective_from <= ?
+          AND (effective_to IS NULL OR effective_to >= ?)
+          AND source_asof <= ? AND ingested_at <= ?
+        ORDER BY exchange, board, security_status, source_asof
+        """,
+        [end_date, start_date, cutoff, cutoff],
+    ).fetchall()
+    rules_by_key: dict[tuple[str, str, str], list[PriceLimitRule]] = {}
+    for row in rule_rows:
+        rule = PriceLimitRule(
+            exchange=row[0],
+            board=row[1],
+            security_status=row[2],
+            effective_from=row[3],
+            effective_to=row[4],
+            limit_pct=None if row[5] is None else Decimal(row[5]),
+            no_limit_first_sessions=row[6],
+            tick_size=Decimal(row[7]),
+            source=row[8],
+            source_asof=row[9].replace(tzinfo=UTC),
+        )
+        rules_by_key.setdefault((row[0], row[1], row[2]), []).append(rule)
+
+    bars_by_date: dict[date, dict[str, DailyExecutionBar]] = {
+        session: {} for session in sessions
+    }
+    missing_bar_count = 0
+    ambiguous_bar_count = 0
+    missing_classification_count = 0
+    ambiguous_classification_count = 0
+    listing_date_conflict_count = 0
+    missing_previous_close_count = 0
+    missing_price_rule_count = 0
+    ambiguous_price_rule_count = 0
+    invalid_bar_count = 0
+    unknown_limit_count = 0
+
+    for trade_date in sessions:
+        for instrument_id, master in master_by_id.items():
+            _, exchange, master_listing_date, delist_date, _ = master
+            if master_listing_date is not None and master_listing_date > trade_date:
+                continue
+            if delist_date is not None and delist_date < trade_date:
+                continue
+
+            key = (instrument_id, trade_date)
+            if key in ambiguous_bars:
+                ambiguous_bar_count += 1
+                continue
+            bar_row = bars.get(key)
+            if bar_row is None:
+                missing_bar_count += 1
+                continue
+
+            classification, classification_ambiguous = _select_classification(
+                classifications_by_id.get(instrument_id, []),
+                trade_date=trade_date,
+            )
+            if classification_ambiguous:
+                ambiguous_classification_count += 1
+            elif classification is None:
+                missing_classification_count += 1
+
+            listing_date = master_listing_date
+            if classification is not None:
+                if classification[1] != exchange:
+                    classification = None
+                    missing_classification_count += 1
+                elif (
+                    master_listing_date is not None
+                    and classification[4] is not None
+                    and master_listing_date != classification[4]
+                ):
+                    listing_date_conflict_count += 1
+                    classification = None
+                elif classification[4] is not None:
+                    listing_date = classification[4]
+
+            calendar_row = calendar_by_exchange_date.get((exchange, trade_date))
+            previous_date = None if calendar_row is None else calendar_row[3]
+            previous_row = (
+                None if previous_date is None else bars.get((instrument_id, previous_date))
+            )
+            if previous_row is None:
+                missing_previous_close_count += 1
+            previous_close = (
+                None if previous_row is None else Decimal(previous_row[5])
+            )
+
+            rule = None
+            rule_ambiguous = False
+            if classification is not None:
+                try:
+                    rule = select_rule(
+                        rules_by_key.get(
+                            (exchange, classification[2], classification[3]), []
+                        ),
+                        exchange=exchange,
+                        board=classification[2],
+                        security_status=classification[3],
+                        trade_date=trade_date,
+                        asof=asof,
+                    )
+                except ValueError:
+                    rule_ambiguous = True
+                    ambiguous_price_rule_count += 1
+            if classification is not None and rule is None and not rule_ambiguous:
+                missing_price_rule_count += 1
+
+            limit_state = LimitState.UNKNOWN
+            upper_limit = None
+            lower_limit = None
+            tick_size = Decimal("0.01")
+            if rule is not None:
+                tick_size = rule.tick_size
+            if (
+                classification is not None
+                and rule is not None
+                and previous_close is not None
+            ):
+                listing_session = None
+                sessions_for_exchange = sessions_by_exchange[exchange]
+                if (
+                    listing_date is not None
+                    and sessions_for_exchange
+                    and sessions_for_exchange[0] <= listing_date
+                ):
+                    listing_session = (
+                        bisect_right(sessions_for_exchange, trade_date)
+                        - bisect_left(sessions_for_exchange, listing_date)
+                    )
+                try:
+                    observation = observe_daily_limit(
+                        rule,
+                        trade_date=trade_date,
+                        listing_session=listing_session,
+                        previous_close=previous_close,
+                        open_price=Decimal(bar_row[2]),
+                        high=Decimal(bar_row[3]),
+                        low=Decimal(bar_row[4]),
+                        close=Decimal(bar_row[5]),
+                    )
+                    limit_state = observation.state
+                    upper_limit = observation.upper_price
+                    lower_limit = observation.lower_price
+                except ValueError:
+                    invalid_bar_count += 1
+
+            if limit_state == LimitState.UNKNOWN:
+                unknown_limit_count += 1
+            try:
+                bars_by_date[trade_date][instrument_id] = DailyExecutionBar(
+                    instrument_id=instrument_id,
+                    trade_date=trade_date,
+                    open_price=Decimal(bar_row[2]),
+                    high=Decimal(bar_row[3]),
+                    low=Decimal(bar_row[4]),
+                    close=Decimal(bar_row[5]),
+                    volume=int(bar_row[6]),
+                    tick_size=tick_size,
+                    limit_state=limit_state,
+                    upper_limit=upper_limit,
+                    lower_limit=lower_limit,
+                    suspended=int(bar_row[6]) <= 0,
+                )
+            except ValueError:
+                invalid_bar_count += 1
+
+    return ExecutionMarketData(
+        asof=asof.astimezone(UTC),
+        sessions=sessions,
+        bars_by_date=bars_by_date,
+        requested_instruments=len(normalized_ids),
+        master_available_instruments=len(master_by_id),
+        missing_master_count=missing_master_count,
+        ambiguous_master_count=ambiguous_master_count,
+        missing_bar_count=missing_bar_count,
+        ambiguous_bar_count=ambiguous_bar_count,
+        missing_classification_count=missing_classification_count,
+        ambiguous_classification_count=ambiguous_classification_count,
+        listing_date_conflict_count=listing_date_conflict_count,
+        missing_previous_close_count=missing_previous_close_count,
+        missing_price_rule_count=missing_price_rule_count,
+        ambiguous_price_rule_count=ambiguous_price_rule_count,
+        invalid_bar_count=invalid_bar_count,
+        unknown_limit_count=unknown_limit_count,
+        limitations=(
+            "Execution bars are selected from the latest versions available by the supplied dataset cutoff.",
+            "The cutoff is not a separate event-time cutoff for each historical session; later revisions before this dataset cutoff may affect historical execution outcomes.",
+            "Strategy signals must be generated separately from event-date point-in-time snapshots.",
+            "Price-limit classification uses versioned rules, classifications, calendar, and previous-close bars available by the dataset cutoff.",
+        ),
+    )
