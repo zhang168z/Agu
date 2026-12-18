@@ -157,6 +157,17 @@ def test_schema_v2_database_migrates_to_v13(tmp_path: Path) -> None:
                 PRIMARY KEY (provider_id, dataset, scope_key)
             )"""
         )
+        connection.execute(
+            """CREATE TABLE trade_calendar (
+                exchange VARCHAR NOT NULL,
+                trade_date DATE NOT NULL,
+                is_open BOOLEAN NOT NULL,
+                previous_trade_date DATE,
+                source VARCHAR NOT NULL,
+                ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (exchange, trade_date)
+            )"""
+        )
         initialize_schema(connection)
         assert connection.execute(
             "SELECT MAX(version) FROM agu_schema_migrations"
