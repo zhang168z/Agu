@@ -105,6 +105,7 @@ def load_execution_market_data(
                    ) AS version_rank
             FROM instrument_master_versions
             WHERE instrument_id IN (SELECT UNNEST(?))
+              AND instrument_type = 'stock'
               AND source_asof <= ? AND ingested_at <= ?
         )
         SELECT instrument_id, exchange, list_date, delist_date, payload_variants
@@ -459,6 +460,10 @@ def load_execution_market_data(
             (
                 "Price-limit classification uses versioned rules, classifications, "
                 "calendar, and previous-close bars available by the dataset cutoff."
+            ),
+            (
+                "If listing-date history predates available calendar history, "
+                "first-session limit rules remain unknown rather than guessed."
             ),
         ),
     )
