@@ -102,6 +102,12 @@ def calculate_technical_screen(
     universe_ids = [item.instrument_id for item in members]
     member_by_id = {item.instrument_id: item for item in members}
     warnings = _universe_warnings(universe)
+    if exchanges is not None:
+        warnings = (
+            *warnings,
+            "exchange_filter_applied",
+            "classification_coverage_pct_refers_to_full_point_in_time_universe",
+        )
     cutoff = asof.astimezone(UTC).replace(tzinfo=None)
 
     if not universe_ids:
