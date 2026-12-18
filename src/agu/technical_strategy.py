@@ -130,7 +130,7 @@ def load_a_share_sessions(
     asof: datetime,
     exchanges: Sequence[str] = ("SH", "SZ", "BJ"),
 ) -> tuple[date, ...]:
-    """Load a common, conflict-free A-share session sequence by dataset cutoff."""
+    """Load common sessions using the calendar version known at each pre-open cutoff."""
     if asof.tzinfo is None:
         raise ValueError("asof must be timezone-aware")
     if start_date > end_date:
@@ -145,24 +145,46 @@ def load_a_share_sessions(
     placeholders = ", ".join("?" for _ in normalized_exchanges)
     rows = connection.execute(
         f"""
-        WITH ranked AS (
-            SELECT exchange, trade_date, is_open, previous_trade_date,
-                   COUNT(DISTINCT payload_hash) OVER (
-                       PARTITION BY exchange, trade_date, source_asof
-                   ) AS payload_variants,
-                   ROW_NUMBER() OVER (
-                       PARTITION BY exchange, trade_date
-                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
-                   ) AS version_rank
+        WITH candidate_sessions AS (
+            SELECT DISTINCT
+                   exchange,
+                   trade_date,
+                   CAST(trade_date AS TIMESTAMP) + INTERVAL '1 hour'
+                       AS preopen_cutoff
             FROM trade_calendar_versions
             WHERE exchange IN ({placeholders})
               AND trade_date BETWEEN ? AND ?
               AND source_asof <= ? AND ingested_at <= ?
+        ),
+        ranked AS (
+            SELECT c.exchange,
+                   c.trade_date,
+                   c.is_open,
+                   c.previous_trade_date,
+                   COUNT(DISTINCT c.payload_hash) OVER (
+                       PARTITION BY c.exchange, c.trade_date, c.source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY c.exchange, c.trade_date
+                       ORDER BY c.source_asof DESC, c.ingested_at DESC, c.payload_hash
+                   ) AS version_rank
+            FROM trade_calendar_versions c
+            JOIN candidate_sessions s
+              ON s.exchange = c.exchange AND s.trade_date = c.trade_date
+            WHERE c.source_asof <= s.preopen_cutoff
+              AND c.ingested_at <= s.preopen_cutoff
         )
-        SELECT exchange, trade_date, is_open, previous_trade_date, payload_variants
-        FROM ranked
-        WHERE version_rank = 1
-        ORDER BY exchange, trade_date
+        SELECT s.exchange,
+               s.trade_date,
+               r.is_open,
+               r.previous_trade_date,
+               r.payload_variants
+        FROM candidate_sessions s
+        LEFT JOIN ranked r
+          ON r.exchange = s.exchange
+         AND r.trade_date = s.trade_date
+         AND r.version_rank = 1
+        ORDER BY s.exchange, s.trade_date
         """,
         [
             *normalized_exchanges,
@@ -177,7 +199,11 @@ def load_a_share_sessions(
         exchange: [] for exchange in normalized_exchanges
     }
     for row in rows:
-        if int(row[4]) != 1:
+        if row[2] is None:
+            raise LookupError(
+                f"calendar for {row[0]} on {row[1]} was not known by session pre-open"
+            )
+        if row[4] is None or int(row[4]) != 1:
             raise LookupError(
                 f"ambiguous point-in-time calendar for {row[0]} on {row[1]}"
             )
