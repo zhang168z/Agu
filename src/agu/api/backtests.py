@@ -51,6 +51,8 @@ class BacktestCoverageResponse(BaseModel):
     master_available_instruments: int
     missing_master_count: int
     ambiguous_master_count: int
+    missing_master_session_count: int
+    ambiguous_master_session_count: int
     not_yet_listed_count: int
     delisted_count: int
     unknown_listing_date_count: int
@@ -260,6 +262,8 @@ def build_backtests_router(settings: Settings) -> APIRouter:
             master_available_instruments=market_data.master_available_instruments,
             missing_master_count=market_data.missing_master_count,
             ambiguous_master_count=market_data.ambiguous_master_count,
+            missing_master_session_count=market_data.missing_master_session_count,
+            ambiguous_master_session_count=market_data.ambiguous_master_session_count,
             not_yet_listed_count=market_data.not_yet_listed_count,
             delisted_count=market_data.delisted_count,
             unknown_listing_date_count=market_data.unknown_listing_date_count,
