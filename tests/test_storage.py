@@ -165,7 +165,8 @@ def test_schema_v2_database_migrates_to_v11(tmp_path: Path) -> None:
                    'index_daily_bars', 'sector_master', 'sector_membership',
                    'sector_daily_bars', 'price_limit_rules', 'instrument_classifications',
                    'chart_samples', 'daily_bar_versions',
-                   'financial_report_versions', 'market_review_versions', 'strategy_versions', 'strategy_version_events'
+                   'financial_report_versions', 'market_review_versions',
+                   'strategy_versions', 'strategy_version_events'
                )"""
         ).fetchone()[0] == 12
     finally:

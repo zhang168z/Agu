@@ -57,6 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(build_system_router(runtime_settings))
     app.include_router(build_market_data_router(runtime_settings))
     app.include_router(build_patterns_router(runtime_settings))
+    app.include_router(create_strategy_router(runtime_settings))
 
     configured_dist = os.getenv("AGU_WEB_DIST_DIR")
     web_dist = (
