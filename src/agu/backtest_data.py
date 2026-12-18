@@ -11,7 +11,7 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 
 from agu.execution import DailyExecutionBar
@@ -46,12 +46,16 @@ class ExecutionMarketData:
     invalid_bar_count: int
     unknown_limit_count: int
     limitations: tuple[str, ...]
+    missing_master_session_count: int = 0
+    ambiguous_master_session_count: int = 0
 
     @property
     def warnings(self) -> tuple[str, ...]:
         checks = (
             ("missing_master", self.missing_master_count),
             ("ambiguous_master", self.ambiguous_master_count),
+            ("missing_master_sessions", self.missing_master_session_count),
+            ("ambiguous_master_sessions", self.ambiguous_master_session_count),
             ("not_yet_listed", self.not_yet_listed_count),
             ("delisted", self.delisted_count),
             ("unknown_listing_date", self.unknown_listing_date_count),
@@ -69,15 +73,43 @@ class ExecutionMarketData:
         return tuple(f"{label}:{count}" for label, count in checks if count)
 
 
+def _session_preopen_cutoff(trade_date: date) -> datetime:
+    """Return the 09:00 Asia/Shanghai cutoff as a naive UTC timestamp."""
+    return datetime.combine(trade_date, time(1))
+
+
+def _select_master_version(
+    rows: list[tuple],
+    *,
+    asof: datetime,
+) -> tuple[tuple | None, bool]:
+    eligible = [
+        row for row in rows if row[4] <= asof and row[5] <= asof
+    ]
+    if not eligible:
+        return None, False
+    latest_key = max((row[4], row[5]) for row in eligible)
+    latest = [row for row in eligible if (row[4], row[5]) == latest_key]
+    if any(int(row[7]) != 1 for row in latest) or len(
+        {row[6] for row in latest}
+    ) != 1:
+        return None, True
+    return sorted(latest, key=lambda row: row[6])[0], False
+
+
 def _select_classification(
     rows: list[tuple],
     *,
     trade_date: date,
+    asof: datetime,
 ) -> tuple[tuple | None, bool]:
     eligible = [
         row
         for row in rows
-        if row[5] <= trade_date and (row[6] is None or row[6] >= trade_date)
+        if row[5] <= trade_date
+        and (row[6] is None or row[6] >= trade_date)
+        and row[8] <= asof
+        and row[9] <= asof
     ]
     if not eligible:
         return None, False
