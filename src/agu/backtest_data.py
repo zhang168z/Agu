@@ -1,8 +1,9 @@
 """Version-aware loader for daily execution bars used by the backtest runner.
 
-The loader selects source and ingestion versions by one explicit dataset cutoff.
-It supplies realized execution outcomes; strategy signals must still be generated
-from their own event-date point-in-time snapshots.
+Realized OHLCV bars and master/classification/rule/calendar references are selected
+by the explicit dataset cutoff. Previous-close bars used for price-limit checks are
+selected separately at each session's 09:00 Asia/Shanghai cutoff. Strategy signals
+must still be generated from their own event-date point-in-time snapshots.
 """
 
 from __future__ import annotations
