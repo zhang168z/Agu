@@ -1,6 +1,6 @@
 """Append-only persistence for immutable, component-timestamped market reviews."""
 
-from __future__ import annotations
+from __future__ import annotations  # noqa: I001
 
 import dataclasses
 import datetime as dt
@@ -68,7 +68,11 @@ def _normalize_report(report: dict[str, object]) -> tuple[object, ...]:
             raise ValueError(f"market review component {component} must be an object")
         timestamp = payload.get("asof")
         if timestamp is not None:
-            parsed = dt.datetime.fromisoformat(timestamp) if isinstance(timestamp, str) else timestamp
+            parsed = (
+                dt.datetime.fromisoformat(timestamp)
+                if isinstance(timestamp, str)
+                else timestamp
+            )
             if not isinstance(parsed, dt.datetime) or parsed.tzinfo is None:
                 raise ValueError(f"component {component} asof must include a timezone offset")
             parsed = parsed.astimezone(dt.UTC)
