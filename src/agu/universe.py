@@ -73,7 +73,7 @@ def resolve_point_in_time_universe(
     if asof.tzinfo is None:
         raise ValueError("asof must be timezone-aware")
     if decision_session is None:
-        if asof.astimezone(UTC).date() > trade_date:
+        if asof.date() > trade_date:
             raise ValueError("asof must be on or before trade_date")
     else:
         if decision_session <= trade_date:
