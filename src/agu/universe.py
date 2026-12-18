@@ -30,6 +30,7 @@ class PointInTimeUniverse:
     delisted_count: int
     not_yet_listed_count: int
     unknown_listing_date_count: int
+    listing_date_conflict_count: int
     unclassified_count: int
     ambiguous_classification_count: int
 
@@ -45,6 +46,7 @@ class PointInTimeUniverse:
             - self.delisted_count
             - self.not_yet_listed_count
             - self.unknown_listing_date_count
+            - self.listing_date_conflict_count
         )
         if denominator <= 0:
             return None
@@ -169,6 +171,7 @@ def resolve_point_in_time_universe(
     delisted_count = 0
     not_yet_listed_count = 0
     unknown_listing_date_count = 0
+    listing_date_conflict_count = 0
     unclassified_count = 0
     ambiguous_classification_count = 0
     missing_calendar_exchanges: set[str] = set()
@@ -202,10 +205,17 @@ def resolve_point_in_time_universe(
                 delisted_count += 1
                 continue
 
+            if (
+                master_listing_date is not None
+                and classification_listing_date is not None
+                and master_listing_date != classification_listing_date
+            ):
+                listing_date_conflict_count += 1
+                continue
             listing_date = (
-                classification_listing_date
-                if classification_listing_date is not None
-                else master_listing_date
+                master_listing_date
+                if master_listing_date is not None
+                else classification_listing_date
             )
             if listing_date is None:
                 unknown_listing_date_count += 1
@@ -262,6 +272,7 @@ def resolve_point_in_time_universe(
         delisted_count=delisted_count,
         not_yet_listed_count=not_yet_listed_count,
         unknown_listing_date_count=unknown_listing_date_count,
+        listing_date_conflict_count=listing_date_conflict_count,
         unclassified_count=unclassified_count,
         ambiguous_classification_count=ambiguous_classification_count,
     )
