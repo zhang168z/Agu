@@ -100,3 +100,34 @@ export async function getJson<T>(path: string): Promise<T> {
   }
   return (await response.json()) as T;
 }
+
+export interface TechnicalCandidate {
+  instrument_id: string;
+  name: string;
+  exchange: string;
+  trade_date: string;
+  close: number;
+  history_bars: number;
+  quality_status: string;
+  return_5d_pct: number | null;
+  return_20d_pct: number | null;
+  sma20: number | null;
+  sma60: number | null;
+  rsi14: number | null;
+  relative_volume20: number | null;
+  atr14_pct: number | null;
+  score: number | null;
+  reasons: string[];
+  risk_flags: string[];
+}
+
+export interface TechnicalScreen {
+  trade_date: string;
+  asof: string;
+  observed_instruments: number;
+  eligible_instruments: number;
+  excluded_instruments: number;
+  lookback_sessions: number;
+  universe_basis: string;
+  items: TechnicalCandidate[];
+}

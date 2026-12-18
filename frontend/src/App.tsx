@@ -11,6 +11,7 @@ import {
   type MarketRegime,
   type SectorRotationItem,
   type TurnoverExpansion,
+  type TechnicalScreen,
 } from "./api";
 
 interface DashboardData {
@@ -22,6 +23,7 @@ interface DashboardData {
   ladder: LimitLadder | null;
   regime: MarketRegime | null;
   sectors: SectorRotationItem[];
+  technical: TechnicalScreen | null;
 }
 
 const emptyData: DashboardData = {
@@ -33,6 +35,7 @@ const emptyData: DashboardData = {
   ladder: null,
   regime: null,
   sectors: [],
+  technical: null,
 };
 
 function shanghaiToday(): string {
@@ -121,11 +124,12 @@ export default function App() {
       getJson<LimitLadder>(`/api/v1/market-data/limits/ladder?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&lookback_sessions=20`),
       getJson<MarketRegime>(`/api/v1/market-data/regime/summary?index_id=${encodeURIComponent(indexId)}&trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`),
       getJson<{ items: SectorRotationItem[] }>(`/api/v1/market-data/sectors/rotation?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&limit=20`),
+      getJson<TechnicalScreen>(`/api/v1/market-data/screening/technical?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&limit=50&lookback_sessions=120`),
     ]);
     const next: DashboardData = { ...emptyData };
     const labels = [
       "存储概览", "市场宽度", "成交额", "成交额扩张", "涨跌停统计",
-      "连板梯队", "市场环境", "行业轮动",
+      "连板梯队", "市场环境", "行业轮动", "技术初筛",
     ];
     const failures: string[] = [];
     const assign = <T,>(index: number, setter: (value: T) => void) => {
@@ -141,6 +145,7 @@ export default function App() {
     assign<LimitLadder>(5, (value) => { next.ladder = value; });
     assign<MarketRegime>(6, (value) => { next.regime = value; });
     assign<{ items: SectorRotationItem[] }>(7, (value) => { next.sectors = value.items; });
+    assign<TechnicalScreen>(8, (value) => { next.technical = value; });
     setData(next);
     setErrors(failures);
     setLoading(false);
@@ -245,6 +250,56 @@ export default function App() {
         </Panel>
       </section>
 
+
+      <Panel
+        title="技术面候选初筛"
+        hint="规则评分 · 不是买卖信号 · 非历史回测池"
+      >
+        <div className="screen-summary">
+          <span>观测股票 {formatNumber(data.technical?.observed_instruments, 0)}</span>
+          <span>合格样本 {formatNumber(data.technical?.eligible_instruments, 0)}</span>
+          <span>因历史不足或数据滞后排除 {formatNumber(data.technical?.excluded_instruments, 0)}</span>
+        </div>
+        <div className="table-wrap">
+          <table className="screen-table">
+            <thead>
+              <tr>
+                <th>股票</th><th>评分</th><th>5日</th><th>20日</th>
+                <th>RSI14</th><th>量比20</th><th>ATR14%</th><th>状态 / 风险</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(data.technical?.items ?? []).map((item) => (
+                <tr key={item.instrument_id}>
+                  <td>
+                    <strong>{item.name}</strong>
+                    <small>{item.instrument_id}</small>
+                  </td>
+                  <td className={item.score == null ? "" : item.score >= 3 ? "positive-cell" : item.score < 0 ? "negative-cell" : ""}>
+                    {item.score ?? "—"}
+                  </td>
+                  <td>{item.return_5d_pct == null ? "—" : `${formatNumber(item.return_5d_pct)}%`}</td>
+                  <td>{item.return_20d_pct == null ? "—" : `${formatNumber(item.return_20d_pct)}%`}</td>
+                  <td>{formatNumber(item.rsi14)}</td>
+                  <td>{formatNumber(item.relative_volume20, 2)}</td>
+                  <td>{item.atr14_pct == null ? "—" : `${formatNumber(item.atr14_pct)}%`}</td>
+                  <td>
+                    <span>{item.quality_status}</span>
+                    {item.risk_flags.length > 0 && <small className="risk-text">{item.risk_flags.join(", ")}</small>}
+                    {item.reasons.length > 0 && <small className="reason-text" title={item.reasons.join(", ")}>{item.reasons.join(" · ")}</small>}
+                  </td>
+                </tr>
+              ))}
+              {!data.technical?.items.length && (
+                <tr><td colSpan={8}>暂无技术候选。请检查行情、交易日历及数据截止时间。</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="subtle-note">
+          {data.technical?.universe_basis ?? "技术筛选结果尚未加载。"}
+        </div>
+      </Panel>
       <Panel title="数据资产与质量" hint="本地 DuckDB · 只读概览">
         <div className="asset-summary">
           <div><span>日线起始日期</span><strong>{data.summary?.daily_bars_start ?? "—"}</strong></div>

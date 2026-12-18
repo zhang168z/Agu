@@ -75,3 +75,12 @@ footer { color: #627487; font-size: 10px; line-height: 1.6; padding: 6px 2px; }
   .asset-summary { grid-template-columns: 1fr 1fr; }
   .asset-summary div:last-child { grid-column: 1 / -1; }
 }
+
+.screen-summary { display: flex; flex-wrap: wrap; gap: 18px; color: #91a3b4; font-size: 11px; margin: -3px 0 13px; }
+.screen-table { min-width: 760px; }
+.screen-table td { vertical-align: top; }
+.screen-table td strong, .screen-table td small { display: block; }
+.screen-table td small { color: #788da0; font-size: 10px; margin-top: 4px; max-width: 220px; white-space: normal; }
+.screen-table .positive-cell { color: #72d5a2; font-weight: 700; }
+.screen-table .negative-cell, .risk-text { color: #f08c8c !important; }
+.screen-table .reason-text { color: #8095a8 !important; }
