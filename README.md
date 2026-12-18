@@ -56,6 +56,10 @@ The initial architecture is modular and local-first. A component is added only w
 - Missing or stale critical data must block a candidate or backtest rather than be hidden by a composite score.
 - Backtests must use information available at the simulated decision time.
 
+## Frontend development
+
+The React/Vite dashboard lives in `frontend/`. Start the API on `127.0.0.1:8000`, then run `npm install` and `npm run dev` from that directory. Vite proxies `/api` requests to the local API. The production bundle is created with `npm run build`; static serving is a separate deployment integration step.
+
 ## Development
 
 The initial API, schema v4 migrations, provider contract, transactional reference/daily/index/sector imports, durable checkpoints, quality reports, Parquet archive helpers, point-in-time market breadth/activity, index regime indicators, and sector rotation ranking are in place. Frontend, licensed provider-specific adapters, and screening/backtesting/research workflows remain future implementation gates.

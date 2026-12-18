@@ -1,0 +1,102 @@
+export interface MarketDataSummary {
+  database_path: string;
+  row_counts: Record<string, number>;
+  daily_bars_start: string | null;
+  daily_bars_end: string | null;
+}
+
+export interface MarketBreadth {
+  trade_date: string;
+  asof: string;
+  observed_count: number;
+  advancers: number;
+  decliners: number;
+  unchanged: number;
+  missing_previous_count: number;
+  median_return_pct: number | null;
+  advance_decline_ratio: number | null;
+  advance_ratio_pct: number | null;
+}
+
+export interface MarketActivity {
+  trade_date: string;
+  asof: string;
+  observed_instruments: number;
+  turnover_coverage_count: number;
+  turnover_coverage_pct: number | null;
+  total_turnover: string | null;
+}
+
+export interface TurnoverExpansion {
+  current_observed_instruments: number;
+  matched_previous_bars: number;
+  matched_turnover_instruments: number;
+  turnover_coverage_pct: number | null;
+  current_turnover: string | null;
+  previous_turnover: string | null;
+  expansion_pct: string | null;
+}
+
+export interface MarketLimits {
+  observed_count: number;
+  classified_count: number;
+  unknown_count: number;
+  limit_up_count: number;
+  one_word_limit_up_count: number;
+  touched_up_unsealed_count: number;
+  limit_down_count: number;
+  one_word_limit_down_count: number;
+  touched_down_unsealed_count: number;
+  coverage_pct: number | null;
+}
+
+export interface LimitLadder {
+  classified_instruments: number;
+  streak_known_count: number;
+  streak_unknown_count: number;
+  first_board_count: number;
+  second_board_count: number;
+  third_board_count: number;
+  four_plus_board_count: number;
+  max_known_board_height: number | null;
+  promotion_sample_count: number;
+  promoted_count: number;
+  promotion_rate_pct: number | null;
+  streak_coverage_pct: number | null;
+}
+
+export interface MarketRegime {
+  phase: string;
+  score: number | null;
+  available_components: number;
+  coverage_pct: number;
+  index_trend_signal: string;
+  advance_ratio_pct: number | null;
+  limit_up_count: number;
+  limit_down_count: number;
+  limit_coverage_pct: number | null;
+  component_scores: Record<string, number | null>;
+  explanation: string;
+}
+
+export interface SectorRotationItem {
+  sector_id: string;
+  sector_name: string;
+  sector_type: string;
+  latest_trade_date: string | null;
+  latest_close: string | null;
+  return_5d_pct: number | null;
+  return_20d_pct: number | null;
+  member_count: number | null;
+}
+
+export async function getJson<T>(path: string): Promise<T> {
+  const response = await fetch(path, {
+    headers: { Accept: "application/json" },
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(`HTTP ${response.status}: ${detail.slice(0, 240)}`);
+  }
+  return (await response.json()) as T;
+}
