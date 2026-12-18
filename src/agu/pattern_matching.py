@@ -128,8 +128,9 @@ def find_similar_patterns(
     """Match a labelled sample against consecutive historical OHLCV windows.
 
     The scan is bounded to the requested exchange sessions and streams one instrument
-    group at a time. Daily bars and instrument metadata are selected from immutable
-    source versions available by the requested asof cutoff. This is a point-in-time
+    group at a time. Daily bars, instrument metadata, and exchange sessions are
+    selected from immutable source versions available by the requested asof cutoff.
+    This is a point-in-time
     data snapshot at query time, not a survivorship-free universe reconstructed for
     each historical candidate date.
     """
@@ -244,7 +245,7 @@ def find_similar_patterns(
     ).fetchall()
     if not target_rows:
         raise LookupError(
-            "no versioned daily bars and instrument metadata are available by asof"
+            "no versioned bars, instrument metadata, and exchange sessions are available by asof"
         )
     target_bars = [_to_bar(row) for row in target_rows]
     target_index = next(
