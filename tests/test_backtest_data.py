@@ -33,7 +33,9 @@ def test_execution_data_uses_versioned_bars_rules_and_previous_close(tmp_path):
     second_session = date(2026, 12, 21)
     previous_session = date(2026, 12, 17)
     base_asof = datetime(2026, 12, 17, 8, 0, tzinfo=UTC)
-    later_source_asof = datetime(2026, 12, 20, 6, 0, tzinfo=UTC)
+    first_bar_asof = datetime(2026, 12, 18, 8, 0, tzinfo=UTC)
+    second_bar_asof = datetime(2026, 12, 21, 8, 0, tzinfo=UTC)
+    later_source_asof = datetime(2026, 12, 21, 10, 0, tzinfo=UTC)
     dataset_cutoff = datetime(2026, 12, 22, 23, 0, tzinfo=UTC)
     try:
         import_instruments(
@@ -135,7 +137,7 @@ def test_execution_data_uses_versioned_bars_rules_and_previous_close(tmp_path):
                     "10.00",
                     "11.00",
                     200_000,
-                    source_asof=base_asof,
+                    source_asof=first_bar_asof,
                 ),
                 DailyBar(
                     instrument_id,
@@ -145,11 +147,14 @@ def test_execution_data_uses_versioned_bars_rules_and_previous_close(tmp_path):
                     "10.90",
                     "11.20",
                     150_000,
-                    source_asof=base_asof,
+                    source_asof=second_bar_asof,
                 ),
             ],
             source="fixture",
             batch_id="bars-base",
+        )
+        connection.execute(
+            "UPDATE daily_bar_versions SET ingested_at = source_asof"
         )
         ingest_daily_bars(
             connection,
@@ -167,6 +172,13 @@ def test_execution_data_uses_versioned_bars_rules_and_previous_close(tmp_path):
             ],
             source="fixture",
             batch_id="bars-later-revision",
+        )
+        connection.execute(
+            "UPDATE daily_bar_versions SET ingested_at = ? WHERE source_asof = ?",
+            [
+                later_source_asof.replace(tzinfo=None),
+                later_source_asof.replace(tzinfo=None),
+            ],
         )
         connection.execute(
             "UPDATE daily_bar_versions SET ingested_at = ? WHERE source_asof = ?",
@@ -196,8 +208,8 @@ def test_execution_data_uses_versioned_bars_rules_and_previous_close(tmp_path):
         assert result.unknown_limit_count == 0
         first = result.bars_by_date[first_session][instrument_id]
         second = result.bars_by_date[second_session][instrument_id]
-        assert first.close == Decimal("11.00")
-        assert first.limit_state == LimitState.LIMIT_UP
+        assert first.close == Decimal("10.50")
+        assert first.limit_state == LimitState.NORMAL
         assert first.upper_limit == Decimal("11.00")
         assert first.lower_limit == Decimal("9.00")
         assert second.limit_state == LimitState.NORMAL
