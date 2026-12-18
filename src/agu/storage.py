@@ -10,7 +10,7 @@ import duckdb
 
 from agu.config import Settings
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 
 class InsufficientDiskSpaceError(RuntimeError):
@@ -49,7 +49,7 @@ def open_database(
     if read_only:
         if not target.is_file():
             raise FileNotFoundError(f"Database does not exist: {target}")
-        return duckdb.connect(
+        connection = duckdb.connect(
             str(target),
             read_only=True,
             config={
@@ -57,6 +57,8 @@ def open_database(
                 "threads": str(settings.duckdb_threads),
             },
         )
+        connection.execute("SET TimeZone = 'UTC'")
+        return connection
 
     minimum_free = settings.min_free_disk_gb * 1024**3
     free_bytes = _check_disk_reserve(target.parent, minimum_free)
@@ -77,6 +79,7 @@ def open_database(
             "temp_directory": str(temp_dir),
         },
     )
+    connection.execute("SET TimeZone = 'UTC'")
     connection.execute(f"SET max_temp_directory_size = '{temp_budget_mb}MB'")
     return connection
 
