@@ -154,7 +154,8 @@ def load_execution_market_data(
                delist_date,
                source_asof,
                ingested_at,
-               payload_hash
+               payload_hash,
+               status
         FROM instrument_master_versions
         WHERE instrument_id IN (SELECT UNNEST(?))
           AND instrument_type = 'stock'
@@ -494,7 +495,10 @@ def load_execution_market_data(
             if master_listing_date is not None and master_listing_date > trade_date:
                 not_yet_listed_count += 1
                 continue
-            if delist_date is not None and delist_date < trade_date:
+            if (
+                str(master[7]).lower() in {"delisted", "inactive", "terminated"}
+                or (delist_date is not None and delist_date < trade_date)
+            ):
                 delisted_count += 1
                 continue
 
