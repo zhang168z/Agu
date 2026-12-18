@@ -12,6 +12,7 @@ Exit criteria: a clean checkout can install dependencies, start the API, and pas
 - [x] Define versioned instrument master, exchange-calendar, daily-bar, and adjustment-factor contracts.
 - [x] Add bounded, transactional, idempotent imports for instrument, calendar, adjustment-factor, and daily-bar records.
 - [x] Preserve timestamped daily-bar and instrument-master source revisions in append-only version tables; keep unknown-asof rows out of point-in-time history.
+- [x] Preserve timestamped exchange-calendar revisions in an append-only version table and select sessions by query-time asof.
 - [x] Add source-specific as-of daily-bar reads that exclude conflicting latest source timestamps instead of guessing.
 - [x] Add append-only financial-report versions with announcement/provider-availability cutoffs and conflict-aware as-of reads.
 - [x] Add provider-scoped durable checkpoints and point-in-time source snapshot protection for instrument/adjustment data.
@@ -43,7 +44,7 @@ Breadth uses only bars with a non-null source timestamp available at the request
 ## Gate 3 — Screening and research
 - [x] Add bounded technical indicators (5/20-session returns, SMA20/60, RSI14, relative volume20, ATR14).
 - [x] Add explainable rule-based ranking, history-completeness gates, and a read-only technical screening API.
-- [ ] Reconstruct a separate survivorship-free historical universe at each candidate/decision date; query-time version snapshots alone are not sufficient for backtests.
+- [ ] Reconstruct a separate survivorship-free historical universe and exchange-calendar snapshot at each candidate/decision date; query-time version snapshots alone are not sufficient for backtests.
 - [x] Add point-in-time TTM revenue/profit/cash-flow and core balance-sheet ratio snapshot.
 - [ ] Add fundamentals quality, valuation multiples, peer normalization, and volume/price pattern filters.
 - [ ] Candidate dossier with evidence links and freshness.
