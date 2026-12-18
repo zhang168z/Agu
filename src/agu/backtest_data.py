@@ -235,7 +235,9 @@ def load_execution_market_data(
         raise LookupError(
             "one or more exchange calendar rows were not available by session pre-open"
         )
-    ambiguous_calendar = [row for row in calendar_rows if row[4] is None or int(row[4]) != 1]
+    ambiguous_calendar = [
+        row for row in calendar_rows if row[4] is None or int(row[4]) != 1
+    ]
     if ambiguous_calendar:
         raise LookupError("ambiguous point-in-time exchange calendar snapshots")
 
@@ -273,6 +275,7 @@ def load_execution_market_data(
                 )
 
     event_master_by_session: dict[tuple[str, date], tuple] = {}
+    listing_date_conflict_count = 0
     missing_master_session_count = 0
     ambiguous_master_session_count = 0
     for instrument_id in normalized_ids:
