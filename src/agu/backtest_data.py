@@ -33,6 +33,7 @@ class ExecutionMarketData:
     ambiguous_master_count: int
     not_yet_listed_count: int
     delisted_count: int
+    unknown_listing_date_count: int
     missing_bar_count: int
     ambiguous_bar_count: int
     missing_classification_count: int
@@ -281,6 +282,7 @@ def load_execution_market_data(
     unknown_limit_count = 0
     not_yet_listed_count = 0
     delisted_count = 0
+    unknown_listing_date_count = 0
 
     for trade_date in sessions:
         for instrument_id, master in master_by_id.items():
@@ -324,7 +326,9 @@ def load_execution_market_data(
                     classification = None
                 elif classification[4] is not None:
                     listing_date = classification[4]
-            if listing_date is not None and listing_date > trade_date:
+            if listing_date is None:
+                unknown_listing_date_count += 1
+            elif listing_date > trade_date:
                 not_yet_listed_count += 1
                 continue
 
@@ -433,6 +437,7 @@ def load_execution_market_data(
         ambiguous_master_count=ambiguous_master_count,
         not_yet_listed_count=not_yet_listed_count,
         delisted_count=delisted_count,
+        unknown_listing_date_count=unknown_listing_date_count,
         missing_bar_count=missing_bar_count,
         ambiguous_bar_count=ambiguous_bar_count,
         missing_classification_count=missing_classification_count,
