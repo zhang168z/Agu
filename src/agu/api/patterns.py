@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from agu.config import Settings
+from agu.pattern_forward import evaluate_forward_returns
 from agu.pattern_matching import find_similar_patterns
 from agu.pattern_samples import (
     ChartSample,
@@ -72,6 +73,29 @@ class PatternMatchResponse(BaseModel):
     similarity_pct: float
 
 
+class ForwardHorizonSummaryResponse(BaseModel):
+    horizon_sessions: int
+    observations: int
+    mean_return_pct: float | None
+    median_return_pct: float | None
+    positive_rate_pct: float | None
+    best_return_pct: float | None
+    worst_return_pct: float | None
+
+
+class ForwardOutcomeResponse(BaseModel):
+    instrument_id: str
+    event_date: date
+    returns_pct: dict[int, float | None]
+
+
+class ForwardEvaluationResponse(BaseModel):
+    horizons: list[int]
+    outcomes: list[ForwardOutcomeResponse]
+    summaries: list[ForwardHorizonSummaryResponse]
+    limitations: list[str]
+
+
 class SimilarPatternResponse(BaseModel):
     sample_id: str
     sample_label: str
@@ -83,6 +107,7 @@ class SimilarPatternResponse(BaseModel):
     method: str
     limitations: list[str]
     matches: list[PatternMatchResponse]
+    forward_evaluation: ForwardEvaluationResponse
 
 
 def _response(sample: ChartSample) -> ChartSampleResponse:
@@ -335,6 +360,7 @@ def build_patterns_router(settings: Settings) -> APIRouter:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
+            forward = evaluate_forward_returns(connection, result.matches)
             return SimilarPatternResponse(
                 sample_id=result.sample_id,
                 sample_label=result.sample_label,
@@ -357,8 +383,35 @@ def build_patterns_router(settings: Settings) -> APIRouter:
                         "Similarity is a normalized OHLCV shape distance, not a "
                         "probability, forecast, or trading signal."
                     ),
-                    "Forward returns are not calculated by this endpoint.",
+                    (
+                        "Forward outcomes are descriptive close-to-close statistics, "
+                        "not executable backtest returns."
+                    ),
                 ],
+                forward_evaluation=ForwardEvaluationResponse(
+                    horizons=list(forward.horizons),
+                    outcomes=[
+                        ForwardOutcomeResponse(
+                            instrument_id=item.instrument_id,
+                            event_date=item.event_date,
+                            returns_pct=item.returns_pct,
+                        )
+                        for item in forward.outcomes
+                    ],
+                    summaries=[
+                        ForwardHorizonSummaryResponse(
+                            horizon_sessions=item.horizon_sessions,
+                            observations=item.observations,
+                            mean_return_pct=item.mean_return_pct,
+                            median_return_pct=item.median_return_pct,
+                            positive_rate_pct=item.positive_rate_pct,
+                            best_return_pct=item.best_return_pct,
+                            worst_return_pct=item.worst_return_pct,
+                        )
+                        for item in forward.summaries
+                    ],
+                    limitations=list(forward.limitations),
+                ),
                 matches=[
                     PatternMatchResponse(
                         instrument_id=item.instrument_id,
