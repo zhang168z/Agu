@@ -206,8 +206,19 @@ def resolve_point_in_time_universe(
                 delisted_count += 1
                 continue
 
+            classification_is_ambiguous = (
+                classification_variants is not None
+                and int(classification_variants) != 1
+            )
+            if classification_is_ambiguous:
+                ambiguous_classification_count += 1
+                classification_listing_date = None
+                board = None
+                security_status = None
+                classification_effective_from = None
             if (
-                master_listing_date is not None
+                not classification_is_ambiguous
+                and master_listing_date is not None
                 and classification_listing_date is not None
                 and master_listing_date != classification_listing_date
             ):
@@ -232,10 +243,8 @@ def resolve_point_in_time_universe(
                 closed_exchanges.add(exchange)
                 continue
 
-            if board is None or int(classification_variants or 0) != 1:
+            if board is None or classification_is_ambiguous:
                 unclassified_count += 1
-                if classification_variants is not None:
-                    ambiguous_classification_count += 1
                 continue
 
             members.append(
