@@ -149,59 +149,79 @@ def load_execution_market_data(
 
     master_rows = connection.execute(
         """
-        WITH ranked AS (
-            SELECT *,
-                   COUNT(DISTINCT payload_hash) OVER (
-                       PARTITION BY instrument_id, source_asof
-                   ) AS payload_variants,
-                   ROW_NUMBER() OVER (
-                       PARTITION BY instrument_id
-                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
-                   ) AS version_rank
-            FROM instrument_master_versions
-            WHERE instrument_id IN (SELECT UNNEST(?))
-              AND instrument_type = 'stock'
-              AND source_asof <= ? AND ingested_at <= ?
-        )
-        SELECT instrument_id, exchange, list_date, delist_date, payload_variants
-        FROM ranked
-        WHERE version_rank = 1
+        SELECT instrument_id,
+               exchange,
+               list_date,
+               delist_date,
+               source_asof,
+               ingested_at,
+               payload_hash,
+               COUNT(DISTINCT payload_hash) OVER (
+                   PARTITION BY instrument_id, source_asof
+               ) AS payload_variants
+        FROM instrument_master_versions
+        WHERE instrument_id IN (SELECT UNNEST(?))
+          AND instrument_type = 'stock'
+          AND source_asof <= ? AND ingested_at <= ?
+        ORDER BY instrument_id, source_asof, ingested_at, payload_hash
         """,
         [list(normalized_ids), cutoff, cutoff],
     ).fetchall()
-    master_by_id = {
-        row[0]: row for row in master_rows if int(row[4]) == 1
-    }
-    ambiguous_master_count = sum(
-        int(row[4]) != 1 for row in master_rows
-    )
-    missing_master_count = len(normalized_ids) - len(master_rows)
-    if not master_by_id:
-        raise LookupError("no unambiguous instrument-master snapshots are available")
+    master_history_by_id: dict[str, list[tuple]] = {}
+    for row in master_rows:
+        master_history_by_id.setdefault(row[0], []).append(row)
+    master_by_id: dict[str, tuple] = {}
+    ambiguous_master_count = 0
+    for instrument_id, rows in master_history_by_id.items():
+        selected, ambiguous = _select_master_version(rows, asof=cutoff)
+        if ambiguous:
+            ambiguous_master_count += 1
+        elif selected is not None:
+            master_by_id[instrument_id] = selected
+    missing_master_count = len(normalized_ids) - len(master_history_by_id)
+    if not master_history_by_id:
+        raise LookupError("no instrument-master history is available")
 
-    exchanges = sorted({row[1] for row in master_by_id.values()})
+    exchanges = sorted(
+        {row[1] for rows in master_history_by_id.values() for row in rows}
+    )
     calendar_rows = connection.execute(
         """
-        WITH ranked AS (
-            SELECT *,
-                   COUNT(DISTINCT payload_hash) OVER (
-                       PARTITION BY exchange, trade_date, source_asof
-                   ) AS payload_variants,
-                   ROW_NUMBER() OVER (
-                       PARTITION BY exchange, trade_date
-                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
-                   ) AS version_rank
+        WITH candidate_sessions AS (
+            SELECT DISTINCT
+                   exchange,
+                   trade_date,
+                   CAST(trade_date AS TIMESTAMP) + INTERVAL '1 hour'
+                       AS preopen_cutoff
             FROM trade_calendar_versions
             WHERE exchange IN (SELECT UNNEST(?))
-              AND trade_date <= ?
+              AND trade_date BETWEEN ? AND ?
               AND source_asof <= ? AND ingested_at <= ?
+        ),
+        ranked AS (
+            SELECT c.exchange,
+                   c.trade_date,
+                   c.is_open,
+                   c.previous_trade_date,
+                   COUNT(DISTINCT c.payload_hash) OVER (
+                       PARTITION BY c.exchange, c.trade_date, c.source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY c.exchange, c.trade_date
+                       ORDER BY c.source_asof DESC, c.ingested_at DESC, c.payload_hash
+                   ) AS version_rank
+            FROM trade_calendar_versions c
+            JOIN candidate_sessions s
+              ON s.exchange = c.exchange AND s.trade_date = c.trade_date
+            WHERE c.source_asof <= s.preopen_cutoff
+              AND c.ingested_at <= s.preopen_cutoff
         )
         SELECT exchange, trade_date, is_open, previous_trade_date, payload_variants
         FROM ranked
         WHERE version_rank = 1
         ORDER BY exchange, trade_date
         """,
-        [exchanges, end_date, cutoff, cutoff],
+        [exchanges, start_date - timedelta(days=30), end_date, cutoff, cutoff],
     ).fetchall()
 
     calendar_by_exchange_date = {
