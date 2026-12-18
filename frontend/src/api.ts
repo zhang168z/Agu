@@ -146,3 +146,25 @@ export interface DailyReview {
     observed_bars: number;
   };
 }
+
+export interface ChartSample {
+  sample_id: string;
+  instrument_id: string | null;
+  trade_date: string | null;
+  timeframe: string;
+  label: "preferred" | "rejected" | "neutral";
+  original_filename: string;
+  content_type: string;
+  image_sha256: string;
+  file_size_bytes: number;
+  notes: string | null;
+  tags: string[];
+  created_at: string;
+  updated_at: string;
+  image_url: string;
+}
+
+export interface ChartSampleList {
+  items: ChartSample[];
+  count: number;
+}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import type { EChartsOption } from "echarts";
 import ReactECharts from "echarts-for-react";
 import {
@@ -13,6 +13,8 @@ import {
   type TurnoverExpansion,
   type TechnicalScreen,
   type DailyReview,
+  type ChartSample,
+  type ChartSampleList,
 } from "./api";
 
 interface DashboardData {
@@ -26,6 +28,7 @@ interface DashboardData {
   sectors: SectorRotationItem[];
   technical: TechnicalScreen | null;
   reviewWarnings: string[];
+  samples: ChartSample[];
 }
 
 const emptyData: DashboardData = {
@@ -39,6 +42,7 @@ const emptyData: DashboardData = {
   sectors: [],
   technical: null,
   reviewWarnings: [],
+  samples: [],
 };
 
 function shanghaiToday(): string {
@@ -113,6 +117,14 @@ export default function App() {
   const [data, setData] = useState<DashboardData>(emptyData);
   const [errors, setErrors] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const [sampleFile, setSampleFile] = useState<File | null>(null);
+  const [sampleLabel, setSampleLabel] = useState<"preferred" | "rejected" | "neutral">("preferred");
+  const [sampleInstrumentId, setSampleInstrumentId] = useState("");
+  const [sampleDate, setSampleDate] = useState("");
+  const [sampleNotes, setSampleNotes] = useState("");
+  const [sampleTags, setSampleTags] = useState("");
+  const [sampleBusy, setSampleBusy] = useState(false);
+  const [sampleMessage, setSampleMessage] = useState("");
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -123,9 +135,10 @@ export default function App() {
       getJson<DailyReview>(`/api/v1/market-data/daily-review?index_id=${encodeURIComponent(indexId)}&trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`),
       getJson<{ items: SectorRotationItem[] }>(`/api/v1/market-data/sectors/rotation?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&limit=20`),
       getJson<TechnicalScreen>(`/api/v1/market-data/screening/technical?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&limit=50&lookback_sessions=120`),
+      getJson<ChartSampleList>("/api/v1/patterns/samples?limit=50"),
     ]);
     const next: DashboardData = { ...emptyData };
-    const labels = ["存储概览", "每日综合复盘", "行业轮动", "技术初筛"];
+    const labels = ["存储概览", "每日综合复盘", "行业轮动", "技术初筛", "图形样本库"];
     const failures: string[] = [];
     const assign = <T,>(index: number, setter: (value: T) => void) => {
       const result = requests[index];
@@ -144,6 +157,7 @@ export default function App() {
     });
     assign<{ items: SectorRotationItem[] }>(2, (value) => { next.sectors = value.items; });
     assign<TechnicalScreen>(3, (value) => { next.technical = value; });
+    assign<ChartSampleList>(4, (value) => { next.samples = value.items; });
     setData(next);
     setErrors(failures);
     setLoading(false);
@@ -152,6 +166,59 @@ export default function App() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+
+  const uploadSample = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!sampleFile) {
+      setSampleMessage("请先选择一张 K 线图。");
+      return;
+    }
+    setSampleBusy(true);
+    setSampleMessage("");
+    const body = new FormData();
+    body.append("file", sampleFile);
+    body.append("label", sampleLabel);
+    body.append("timeframe", "daily");
+    body.append("tags", JSON.stringify(sampleTags.split(",").map((tag) => tag.trim()).filter(Boolean)));
+    if (sampleInstrumentId.trim()) body.append("instrument_id", sampleInstrumentId.trim());
+    if (sampleDate) body.append("trade_date", sampleDate);
+    if (sampleNotes.trim()) body.append("notes", sampleNotes.trim());
+    try {
+      const response = await fetch("/api/v1/patterns/samples", { method: "POST", body });
+      if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`);
+      const sample = (await response.json()) as ChartSample;
+      setData((current) => ({ ...current, samples: [sample, ...current.samples] }));
+      setSampleFile(null);
+      setSampleNotes("");
+      setSampleMessage("图形样本已保存在本地。");
+    } catch (error) {
+      setSampleMessage(error instanceof Error ? error.message : "上传失败。");
+    } finally {
+      setSampleBusy(false);
+    }
+  };
+
+  const updateSampleLabel = async (
+    sampleId: string,
+    label: "preferred" | "rejected" | "neutral",
+  ) => {
+    try {
+      const response = await fetch(`/api/v1/patterns/samples/${sampleId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label }),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const updated = (await response.json()) as ChartSample;
+      setData((current) => ({
+        ...current,
+        samples: current.samples.map((sample) => sample.sample_id === sampleId ? updated : sample),
+      }));
+    } catch (error) {
+      setSampleMessage(error instanceof Error ? error.message : "反馈更新失败。");
+    }
+  };
 
   const sectorOption = useMemo<EChartsOption>(() => ({
     tooltip: { trigger: "axis", formatter: "{b}<br/>{a}: {c}%" },
@@ -304,6 +371,61 @@ export default function App() {
         <div className="subtle-note">
           {data.technical?.universe_basis ?? "技术筛选结果尚未加载。"}
         </div>
+      </Panel>
+
+      <Panel title="个人 K 线图形样本库" hint="图片与反馈仅保存在本地">
+        <form className="sample-upload" onSubmit={(event) => { void uploadSample(event); }}>
+          <label className="file-picker">
+            <span>选择图表（PNG / JPEG / WebP，最大 10 MB）</span>
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={(event) => setSampleFile(event.target.files?.[0] ?? null)}
+            />
+            <small>{sampleFile?.name ?? "尚未选择文件"}</small>
+          </label>
+          <label>反馈
+            <select value={sampleLabel} onChange={(event) => setSampleLabel(event.target.value as typeof sampleLabel)}>
+              <option value="preferred">喜欢</option>
+              <option value="rejected">不喜欢</option>
+              <option value="neutral">中性 / 待观察</option>
+            </select>
+          </label>
+          <label>股票代码（可选）
+            <input value={sampleInstrumentId} onChange={(event) => setSampleInstrumentId(event.target.value)} placeholder="例如 600000.SH" />
+          </label>
+          <label>图表日期（可选）
+            <input type="date" value={sampleDate} onChange={(event) => setSampleDate(event.target.value)} />
+          </label>
+          <label className="sample-wide">标签（逗号分隔）
+            <input value={sampleTags} onChange={(event) => setSampleTags(event.target.value)} placeholder="突破, 放量, 回踩" />
+          </label>
+          <label className="sample-wide">备注
+            <input value={sampleNotes} onChange={(event) => setSampleNotes(event.target.value)} placeholder="记录喜欢或不喜欢的形态特征" />
+          </label>
+          <button type="submit" disabled={sampleBusy}>{sampleBusy ? "保存中…" : "保存图形样本"}</button>
+          {sampleMessage && <span className="sample-message">{sampleMessage}</span>}
+        </form>
+        <div className="sample-grid">
+          {data.samples.map((sample) => (
+            <article className="sample-card" key={sample.sample_id}>
+              <img src={sample.image_url} alt={sample.original_filename} loading="lazy" />
+              <div className="sample-meta">
+                <strong>{sample.instrument_id ?? "未关联股票"}</strong>
+                <span>{sample.trade_date ?? "未标注日期"} · {sample.label === "preferred" ? "喜欢" : sample.label === "rejected" ? "不喜欢" : "待观察"}</span>
+                {sample.notes && <small>{sample.notes}</small>}
+                {sample.tags.length > 0 && <small>{sample.tags.join(" · ")}</small>}
+                <div className="sample-actions">
+                  <button type="button" onClick={() => void updateSampleLabel(sample.sample_id, "preferred")}>喜欢</button>
+                  <button type="button" onClick={() => void updateSampleLabel(sample.sample_id, "rejected")}>不喜欢</button>
+                  <button type="button" onClick={() => void updateSampleLabel(sample.sample_id, "neutral")}>中性</button>
+                </div>
+              </div>
+            </article>
+          ))}
+          {data.samples.length === 0 && <div className="empty-state sample-empty">尚无图形样本。上传图表并标记反馈后，会出现在这里。</div>}
+        </div>
+        <div className="subtle-note">当前版本只保存图片、元数据和人工反馈；尚未自动识别图形或训练个人偏好模型。</div>
       </Panel>
       <Panel title="数据资产与质量" hint="本地 DuckDB · 只读概览">
         <div className="asset-summary">
