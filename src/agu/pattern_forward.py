@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import statistics
 from dataclasses import dataclass
+from collections.abc import Sequence
 from datetime import date
-from typing import Sequence
 
 DEFAULT_HORIZONS = (5, 10, 20, 60)
 
