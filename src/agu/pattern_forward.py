@@ -109,6 +109,7 @@ def evaluate_forward_returns(
                    ) AS version_rank
             FROM daily_bar_versions
             WHERE source_asof <= ? AND ingested_at <= ?
+              AND trade_date <= ?
               AND instrument_id IN (
                   SELECT DISTINCT instrument_id FROM requested_matches
               )
@@ -195,7 +196,9 @@ def evaluate_forward_returns(
          AND f.session_offset <= ?
         ORDER BY e.match_index, f.session_offset
     """
-    parameters.extend((cutoff, cutoff, cutoff, cutoff, cutoff_date, max(horizons)))
+    parameters.extend(
+        (cutoff, cutoff, cutoff_date, cutoff, cutoff, cutoff_date, max(horizons))
+    )
     rows = connection.execute(query, parameters).fetchall()
 
     event_closes: dict[int, float | None] = {}
