@@ -202,17 +202,19 @@ def _simulate_open_fill(
         LimitState.ONE_WORD_LIMIT_DOWN,
     }:
         return _empty_result(order, ExecutionStatus.UNFILLED, "one_word_limit_no_fill_assumed")
+    if bar.limit_state != LimitState.NO_LIMIT:
+        if bar.upper_limit is None or bar.lower_limit is None:
+            return _empty_result(
+                order, ExecutionStatus.UNFILLED, "unknown_price_limit_bounds"
+            )
+        if bar.open_price >= bar.upper_limit or bar.open_price <= bar.lower_limit:
+            return _empty_result(
+                order, ExecutionStatus.UNFILLED, "opening_at_price_limit"
+            )
 
     if order.side == OrderSide.BUY:
         if order.quantity % order.lot_size:
             return _empty_result(order, ExecutionStatus.REJECTED, "invalid_buy_lot_size")
-        if (
-            bar.limit_state != LimitState.NO_LIMIT
-            and bar.upper_limit is not None
-            and bar.open_price >= bar.upper_limit
-        ):
-            return _empty_result(order, ExecutionStatus.UNFILLED, "opening_at_upper_limit")
-
         raw_price = bar.open_price * (
             Decimal("1") + config.slippage_bps / Decimal("10000")
         )
@@ -263,13 +265,6 @@ def _simulate_open_fill(
         )
     if order.quantity % order.lot_size and order.quantity != total_position:
         return _empty_result(order, ExecutionStatus.REJECTED, "invalid_sell_lot_size")
-    if (
-        bar.limit_state != LimitState.NO_LIMIT
-        and bar.lower_limit is not None
-        and bar.open_price <= bar.lower_limit
-    ):
-        return _empty_result(order, ExecutionStatus.UNFILLED, "opening_at_lower_limit")
-
     raw_price = bar.open_price * (
         Decimal("1") - config.slippage_bps / Decimal("10000")
     )
@@ -384,6 +379,6 @@ class PortfolioLedger:
                 raise RuntimeError("sellable position changed during order application")
             self.lots = updated_lots
             self.cash += result.cash_delta
-            result = replace(result, realized_pnl=realized_pnl - result.total_fees)
+            result = replace(result, realized_pnl=_money(realized_pnl - result.total_fees))
         self.fills.append(result)
         return result
