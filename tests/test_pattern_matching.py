@@ -249,7 +249,7 @@ def test_similar_pattern_api_requires_sample_metadata_and_returns_matches(tmp_pa
     assert forward["horizons"] == [5, 10, 20, 60]
     assert len(forward["outcomes"]) == len(payload["matches"])
     assert [item["horizon_sessions"] for item in forward["summaries"]] == [5, 10, 20, 60]
-    assert any("point-in-time" in item for item in forward["limitations"])
+    assert any("source_asof" in item for item in forward["limitations"])
     assert all(item["observations"] <= len(payload["matches"]) for item in forward["summaries"])
 
 
