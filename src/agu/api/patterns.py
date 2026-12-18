@@ -363,7 +363,7 @@ def build_patterns_router(settings: Settings) -> APIRouter:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
-            forward = evaluate_forward_returns(connection, result.matches)
+            forward = evaluate_forward_returns(connection, result.matches, asof=asof)
             return SimilarPatternResponse(
                 sample_id=result.sample_id,
                 sample_label=result.sample_label,
