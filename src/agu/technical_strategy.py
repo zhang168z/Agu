@@ -135,7 +135,9 @@ def load_a_share_sessions(
         raise ValueError("asof must be timezone-aware")
     if start_date > end_date:
         raise ValueError("start_date must not be after end_date")
-    normalized_exchanges = tuple(dict.fromkeys(exchanges))
+    normalized_exchanges = tuple(
+        dict.fromkeys(exchange.strip().upper() for exchange in exchanges)
+    )
     if not normalized_exchanges or any(not item.strip() for item in normalized_exchanges):
         raise ValueError("exchanges must contain non-empty identifiers")
     cutoff = asof.astimezone(UTC).replace(tzinfo=None)
