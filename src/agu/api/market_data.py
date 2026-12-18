@@ -29,7 +29,9 @@ from agu.technical_screen import calculate_technical_screen
 
 _CORE_TABLES = (
     "instrument_master",
+    "instrument_master_versions",
     "trade_calendar",
+    "trade_calendar_versions",
     "daily_bars",
     "daily_bar_versions",
     "financial_report_versions",
@@ -270,6 +272,8 @@ class TechnicalCandidateResponse(BaseModel):
     instrument_id: str
     name: str
     exchange: str
+    board: str
+    security_status: str
     trade_date: date
     close: float
     history_bars: int
@@ -293,6 +297,9 @@ class TechnicalScreenResponse(BaseModel):
     eligible_instruments: int
     excluded_instruments: int
     lookback_sessions: int
+    universe_instruments: int
+    universe_classification_coverage_pct: float | None
+    universe_data_warnings: list[str]
     universe_basis: str
     items: list[TechnicalCandidateResponse]
 
@@ -694,13 +701,18 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 detail="Storage is not initialized.",
             ) from exc
         try:
-            result = calculate_technical_screen(
-                connection,
-                trade_date,
-                asof=asof,
-                limit=limit,
-                lookback_sessions=lookback_sessions,
-            )
+            try:
+                result = calculate_technical_screen(
+                    connection,
+                    trade_date,
+                    asof=asof,
+                    limit=limit,
+                    lookback_sessions=lookback_sessions,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            except LookupError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
             return TechnicalScreenResponse(
                 trade_date=result.trade_date,
                 asof=result.asof,
@@ -708,14 +720,22 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 eligible_instruments=result.eligible_instruments,
                 excluded_instruments=result.excluded_instruments,
                 lookback_sessions=result.lookback_sessions,
+                universe_instruments=result.universe_instruments,
+                universe_classification_coverage_pct=(
+                    result.universe_classification_coverage_pct
+                ),
+                universe_data_warnings=list(result.universe_data_warnings),
                 universe_basis=(
-                    "current instrument master; screening only, not a historical backtest universe"
+                    "event-date point-in-time instrument, classification, calendar, and "
+                    "daily-bar snapshots constrained by source_asof and ingested_at"
                 ),
                 items=[
                     TechnicalCandidateResponse(
                         instrument_id=item.instrument_id,
                         name=item.name,
                         exchange=item.exchange,
+                        board=item.board,
+                        security_status=item.security_status,
                         trade_date=item.trade_date,
                         close=item.close,
                         history_bars=item.history_bars,

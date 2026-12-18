@@ -1,9 +1,11 @@
-"""Bounded, explainable technical screening from available daily bars."""
+"""Bounded, explainable technical screening over a strict event-date universe."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+
+from agu.universe import resolve_point_in_time_universe
 
 
 @dataclass(frozen=True, slots=True)
@@ -11,6 +13,8 @@ class TechnicalCandidate:
     instrument_id: str
     name: str
     exchange: str
+    board: str
+    security_status: str
     trade_date: date
     close: float
     history_bars: int
@@ -35,7 +39,26 @@ class TechnicalScreen:
     eligible_instruments: int
     excluded_instruments: int
     lookback_sessions: int
+    universe_instruments: int
+    universe_classification_coverage_pct: float | None
+    universe_data_warnings: tuple[str, ...]
     items: tuple[TechnicalCandidate, ...]
+
+
+def _universe_warnings(universe) -> tuple[str, ...]:
+    checks = (
+        ("ambiguous_master_records_excluded", universe.ambiguous_master_count),
+        ("delisted_before_trade_date_excluded", universe.delisted_count),
+        ("not_yet_listed_excluded", universe.not_yet_listed_count),
+        ("unknown_listing_date_excluded", universe.unknown_listing_date_count),
+        ("listing_date_conflicts_excluded", universe.listing_date_conflict_count),
+        ("unclassified_instruments_excluded", universe.unclassified_count),
+        (
+            "ambiguous_classifications_excluded",
+            universe.ambiguous_classification_count,
+        ),
+    )
+    return tuple(f"{label}:{count}" for label, count in checks if count)
 
 
 def calculate_technical_screen(
@@ -46,10 +69,11 @@ def calculate_technical_screen(
     limit: int = 50,
     lookback_sessions: int = 120,
 ) -> TechnicalScreen:
-    """Calculate explainable indicators with a bounded per-exchange session window.
+    """Calculate indicators only for an event-date universe known by the decision cutoff.
 
-    This is a research shortlist over the current instrument master, not a historical
-    point-in-time universe or a backtest.
+    Daily bars, instrument master, classifications, and exchange sessions are all
+    resolved from immutable versions. Missing or ambiguous universe coverage is
+    reported or fails closed; this remains a research shortlist, not a backtest.
     """
     if asof.tzinfo is None:
         raise ValueError("asof must be timezone-aware")
@@ -57,27 +81,107 @@ def calculate_technical_screen(
         raise ValueError("limit must be between 1 and 200")
     if not 60 <= lookback_sessions <= 250:
         raise ValueError("lookback_sessions must be between 60 and 250")
+
+    universe = resolve_point_in_time_universe(
+        connection,
+        trade_date=trade_date,
+        asof=asof,
+    )
+    universe_ids = [item.instrument_id for item in universe.members]
+    member_by_id = {item.instrument_id: item for item in universe.members}
+    warnings = _universe_warnings(universe)
     cutoff = asof.astimezone(UTC).replace(tzinfo=None)
+
+    if not universe_ids:
+        return TechnicalScreen(
+            trade_date=trade_date,
+            asof=asof.astimezone(UTC),
+            observed_instruments=0,
+            eligible_instruments=0,
+            excluded_instruments=0,
+            lookback_sessions=lookback_sessions,
+            universe_instruments=0,
+            universe_classification_coverage_pct=universe.classification_coverage_pct,
+            universe_data_warnings=warnings,
+            items=(),
+        )
+
     rows = connection.execute(
         """
-        WITH exchange_sessions AS (
+        WITH master_ranked AS (
+            SELECT *,
+                   COUNT(DISTINCT payload_hash) OVER (
+                       PARTITION BY instrument_id, source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY instrument_id
+                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
+                   ) AS version_rank
+            FROM instrument_master_versions
+            WHERE source_asof <= ? AND ingested_at <= ?
+        ),
+        master_snapshot AS (
+            SELECT * FROM master_ranked
+            WHERE version_rank = 1 AND payload_variants = 1
+        ),
+        calendar_ranked AS (
+            SELECT *,
+                   COUNT(DISTINCT payload_hash) OVER (
+                       PARTITION BY exchange, trade_date, source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY exchange, trade_date
+                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
+                   ) AS version_rank
+            FROM trade_calendar_versions
+            WHERE source_asof <= ? AND ingested_at <= ?
+        ),
+        calendar_snapshot AS (
+            SELECT * FROM calendar_ranked
+            WHERE version_rank = 1 AND payload_variants = 1
+        ),
+        exchange_sessions AS (
             SELECT exchange, trade_date,
                    ROW_NUMBER() OVER (
                        PARTITION BY exchange ORDER BY trade_date DESC
                    ) AS session_rank
-            FROM trade_calendar
+            FROM calendar_snapshot
             WHERE is_open AND trade_date <= ?
+        ),
+        session_bounds AS (
+            SELECT exchange, MIN(trade_date) AS start_date
+            FROM exchange_sessions
+            WHERE session_rank <= ?
+            GROUP BY exchange
+        ),
+        bar_ranked AS (
+            SELECT b.*,
+                   COUNT(DISTINCT b.payload_hash) OVER (
+                       PARTITION BY b.instrument_id, b.trade_date, b.source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY b.instrument_id, b.trade_date
+                       ORDER BY b.source_asof DESC, b.ingested_at DESC, b.payload_hash
+                   ) AS version_rank
+            FROM daily_bar_versions b
+            JOIN master_snapshot i ON i.instrument_id = b.instrument_id
+            JOIN session_bounds bounds ON bounds.exchange = i.exchange
+            WHERE b.source_asof <= ? AND b.ingested_at <= ?
+              AND b.trade_date >= bounds.start_date
+              AND b.trade_date <= ?
+              AND b.instrument_id IN (SELECT UNNEST(?))
+        ),
+        bar_snapshot AS (
+            SELECT * FROM bar_ranked
+            WHERE version_rank = 1 AND payload_variants = 1
         ),
         recent_bars AS (
             SELECT b.instrument_id, i.name, i.exchange, b.trade_date,
                    b.high, b.low, b.close, b.volume, b.turnover
-            FROM daily_bars b
-            JOIN instrument_master i ON i.instrument_id = b.instrument_id
+            FROM bar_snapshot b
+            JOIN master_snapshot i ON i.instrument_id = b.instrument_id
             JOIN exchange_sessions c
               ON c.exchange = i.exchange AND c.trade_date = b.trade_date
-            WHERE c.session_rank <= ?
-              AND b.source_asof IS NOT NULL
-              AND b.source_asof <= ?
         ),
         lagged AS (
             SELECT *,
@@ -161,7 +265,18 @@ def calculate_technical_screen(
         WHERE latest_rank = 1
         ORDER BY instrument_id
         """,
-        [trade_date, lookback_sessions, cutoff],
+        [
+            cutoff,
+            cutoff,
+            cutoff,
+            cutoff,
+            trade_date,
+            lookback_sessions,
+            cutoff,
+            cutoff,
+            trade_date,
+            universe_ids,
+        ],
     ).fetchall()
 
     candidates: list[TechnicalCandidate] = []
@@ -225,6 +340,7 @@ def calculate_technical_screen(
         score = None
         reasons: list[str] = []
         risk_flags: list[str] = []
+        member = member_by_id[instrument_id]
         if quality == "ready":
             eligible += 1
             score = 0
@@ -275,12 +391,18 @@ def calculate_technical_screen(
                 risk_flags.append("high_14_session_atr")
         else:
             risk_flags.append(quality)
+        if member.security_status.upper() in {
+            "ST", "*ST", "RISK_WARNING", "DELISTING"
+        }:
+            risk_flags.append("special_treatment_or_risk_status")
 
         candidates.append(
             TechnicalCandidate(
                 instrument_id=instrument_id,
                 name=name,
                 exchange=exchange,
+                board=member.board,
+                security_status=member.security_status,
                 trade_date=latest_date,
                 close=close_value,
                 history_bars=int(history_bars),
@@ -315,7 +437,10 @@ def calculate_technical_screen(
         asof=asof.astimezone(UTC),
         observed_instruments=len(rows),
         eligible_instruments=eligible,
-        excluded_instruments=len(rows) - eligible,
+        excluded_instruments=universe.eligible_count - eligible,
         lookback_sessions=lookback_sessions,
+        universe_instruments=universe.eligible_count,
+        universe_classification_coverage_pct=universe.classification_coverage_pct,
+        universe_data_warnings=warnings,
         items=tuple(candidates[:limit]),
     )
