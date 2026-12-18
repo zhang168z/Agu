@@ -19,6 +19,11 @@ Rows with a null source_asof are still accepted into `daily_bars` for operationa
 compatibility, but are not inserted into `daily_bar_versions`. They cannot be used
 as point-in-time evidence.
 
+Schema migration does not backfill existing `daily_bars` rows into the version table:
+those rows do not contain recoverable earlier source revisions. Only timestamped rows
+ingested after migration are available through the as-of endpoint. Existing canonical
+history must not be relabelled as immutable point-in-time evidence.
+
 This is the first revision-history layer, not yet a complete point-in-time data
 service. Research and backtest queries must select an explicit provider/source and
 information cutoff, exclude ambiguous same-timestamp payload conflicts, and account

@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from agu.config import Settings
+from agu.daily_bar_history import query_daily_bars_asof
 from agu.index_regime import calculate_index_regime
 from agu.market_activity import calculate_turnover_expansion
 from agu.market_breadth import calculate_market_breadth
@@ -17,7 +18,6 @@ from agu.market_limit_analysis import (
     calculate_market_limit_report,
 )
 from agu.market_regime import MarketRegimeInput, calculate_market_regime
-from agu.daily_bar_history import query_daily_bars_asof
 from agu.storage import open_database
 from agu.technical_screen import calculate_technical_screen
 
@@ -605,7 +605,10 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 asof=result.asof,
                 count=len(items),
                 ambiguous_keys=result.ambiguous_keys,
-                history_basis="append-only daily_bar_versions; explicit source and asof cutoff",
+                history_basis=(
+                    "append-only daily_bar_versions; explicit source/asof cutoff; "
+                    "no pre-migration backfill"
+                ),
                 items=items,
             )
         finally:
