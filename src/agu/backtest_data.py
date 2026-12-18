@@ -276,6 +276,38 @@ def load_execution_market_data(
                     f"calendar continuity gap for {exchange} before {current[1]}"
                 )
 
+    event_master_by_session: dict[tuple[str, date], tuple] = {}
+    missing_master_session_count = 0
+    ambiguous_master_session_count = 0
+    for instrument_id in normalized_ids:
+        history = master_history_by_id.get(instrument_id, [])
+        for session in sessions:
+            event_cutoff = _session_preopen_cutoff(session)
+            selected, ambiguous = _select_master_version(
+                history,
+                asof=event_cutoff,
+            )
+            if ambiguous:
+                ambiguous_master_session_count += 1
+            elif selected is None:
+                missing_master_session_count += 1
+            else:
+                if (selected[1], session) not in calendar_by_exchange_date:
+                    raise LookupError(
+                        "event-time instrument master references a missing "
+                        f"calendar for {selected[1]} on {session}"
+                    )
+                event_master_by_session[(instrument_id, session)] = selected
+
+    listing_date_conflict_count = sum(
+        1
+        for instrument_id in normalized_ids
+        if (master := event_master_by_session.get((instrument_id, sessions[0])))
+        is not None
+        and master[2] is not None
+        and master[2] > sessions[0]
+    )
+
     needed_dates = set(sessions)
     for exchange in exchanges:
         for session_date in sessions:
