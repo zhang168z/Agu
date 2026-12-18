@@ -53,11 +53,12 @@ Breadth uses only bars with a non-null source timestamp available at the request
 - [ ] AI-assisted synthesis behind an optional provider adapter.
 
 ## Gate 4 — Backtesting
-- [ ] Point-in-time universe and historical instrument status.
+- [x] Resolve event-time instrument master/status, effective-dated classification, exchange calendar, price-limit rules, and previous-close references at each session's pre-open cutoff; report missing/ambiguous master-session coverage.
 - [x] Add a conservative opening-price execution primitive with configurable fees/slippage, a T+1 lot ledger, and fail-closed handling of missing bars, suspensions, unknown limits, and limit-locked opens.
 - [x] Add an event-driven runner for explicit next-session order schedules, T+1 ledger execution, cash/position constraints, daily NAV, fees, fill rate, drawdown, and stale marks.
 - [x] Load versioned daily execution bars, prior closes, exchange calendars, classifications, and price-limit rules into the execution model with explicit coverage counters.
 - [x] Expose the explicit-order backtest runner through a local API endpoint returning trades, daily NAV, fees, drawdown, coverage warnings, and modelling assumptions.
+- [x] Bound each backtest data load to 1,000 instruments and 250 exchange sessions to prevent unbounded local-memory materialization.
 - [x] Integrate a rule-based technical momentum buy-and-hold baseline with event-date point-in-time screens, pre-open decision cutoffs, configurable weekly signal frequency, risk gates, lot sizing, and the existing event-driven execution engine.
 - [ ] Add exits/rebalancing, corporate actions, and partial/queue-aware fills.
 - [ ] Out-of-sample and walk-forward evaluation.
