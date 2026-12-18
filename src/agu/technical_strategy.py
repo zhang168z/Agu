@@ -481,6 +481,10 @@ def run_technical_momentum_backtest(
         asof=data_asof,
         exchanges=strategy_config.exchanges,
     )
+    if len(sessions) > MAX_EXECUTION_SESSIONS:
+        raise ValueError(
+            f"technical momentum backtests are limited to {MAX_EXECUTION_SESSIONS} sessions"
+        )
     schedule = generate_technical_order_schedule(
         connection,
         sessions,
