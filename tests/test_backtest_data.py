@@ -360,7 +360,7 @@ def test_execution_data_rejects_more_than_250_sessions(tmp_path):
                 ["600000.SH"],
                 start_date=sessions[0],
                 end_date=sessions[-1],
-                asof=datetime(2026, 10, 1, tzinfo=UTC),
+                asof=datetime(2027, 1, 1, tzinfo=UTC),
             )
     finally:
         connection.close()
