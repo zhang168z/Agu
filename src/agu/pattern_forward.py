@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import statistics
 from dataclasses import dataclass
+from datetime import date
 from typing import Sequence
 
 DEFAULT_HORIZONS = (5, 10, 20, 60)
@@ -16,7 +17,7 @@ DEFAULT_HORIZONS = (5, 10, 20, 60)
 @dataclass(frozen=True, slots=True)
 class ForwardOutcome:
     instrument_id: str
-    event_date: object
+    event_date: date
     returns_pct: dict[int, float | None]
 
 
@@ -135,9 +136,18 @@ def evaluate_forward_returns(
         limitations=(
             "Outcomes are close-to-close observations, not executable trade returns.",
             "The calculation does not model fees, slippage, price limits, order queues, or fills.",
-            "Missing daily bars make that horizon unavailable; this is not proof of a tradable exit.",
-            "Future outcomes use the latest canonical daily bars and are not revision-aware point-in-time data.",
-            "The current instrument master and historical matches are not a survivorship-bias-free universe.",
+            (
+                "Missing daily bars make that horizon unavailable; "
+                "this is not proof of a tradable exit."
+            ),
+            (
+                "Future outcomes use the latest canonical daily bars and are not "
+                "revision-aware point-in-time data."
+            ),
+            (
+                "The current instrument master and historical matches are not "
+                "a survivorship-bias-free universe."
+            ),
             "This is descriptive ex-post research, not a forecast, probability, or trading signal.",
         ),
     )
