@@ -73,20 +73,6 @@ class PatternMatchResponse(BaseModel):
     similarity_pct: float
 
 
-class SimilarPatternResponse(BaseModel):
-    sample_id: str
-    sample_label: str
-    sample_instrument_id: str
-    sample_trade_date: date
-    asof: datetime
-    window_sessions: int
-    candidates_scanned: int
-    method: str
-    limitations: list[str]
-    matches: list[PatternMatchResponse]
-    forward_evaluation: "ForwardEvaluationResponse"
-
-
 class ForwardHorizonSummaryResponse(BaseModel):
     horizon_sessions: int
     observations: int
@@ -108,6 +94,20 @@ class ForwardEvaluationResponse(BaseModel):
     outcomes: list[ForwardOutcomeResponse]
     summaries: list[ForwardHorizonSummaryResponse]
     limitations: list[str]
+
+
+class SimilarPatternResponse(BaseModel):
+    sample_id: str
+    sample_label: str
+    sample_instrument_id: str
+    sample_trade_date: date
+    asof: datetime
+    window_sessions: int
+    candidates_scanned: int
+    method: str
+    limitations: list[str]
+    matches: list[PatternMatchResponse]
+    forward_evaluation: ForwardEvaluationResponse
 
 
 def _response(sample: ChartSample) -> ChartSampleResponse:
