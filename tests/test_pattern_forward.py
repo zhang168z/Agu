@@ -248,6 +248,8 @@ def test_calendar_gap_makes_later_forward_horizons_unavailable():
             instrument_id="600000.SH",
             exchange="SH",
             end_date=sessions[0],
+            start_date=sessions[0],
+            similarity_pct=90.0,
         )
         result = evaluate_forward_returns(
             connection,
@@ -299,6 +301,8 @@ def test_conflicting_same_timestamp_bar_versions_are_excluded():
             instrument_id="600000.SH",
             exchange="SH",
             end_date=sessions[0],
+            start_date=sessions[0],
+            similarity_pct=90.0,
         )
         result = evaluate_forward_returns(
             connection,
