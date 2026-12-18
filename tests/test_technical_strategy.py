@@ -1,5 +1,6 @@
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 
 import duckdb
 import pytest
@@ -680,6 +681,55 @@ def test_technical_momentum_rejects_more_than_250_sessions_before_screening(monk
     )
 
     with pytest.raises(ValueError, match="250 sessions"):
+        run_technical_momentum_backtest(
+            None,
+            start_date=sessions[0],
+            end_date=sessions[-1],
+            data_asof=datetime.combine(sessions[-1], time(12), tzinfo=UTC),
+            backtest_config=BacktestConfig(
+                initial_cash=Decimal("10000"),
+                execution_costs=costs,
+            ),
+        )
+
+
+def test_technical_momentum_rejects_more_than_1000_unique_instruments_before_loading(
+    monkeypatch,
+):
+    sessions = (date(2026, 1, 5), date(2026, 1, 6))
+    orders = [
+        BacktestOrder(
+            signal_date=sessions[0],
+            order=OrderRequest(
+                instrument_id=f"{index:06d}.SH",
+                trade_date=sessions[1],
+                side=OrderSide.BUY,
+                quantity=100,
+            ),
+        )
+        for index in range(1001)
+    ]
+    monkeypatch.setattr(
+        "agu.technical_strategy.load_a_share_sessions",
+        lambda *args, **kwargs: sessions,
+    )
+    monkeypatch.setattr(
+        "agu.technical_strategy.generate_technical_order_schedule",
+        lambda *args, **kwargs: SimpleNamespace(orders=orders),
+    )
+    monkeypatch.setattr(
+        "agu.technical_strategy.load_execution_market_data",
+        lambda *args, **kwargs: pytest.fail("execution loading must not start"),
+    )
+    costs = ExecutionCostConfig(
+        commission_rate=Decimal("0"),
+        minimum_commission=Decimal("0"),
+        stamp_tax_rate=Decimal("0"),
+        transfer_fee_rate=Decimal("0"),
+        slippage_bps=Decimal("0"),
+    )
+
+    with pytest.raises(ValueError, match="1000 unique instruments"):
         run_technical_momentum_backtest(
             None,
             start_date=sessions[0],
