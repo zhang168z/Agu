@@ -74,7 +74,6 @@ def test_technical_momentum_backtest_api_returns_signal_audit_and_execution(monk
         invalid_bar_count=0,
         unknown_limit_count=0,
         limitations=("versioned execution fixture",),
-        warnings=(),
     )
     backtest_config = BacktestConfig(
         initial_cash=Decimal("10000"),
