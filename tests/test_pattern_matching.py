@@ -250,6 +250,15 @@ def test_similar_pattern_api_requires_sample_metadata_and_returns_matches(tmp_pa
     assert len(forward["outcomes"]) == len(payload["matches"])
     assert [item["horizon_sessions"] for item in forward["summaries"]] == [5, 10, 20, 60]
     assert any("source_asof" in item for item in forward["limitations"])
+    assert (
+        forward["non_overlapping_match_count"] + forward["overlap_excluded_count"]
+        == len(payload["matches"])
+    )
+    assert len(forward["non_overlapping_summaries"]) == 4
+    assert forward["regime_unavailable_matches"] == (
+        forward["non_overlapping_match_count"]
+    )
+    assert forward["regime_coverage_pct"] == 0.0
     assert all(item["observations"] <= len(payload["matches"]) for item in forward["summaries"])
 
 
