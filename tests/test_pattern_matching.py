@@ -241,6 +241,7 @@ def test_similar_pattern_rejects_non_daily_sample_and_invalid_asof(tmp_path: Pat
     settings = Settings(tmp_path / "data", "INFO", 1, "512MB", 1, 1)
     connection = initialize_database(settings)
     sessions = _weekdays(date(2026, 12, 18), 30)
+    reference_asof = datetime.now(UTC)
     try:
         import_instruments(
             connection,
