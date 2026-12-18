@@ -89,3 +89,15 @@ def test_market_limit_summary_api_returns_coverage_and_known_counts(tmp_path: Pa
     assert payload["unknown_count"] == 1
     assert payload["limit_up_count"] == 1
     assert payload["coverage_pct"] == 50.0
+
+    regime = client.get(
+        "/api/v1/market-data/regime/summary",
+        params={
+            "index_id": "000001.SH",
+            "trade_date": "2026-12-17",
+            "asof": "2026-12-17T09:00:00+00:00",
+        },
+    )
+    assert regime.status_code == 200
+    assert regime.json()["phase"] == "insufficient_data"
+    assert regime.json()["score"] is None

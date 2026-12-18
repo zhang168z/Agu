@@ -12,6 +12,7 @@ from agu.config import Settings
 from agu.index_regime import calculate_index_regime
 from agu.market_breadth import calculate_market_breadth
 from agu.market_limit_analysis import calculate_market_limit_report
+from agu.market_regime import MarketRegimeInput, calculate_market_regime
 from agu.storage import open_database
 
 _CORE_TABLES = (
@@ -123,6 +124,23 @@ class MarketLimitSummaryResponse(BaseModel):
     one_word_limit_down_count: int
     touched_down_unsealed_count: int
     coverage_pct: float | None
+
+
+class MarketRegimeResponse(BaseModel):
+    trade_date: date
+    asof: datetime
+    index_id: str
+    phase: str
+    score: int | None
+    available_components: int
+    coverage_pct: float
+    index_trend_signal: str
+    advance_ratio_pct: float | None
+    limit_up_count: int
+    limit_down_count: int
+    limit_coverage_pct: float | None
+    component_scores: dict[str, int | None]
+    explanation: str
 
 
 class MarketBreadthResponse(BaseModel):
@@ -414,6 +432,63 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 coverage_pct=(
                     None if summary.coverage_pct is None else float(summary.coverage_pct)
                 ),
+            )
+        finally:
+            connection.close()
+
+
+    @router.get("/regime/summary", response_model=MarketRegimeResponse)
+    def market_regime_summary(
+        index_id: str,
+        trade_date: date,
+        asof: datetime,
+    ) -> MarketRegimeResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            ) from exc
+        try:
+            index = calculate_index_regime(connection, index_id, trade_date, asof=asof)
+            breadth = calculate_market_breadth(connection, trade_date, asof=asof)
+            limits = calculate_market_limit_report(connection, trade_date, asof=asof)
+            limit_coverage = (
+                None
+                if limits.summary.coverage_pct is None
+                else float(limits.summary.coverage_pct)
+            )
+            regime = calculate_market_regime(
+                MarketRegimeInput(
+                    index_trend_signal=index.trend_signal,
+                    advance_ratio_pct=breadth.advance_ratio_pct,
+                    observed_limit_count=limits.observed_count,
+                    limit_up_count=limits.summary.limit_up_count,
+                    limit_down_count=limits.summary.limit_down_count,
+                    limit_coverage_pct=limit_coverage,
+                )
+            )
+            return MarketRegimeResponse(
+                trade_date=trade_date,
+                asof=asof.astimezone(UTC),
+                index_id=index_id,
+                phase=regime.phase,
+                score=regime.score,
+                available_components=regime.available_components,
+                coverage_pct=regime.coverage_pct,
+                index_trend_signal=index.trend_signal,
+                advance_ratio_pct=breadth.advance_ratio_pct,
+                limit_up_count=limits.summary.limit_up_count,
+                limit_down_count=limits.summary.limit_down_count,
+                limit_coverage_pct=limit_coverage,
+                component_scores=regime.component_scores,
+                explanation=regime.explanation,
             )
         finally:
             connection.close()
