@@ -1,6 +1,8 @@
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
+import pytest
+
 from agu.backtest import BacktestConfig, run_backtest
 from agu.backtest_data import load_execution_market_data
 from agu.config import Settings
@@ -295,5 +297,70 @@ def test_execution_data_rejects_non_common_exchange_calendars(tmp_path):
             assert "same open-session dates" in str(exc)
         else:
             raise AssertionError("different exchange sessions must be rejected")
+    finally:
+        connection.close()
+
+
+def test_execution_data_rejects_more_than_1000_instruments_before_query():
+    with pytest.raises(ValueError, match="1000 instruments"):
+        load_execution_market_data(
+            None,
+            [f"{index:06d}.SH" for index in range(1001)],
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 1, 2),
+            asof=datetime(2026, 1, 3, tzinfo=UTC),
+        )
+
+
+def test_execution_data_rejects_more_than_250_sessions(tmp_path):
+    settings = Settings(tmp_path / "market", "INFO", 1, "512MB", 1, 1)
+    connection = initialize_database(settings)
+    first_date = date(2026, 1, 1)
+    source_asof = datetime(2026, 1, 1, 8, tzinfo=UTC)
+    sessions = [
+        date.fromordinal(first_date.toordinal() + index)
+        for index in range(251)
+    ]
+    try:
+        import_instruments(
+            connection,
+            [
+                Instrument(
+                    "600000.SH",
+                    "600000",
+                    "SH",
+                    "Alpha",
+                    "stock",
+                    "active",
+                    source_asof,
+                    date(2010, 1, 1),
+                )
+            ],
+            source="fixture",
+            batch_id="master",
+        )
+        import_trading_calendar(
+            connection,
+            [
+                TradingSession(
+                    "SH",
+                    trade_date,
+                    True,
+                    sessions[index - 1] if index else None,
+                    source_asof,
+                )
+                for index, trade_date in enumerate(sessions)
+            ],
+            source="fixture",
+            batch_id="calendar",
+        )
+        with pytest.raises(ValueError, match="250 sessions"):
+            load_execution_market_data(
+                connection,
+                ["600000.SH"],
+                start_date=sessions[0],
+                end_date=sessions[-1],
+                asof=datetime(2026, 10, 1, tzinfo=UTC),
+            )
     finally:
         connection.close()
