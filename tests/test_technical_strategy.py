@@ -186,6 +186,11 @@ def test_signal_schedule_uses_preopen_cutoff_and_blocks_risk_flags(monkeypatch):
         score=8,
         risk_flags=("special_treatment_or_risk_status",),
     )
+    stale_candidate = _candidate(
+        "600002.SH",
+        trade_date=sessions[-3],
+        score=9,
+    )
     observed = {}
 
     def fake_screen(connection, trade_date, *, asof, limit, lookback_sessions):
@@ -200,7 +205,7 @@ def test_signal_schedule_uses_preopen_cutoff_and_blocks_risk_flags(monkeypatch):
             universe_instruments=2,
             universe_classification_coverage_pct=100.0,
             universe_data_warnings=(),
-            items=(selected_candidate, blocked_candidate),
+            items=(selected_candidate, blocked_candidate, stale_candidate),
         )
 
     def fake_next_session_check(
@@ -243,8 +248,28 @@ def test_signal_schedule_uses_preopen_cutoff_and_blocks_risk_flags(monkeypatch):
     assert observed["calendar_asof"] == expected_cutoff
     assert observed["next_session"] == sessions[-1]
     assert schedule.audits[0].excluded_by_reason["excluded_risk_flags"] == 1
+    assert schedule.audits[0].excluded_by_reason["event_date_mismatch"] == 1
     assert schedule.decisions[0].decision_asof == expected_cutoff
     assert schedule.decisions[0].reference_close == Decimal("10.0")
+
+
+def test_signal_schedule_caps_point_in_time_screen_count():
+    sessions = tuple(
+        date(2026, 1, 1) + timedelta(days=index)
+        for index in range(311)
+    )
+    config = TechnicalMomentumConfig(
+        signal_frequency_sessions=1,
+        lookback_sessions=60,
+        exchanges=("SH",),
+    )
+    with pytest.raises(ValueError, match="exceeds 250 point-in-time screens"):
+        generate_technical_order_schedule(
+            object(),
+            sessions,
+            initial_cash=Decimal("10000"),
+            config=config,
+        )
 
 
 def test_decision_cutoff_is_nine_am_china_time_before_open():
