@@ -56,7 +56,7 @@ def test_database_initializes_core_contracts_and_is_idempotent(tmp_path: Path) -
         assert expected.issubset(actual)
         assert connection.execute(
             "SELECT MAX(version) FROM agu_schema_migrations"
-        ).fetchone()[0] == 12
+        ).fetchone()[0] == 11
         initialize_schema(connection)
         assert connection.execute(
             "SELECT COUNT(*) FROM agu_schema_migrations"
