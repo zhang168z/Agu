@@ -188,10 +188,10 @@ def build_patterns_router(settings: Settings) -> APIRouter:
             """
             SELECT COUNT(*) FROM information_schema.tables
             WHERE table_schema='main'
-              AND table_name IN ('chart_samples', 'instrument_master_versions')
+              AND table_name IN ('chart_samples', 'instrument_master_versions', 'trade_calendar_versions')
             """
         ).fetchone()[0]
-        if exists != 2:
+        if exists != 3:
             connection.close()
             raise HTTPException(
                 status_code=409,
@@ -393,8 +393,9 @@ def build_patterns_router(settings: Settings) -> APIRouter:
                         "databases need a fresh timestamped reference-data import."
                     ),
                     (
-                        "The exchange trading calendar is currently canonical rather "
-                        "than revision-versioned."
+                        "Exchange sessions use immutable calendar versions available "
+                        "by query-time asof; the matcher does not reconstruct a separate "
+                        "calendar snapshot for each historical candidate date."
                     ),
                     (
                         "Similarity is a normalized OHLCV shape distance, not a "
