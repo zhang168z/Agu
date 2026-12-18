@@ -119,7 +119,7 @@ def evaluate_forward_returns(
             WHERE version_rank = 1 AND payload_variants = 1
         ),
         calendar_ranked AS (
-            SELECT exchange, trade_date, is_open,
+            SELECT exchange, trade_date, is_open, previous_trade_date,
                    COUNT(DISTINCT payload_hash) OVER (
                        PARTITION BY exchange, trade_date, source_asof
                    ) AS payload_variants,
@@ -134,7 +134,7 @@ def evaluate_forward_returns(
               )
         ),
         calendar_snapshot AS (
-            SELECT exchange, trade_date, is_open
+            SELECT exchange, trade_date, is_open, previous_trade_date
             FROM calendar_ranked
             WHERE version_rank = 1 AND payload_variants = 1
         ),
@@ -145,11 +145,15 @@ def evaluate_forward_returns(
               ON b.instrument_id = m.instrument_id
              AND b.trade_date = m.event_date
         ),
-        future_sessions AS (
-            SELECT m.match_index, m.instrument_id, c.trade_date,
+        calendar_sequence AS (
+            SELECT m.match_index, m.instrument_id, m.event_date, c.trade_date,
+                   c.previous_trade_date,
                    ROW_NUMBER() OVER (
                        PARTITION BY m.match_index ORDER BY c.trade_date
-                   ) AS session_offset
+                   ) AS session_offset,
+                   LAG(c.trade_date) OVER (
+                       PARTITION BY m.match_index ORDER BY c.trade_date
+                   ) AS previous_available_date
             FROM requested_matches m
             JOIN calendar_snapshot c
               ON c.exchange = m.exchange
@@ -157,8 +161,27 @@ def evaluate_forward_returns(
              AND c.trade_date > m.event_date
              AND c.trade_date <= ?
         ),
+        future_sessions AS (
+            SELECT *,
+                   SUM(
+                       CASE
+                           WHEN previous_trade_date IS DISTINCT FROM
+                                COALESCE(previous_available_date, event_date)
+                           THEN 1 ELSE 0
+                       END
+                   ) OVER (
+                       PARTITION BY match_index
+                       ORDER BY trade_date
+                       ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+                   ) AS calendar_gap_count
+            FROM calendar_sequence
+        ),
         future_values AS (
-            SELECT f.match_index, f.session_offset, b.close AS future_close
+            SELECT f.match_index, f.session_offset,
+                   CASE
+                       WHEN f.calendar_gap_count = 0 THEN b.close
+                       ELSE NULL
+                   END AS future_close
             FROM future_sessions f
             LEFT JOIN bar_snapshot b
               ON b.instrument_id = f.instrument_id
@@ -256,6 +279,10 @@ def _limitations() -> tuple[str, ...]:
         (
             "Conflicting payloads at the selected source timestamp are excluded; "
             "missing bars and sessions beyond the cutoff remain unavailable."
+        ),
+        (
+            "Calendar continuity is checked with previous_trade_date; horizons after "
+            "a missing or discontinuous calendar session remain unavailable."
         ),
         "Outcomes are close-to-close observations, not executable trade returns.",
         "Fees, slippage, price limits, order queues, partial fills, and fills are not modelled.",
