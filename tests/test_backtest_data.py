@@ -1,6 +1,5 @@
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from pathlib import Path
 
 from agu.backtest import BacktestConfig, run_backtest
 from agu.backtest_data import load_execution_market_data
