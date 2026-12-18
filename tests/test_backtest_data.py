@@ -33,6 +33,7 @@ def test_execution_data_uses_versioned_bars_rules_and_previous_close(tmp_path):
     second_session = date(2026, 12, 21)
     previous_session = date(2026, 12, 17)
     base_asof = datetime(2026, 12, 17, 8, 0, tzinfo=UTC)
+    calendar_asof = datetime(2026, 12, 16, 8, 0, tzinfo=UTC)
     first_bar_asof = datetime(2026, 12, 18, 8, 0, tzinfo=UTC)
     second_bar_asof = datetime(2026, 12, 21, 8, 0, tzinfo=UTC)
     later_source_asof = datetime(2026, 12, 21, 10, 0, tzinfo=UTC)
@@ -79,21 +80,21 @@ def test_execution_data_uses_versioned_bars_rules_and_previous_close(tmp_path):
                     previous_session,
                     True,
                     date(2026, 12, 16),
-                    base_asof,
+                    calendar_asof,
                 ),
                 TradingSession(
                     "SH",
                     first_session,
                     True,
                     previous_session,
-                    base_asof,
+                    calendar_asof,
                 ),
                 TradingSession(
                     "SH",
                     second_session,
                     True,
                     first_session,
-                    base_asof,
+                    calendar_asof,
                 ),
             ],
             source="fixture",
