@@ -555,13 +555,34 @@ def load_execution_market_data(
             rule_ambiguous = False
             if classification is not None:
                 try:
-                    rule_candidates = [
-                        item[0]
+                    eligible_rule_pairs = [
+                        item
                         for item in rules_by_key.get(
                             (exchange, classification[2], classification[3]), []
                         )
                         if item[1] <= session_cutoff
+                        and item[0].source_asof.astimezone(UTC).replace(tzinfo=None)
+                        <= session_cutoff
                     ]
+                    if eligible_rule_pairs:
+                        latest_rule_key = max(
+                            (
+                                item[0].source_asof.astimezone(UTC).replace(tzinfo=None),
+                                item[1],
+                            )
+                            for item in eligible_rule_pairs
+                        )
+                        rule_candidates = [
+                            item[0]
+                            for item in eligible_rule_pairs
+                            if (
+                                item[0].source_asof.astimezone(UTC).replace(tzinfo=None),
+                                item[1],
+                            )
+                            == latest_rule_key
+                        ]
+                    else:
+                        rule_candidates = []
                     rule = select_rule(
                         rule_candidates,
                         exchange=exchange,
