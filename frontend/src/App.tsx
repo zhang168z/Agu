@@ -388,13 +388,15 @@ export default function App() {
 
 
       <Panel
-        title="技术面候选初筛"
-        hint="规则评分 · 不是买卖信号 · 非历史回测池"
+        title="历史时点技术面候选初筛"
+        hint="事件时点证券池 · 规则评分 · 不是买卖信号或回测收益"
       >
         <div className="screen-summary">
-          <span>观测股票 {formatNumber(data.technical?.observed_instruments, 0)}</span>
+          <span>时点证券池 {formatNumber(data.technical?.universe_instruments, 0)}</span>
+          <span>行情观测 {formatNumber(data.technical?.observed_instruments, 0)}</span>
           <span>合格样本 {formatNumber(data.technical?.eligible_instruments, 0)}</span>
-          <span>因历史不足或数据滞后排除 {formatNumber(data.technical?.excluded_instruments, 0)}</span>
+          <span>数据/历史排除 {formatNumber(data.technical?.excluded_instruments, 0)}</span>
+          <span>分类覆盖 {data.technical?.universe_classification_coverage_pct == null ? "—" : `${formatNumber(data.technical.universe_classification_coverage_pct)}%`}</span>
         </div>
         <div className="table-wrap">
           <table className="screen-table">
@@ -409,7 +411,7 @@ export default function App() {
                 <tr key={item.instrument_id}>
                   <td>
                     <strong>{item.name}</strong>
-                    <small>{item.instrument_id}</small>
+                    <small>{item.instrument_id} · {item.board} · {item.security_status}</small>
                   </td>
                   <td className={item.score == null ? "" : item.score >= 3 ? "positive-cell" : item.score < 0 ? "negative-cell" : ""}>
                     {item.score ?? "—"}
@@ -432,6 +434,11 @@ export default function App() {
             </tbody>
           </table>
         </div>
+        {data.technical?.universe_data_warnings.length ? (
+          <div className="subtle-note risk-text">
+            证券池覆盖警告：{data.technical.universe_data_warnings.join(" · ")}
+          </div>
+        ) : null}
         <div className="subtle-note">
           {data.technical?.universe_basis ?? "技术筛选结果尚未加载。"}
         </div>
