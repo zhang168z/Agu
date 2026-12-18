@@ -54,7 +54,8 @@ Breadth uses only bars with a non-null source timestamp available at the request
 
 ## Gate 4 — Backtesting
 - [ ] Point-in-time universe and historical instrument status.
-- [ ] T+1, suspensions, price limits, fees, slippage, and unfilled-order model.
+- [x] Add a conservative opening-price execution primitive with configurable fees/slippage, a T+1 lot ledger, and fail-closed handling of missing bars, suspensions, unknown limits, and limit-locked opens.
+- [ ] Build a full event-driven backtest with point-in-time data, intraday/queue-aware fills, partial fills, cash/position constraints, and out-of-sample evaluation.
 - [ ] Out-of-sample and walk-forward evaluation.
 - [x] Append-only strategy versions, validation evidence, and explicit manual promotion/rejection gate.
 

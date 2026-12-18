@@ -79,3 +79,8 @@ The model provider adapter receives only the minimum task-specific context. It c
 4. Backtest fixtures for T+1, suspensions, price limits, fees, slippage, and unfilled orders.
 5. Restart/idempotency tests for ingestion checkpoints.
 6. Windows smoke tests on the target machine before declaring local deployment ready.
+
+
+## Execution and backtesting
+
+The execution primitive in `agu.execution` models configured open-price slippage, tick rounding, commission/minimum commission, transfer fee, sell-side stamp tax, and T+1 sellability through acquisition-date lots. It rejects missing/suspended/zero-volume bars, unknown price-limit rules, one-word limit sessions, and opens at either price limit rather than assuming a fill. This remains a deterministic research assumption: daily OHLCV cannot prove opening-auction queue priority, order-book liquidity, partial fills, or intraday path, and the module is not yet a complete event-driven backtest engine.
