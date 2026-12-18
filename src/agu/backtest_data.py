@@ -1,9 +1,9 @@
 """Version-aware loader for daily execution bars used by the backtest runner.
 
-Realized OHLCV bars and master/classification/rule/calendar references are selected
-by the explicit dataset cutoff. Previous-close bars used for price-limit checks are
-selected separately at each session's 09:00 Asia/Shanghai cutoff. Strategy signals
-must still be generated from their own event-date point-in-time snapshots.
+Realized OHLCV bars are selected by the explicit dataset cutoff. Instrument master,
+classification, price-limit rules, exchange calendars, and previous-close bars are
+selected using each execution session's 09:00 Asia/Shanghai cutoff. Strategy
+signals must still be generated from their own event-date point-in-time snapshots.
 """
 
 from __future__ import annotations
@@ -670,11 +670,10 @@ def load_execution_market_data(
                 "point-in-time snapshots."
             ),
             (
-                "Price-limit classification uses versioned rules, classifications, "
-                "and calendars available by the dataset cutoff. Previous-close bars "
-                "are separately selected using each execution session's 09:00 "
-                "Asia/Shanghai cutoff; later master, classification, rule, or calendar "
-                "revisions may still change historical limit-state labels."
+                "Price-limit reference inputs (master, classification, rule, calendar, "
+                "and previous close) are selected using each session's 09:00 "
+                "Asia/Shanghai cutoff. Realized OHLCV bars remain selected at the "
+                "dataset cutoff and may include later corrections."
             ),
             (
                 "If listing-date history predates available calendar history, "
