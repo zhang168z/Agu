@@ -278,6 +278,11 @@ def generate_technical_order_schedule(
         selected_this_date = 0
 
         for candidate in screen.items:
+            if candidate.trade_date != signal_date:
+                excluded["event_date_mismatch"] = (
+                    excluded.get("event_date_mismatch", 0) + 1
+                )
+                continue
             if candidate.quality_status != "ready" or candidate.score is None:
                 excluded["quality_gate"] = excluded.get("quality_gate", 0) + 1
                 continue
