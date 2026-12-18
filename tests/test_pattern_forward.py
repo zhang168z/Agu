@@ -198,6 +198,8 @@ def test_forward_horizons_beyond_query_cutoff_are_unavailable():
             instrument_id="600000.SH",
             exchange="SH",
             end_date=sessions[0],
+            start_date=sessions[0],
+            similarity_pct=90.0,
         )
         result = evaluate_forward_returns(
             connection,
