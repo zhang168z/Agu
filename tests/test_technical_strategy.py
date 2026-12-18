@@ -598,7 +598,7 @@ def test_technical_strategy_uses_event_time_versions_and_executes_next_session(t
         assert result.result.metrics.filled_order_count == 1
         assert result.result.trades[0].result.status.value == "filled"
         assert any(
-            "buy-once" in limitation
+            "buys each selected instrument once" in limitation
             for limitation in result.result.assumptions
         )
     finally:
