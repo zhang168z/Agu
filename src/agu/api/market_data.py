@@ -34,6 +34,8 @@ _CORE_TABLES = (
     "daily_bar_versions",
     "financial_report_versions",
     "market_review_versions",
+    "strategy_versions",
+    "strategy_version_events",
     "adjustment_factors",
     "instrument_classifications",
     "data_batches",

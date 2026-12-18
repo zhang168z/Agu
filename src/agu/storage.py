@@ -10,7 +10,7 @@ import duckdb
 
 from agu.config import Settings
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 
 class InsufficientDiskSpaceError(RuntimeError):
@@ -420,6 +420,53 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
             )
             connection.execute(
                 "INSERT INTO agu_schema_migrations (version) VALUES (10)"
+            )
+
+        if current_version < 11:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS strategy_versions (
+                    strategy_id VARCHAR NOT NULL,
+                    version INTEGER NOT NULL,
+                    strategy_name VARCHAR NOT NULL,
+                    hypothesis VARCHAR NOT NULL,
+                    config_json VARCHAR NOT NULL,
+                    code_hash VARCHAR NOT NULL,
+                    parent_version INTEGER,
+                    created_by VARCHAR NOT NULL,
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (strategy_id, version),
+                    CHECK (version >= 1),
+                    CHECK (length(code_hash) = 64)
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS strategy_version_events (
+                    event_id VARCHAR PRIMARY KEY,
+                    strategy_id VARCHAR NOT NULL,
+                    version INTEGER NOT NULL,
+                    event_type VARCHAR NOT NULL,
+                    from_status VARCHAR,
+                    to_status VARCHAR NOT NULL,
+                    actor VARCHAR NOT NULL,
+                    event_at TIMESTAMP NOT NULL,
+                    details_json VARCHAR NOT NULL,
+                    FOREIGN KEY (strategy_id, version)
+                        REFERENCES strategy_versions (strategy_id, version),
+                    CHECK (event_type IN (
+                        'created', 'validation_passed', 'validation_failed',
+                        'approved', 'rejected', 'retired'
+                    )),
+                    CHECK (to_status IN (
+                        'experimental', 'validated', 'formal', 'rejected', 'retired'
+                    ))
+                )
+                """
+            )
+            connection.execute(
+                "INSERT INTO agu_schema_migrations (version) VALUES (11)"
             )
         connection.execute("COMMIT")
     except Exception:

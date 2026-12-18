@@ -53,7 +53,7 @@ Breadth uses only bars with a non-null source timestamp available at the request
 - [ ] Point-in-time universe and historical instrument status.
 - [ ] T+1, suspensions, price limits, fees, slippage, and unfilled-order model.
 - [ ] Out-of-sample and walk-forward evaluation.
-- [ ] Strategy versioning and manual promotion gate.
+- [x] Append-only strategy versions, validation evidence, and explicit manual promotion/rejection gate.
 
 ## Gate 5 — Personal chart library
 - [x] Local chart image upload, metadata, preferred/rejected/neutral feedback, and private local retrieval.
