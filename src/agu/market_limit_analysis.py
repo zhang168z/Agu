@@ -46,7 +46,9 @@ def calculate_market_limit_report(
     cutoff = asof.astimezone(UTC).replace(tzinfo=None)
     observed_count = int(
         connection.execute(
-            "SELECT COUNT(*) FROM daily_bars WHERE trade_date = ?", [trade_date]
+            "SELECT COUNT(*) FROM daily_bars "
+            "WHERE trade_date = ? AND source_asof IS NOT NULL AND source_asof <= ?",
+            [trade_date, cutoff]
         ).fetchone()[0]
     )
 

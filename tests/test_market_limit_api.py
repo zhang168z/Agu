@@ -67,6 +67,10 @@ def test_market_limit_summary_api_returns_coverage_and_known_counts(tmp_path: Pa
                     "000002.SZ", "2026-12-17", "10", "10.2", "9.8", "10",
                     800, "8000", datetime(2026, 12, 17, 8, tzinfo=UTC),
                 ),
+                DailyBar(
+                    "000003.SZ", "2026-12-17", "10", "10.2", "9.8", "10",
+                    700, "7000", datetime(2026, 12, 17, 10, tzinfo=UTC),
+                ),
             ],
             source="fixture",
             batch_id="bars",
