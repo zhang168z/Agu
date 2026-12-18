@@ -388,6 +388,11 @@ def build_patterns_router(settings: Settings) -> APIRouter:
                         "depends on provider reference-data history."
                     ),
                     (
+                        "Schema migration does not invent historical instrument snapshots; "
+                        "only timestamped imports populate the new version table. Existing "
+                        "databases need a fresh timestamped reference-data import."
+                    ),
+                    (
                         "The exchange trading calendar is currently canonical rather "
                         "than revision-versioned."
                     ),
