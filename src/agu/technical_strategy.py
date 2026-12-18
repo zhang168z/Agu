@@ -27,6 +27,7 @@ from agu.technical_screen import TechnicalScreen, calculate_technical_screen
 
 
 _CHINA_TZ = timezone(timedelta(hours=8))
+_MAX_SIGNAL_SCREENS = 250
 _DEFAULT_EXCLUDED_RISK_FLAGS = (
     "special_treatment_or_risk_status",
     "high_14_session_atr",
@@ -261,6 +262,11 @@ def generate_technical_order_schedule(
         len(ordered_sessions) - 1,
         config.signal_frequency_sessions,
     )
+    if len(signal_indices) > _MAX_SIGNAL_SCREENS:
+        raise ValueError(
+            "signal schedule exceeds 250 point-in-time screens; "
+            "increase signal_frequency_sessions or shorten the date range"
+        )
     for signal_index in signal_indices:
         if len(selected_ids) >= config.max_positions:
             break
