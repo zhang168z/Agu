@@ -89,10 +89,27 @@ class ForwardOutcomeResponse(BaseModel):
     returns_pct: dict[int, float | None]
 
 
+class ForwardRegimeHorizonSummaryResponse(BaseModel):
+    regime_phase: str
+    horizon_sessions: int
+    observations: int
+    mean_return_pct: float | None
+    median_return_pct: float | None
+    positive_rate_pct: float | None
+
+
 class ForwardEvaluationResponse(BaseModel):
     horizons: list[int]
     outcomes: list[ForwardOutcomeResponse]
     summaries: list[ForwardHorizonSummaryResponse]
+    non_overlapping_match_count: int
+    overlap_excluded_count: int
+    non_overlapping_summaries: list[ForwardHorizonSummaryResponse]
+    regime_index_id: str | None
+    regime_classified_matches: int
+    regime_unavailable_matches: int
+    regime_coverage_pct: float | None
+    regime_summaries: list[ForwardRegimeHorizonSummaryResponse]
     limitations: list[str]
 
 
@@ -189,11 +206,12 @@ def build_patterns_router(settings: Settings) -> APIRouter:
             SELECT COUNT(*) FROM information_schema.tables
             WHERE table_schema='main'
               AND table_name IN (
-                  'chart_samples', 'instrument_master_versions', 'trade_calendar_versions'
+                  'chart_samples', 'instrument_master_versions', 'trade_calendar_versions',
+                  'market_review_versions'
               )
             """
         ).fetchone()[0]
-        if exists != 3:
+        if exists != 4:
             connection.close()
             raise HTTPException(
                 status_code=409,
@@ -341,6 +359,7 @@ def build_patterns_router(settings: Settings) -> APIRouter:
         asof: datetime,
         lookback_sessions: int = Query(default=120, ge=60, le=250),
         limit: int = Query(default=20, ge=1, le=100),
+        regime_index_id: str | None = Query(default=None, min_length=1, max_length=32),
     ) -> SimilarPatternResponse:
         if asof.tzinfo is None:
             raise HTTPException(
@@ -363,7 +382,19 @@ def build_patterns_router(settings: Settings) -> APIRouter:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
-            forward = evaluate_forward_returns(connection, result.matches, asof=asof)
+            if regime_index_id is not None:
+                regime_index_id = regime_index_id.strip()
+                if not regime_index_id:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="regime_index_id cannot be empty",
+                    )
+            forward = evaluate_forward_returns(
+                connection,
+                result.matches,
+                asof=asof,
+                regime_index_id=regime_index_id,
+            )
             return SimilarPatternResponse(
                 sample_id=result.sample_id,
                 sample_label=result.sample_label,
@@ -434,6 +465,35 @@ def build_patterns_router(settings: Settings) -> APIRouter:
                             worst_return_pct=item.worst_return_pct,
                         )
                         for item in forward.summaries
+                    ],
+                    non_overlapping_match_count=forward.non_overlapping_match_count,
+                    overlap_excluded_count=forward.overlap_excluded_count,
+                    non_overlapping_summaries=[
+                        ForwardHorizonSummaryResponse(
+                            horizon_sessions=item.horizon_sessions,
+                            observations=item.observations,
+                            mean_return_pct=item.mean_return_pct,
+                            median_return_pct=item.median_return_pct,
+                            positive_rate_pct=item.positive_rate_pct,
+                            best_return_pct=item.best_return_pct,
+                            worst_return_pct=item.worst_return_pct,
+                        )
+                        for item in forward.non_overlapping_summaries
+                    ],
+                    regime_index_id=forward.regime_index_id,
+                    regime_classified_matches=forward.regime_classified_matches,
+                    regime_unavailable_matches=forward.regime_unavailable_matches,
+                    regime_coverage_pct=forward.regime_coverage_pct,
+                    regime_summaries=[
+                        ForwardRegimeHorizonSummaryResponse(
+                            regime_phase=item.regime_phase,
+                            horizon_sessions=item.horizon_sessions,
+                            observations=item.observations,
+                            mean_return_pct=item.mean_return_pct,
+                            median_return_pct=item.median_return_pct,
+                            positive_rate_pct=item.positive_rate_pct,
+                        )
+                        for item in forward.regime_summaries
                     ],
                     limitations=list(forward.limitations),
                 ),
