@@ -4,7 +4,7 @@ Only immutable daily-bar and exchange-calendar versions available and ingested
 by the supplied query cutoff are eligible. Results remain descriptive
 close-to-close observations, not executable strategy returns.
 """
-from __future__ import annotations
+from __future__ import annotations  # noqa: I001
 
 from collections.abc import Sequence
 from dataclasses import dataclass
