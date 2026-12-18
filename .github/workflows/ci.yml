@@ -8,6 +8,12 @@ on:
       - "tests/**"
       - "pyproject.toml"
       - ".github/workflows/ci.yml"
+      - "docs/**"
+      - "frontend/**"
+      - "scripts/**"
+      - "README.md"
+      - ".env.example"
+      - ".gitignore"
   pull_request:
     branches: [main]
     paths:
@@ -15,6 +21,12 @@ on:
       - "tests/**"
       - "pyproject.toml"
       - ".github/workflows/ci.yml"
+      - "docs/**"
+      - "frontend/**"
+      - "scripts/**"
+      - "README.md"
+      - ".env.example"
+      - ".gitignore"
 
 concurrency:
   group: agu-ci-${{ github.ref }}
@@ -60,3 +72,23 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         run: npm run build
+
+  windows-scripts:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse PowerShell scripts
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem scripts -Filter *.ps1
+          foreach ($file in $files) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              $file.FullName, [ref]$tokens, [ref]$errors
+            ) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error $_.Message }
+              throw "PowerShell parse failed: $($file.Name)"
+            }
+          }

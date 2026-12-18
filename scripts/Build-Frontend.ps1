@@ -7,7 +7,8 @@ $NpmCommand = Get-Command npm -ErrorAction SilentlyContinue
 if (-not $NodeCommand -or -not $NpmCommand) {
     throw "Node.js 22+ and npm are required. Install the supported Node.js LTS release first."
 }
-$NodeMajor = [int]((& node -p "process.versions.node.split('.')[0]"))
+$NodeVersion = & node -p "process.versions.node"
+$NodeMajor = [int]($NodeVersion.Split(".")[0])
 if ($NodeMajor -lt 22) {
     throw "Node.js 22 or newer is required; detected major version $NodeMajor."
 }
