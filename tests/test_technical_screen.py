@@ -75,7 +75,7 @@ def test_technical_screen_is_bounded_explainable_and_asof_safe(tmp_path: Path):
                     instrument_id,
                     "SH",
                     "MAIN",
-                    "NORMAL",
+                    "ST" if instrument_id == "600001.SH" else "NORMAL",
                     date(2020, 1, 1),
                     classification_asof,
                     date(2010, 1, 1),
@@ -174,6 +174,8 @@ def test_technical_screen_is_bounded_explainable_and_asof_safe(tmp_path: Path):
         assert result.universe_data_warnings == ()
         strong = result.items[0]
         assert strong.instrument_id == "600000.SH"
+        assert strong.board == "MAIN"
+        assert strong.security_status == "NORMAL"
         assert strong.quality_status == "ready"
         assert strong.score is not None and strong.score > 0
         assert strong.return_5d_pct is not None and strong.return_5d_pct > 0
@@ -183,6 +185,8 @@ def test_technical_screen_is_bounded_explainable_and_asof_safe(tmp_path: Path):
         assert strong.relative_volume20 == 2
         assert "rsi_overbought" in strong.risk_flags
         assert result.items[1].quality_status == "insufficient_history"
+        assert result.items[1].security_status == "ST"
+        assert "special_treatment_or_risk_status" in result.items[1].risk_flags
         assert result.items[1].score is None
     finally:
         connection.close()
@@ -204,3 +208,5 @@ def test_technical_screen_is_bounded_explainable_and_asof_safe(tmp_path: Path):
     assert payload["universe_classification_coverage_pct"] == 100.0
     assert payload["universe_data_warnings"] == []
     assert payload["items"][0]["instrument_id"] == "600000.SH"
+    assert payload["items"][0]["board"] == "MAIN"
+    assert payload["items"][0]["security_status"] == "NORMAL"
