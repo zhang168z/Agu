@@ -13,7 +13,6 @@ from agu.backtest_data import load_execution_market_data
 from agu.config import Settings
 from agu.execution import (
     ExecutionCostConfig,
-    ExecutionStatus,
     OrderRequest,
     OrderSide,
 )
