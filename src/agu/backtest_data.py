@@ -352,71 +352,66 @@ def load_execution_market_data(
         else:
             bars[key] = row
 
-    previous_instrument_ids = list(master_by_id)
-    previous_instrument_exchanges = [
-        master_by_id[instrument_id][1] for instrument_id in previous_instrument_ids
-    ]
-    previous_session_exchanges = [
-        exchange for exchange in exchanges for _ in sessions
-    ]
-    previous_execution_dates = [
-        session for _exchange in exchanges for session in sessions
-    ]
-    previous_trade_dates = [
-        calendar_by_exchange_date[(exchange, session)][3]
-        for exchange in exchanges
-        for session in sessions
-    ]
-    previous_close_rows = connection.execute(
-        """
-        WITH instrument_rows AS (
-            SELECT UNNEST(?) AS instrument_id, UNNEST(?) AS exchange
-        ),
-        session_rows AS (
-            SELECT UNNEST(?) AS exchange,
-                   UNNEST(?) AS execution_date,
-                   UNNEST(?) AS previous_trade_date
-        ),
-        requested_previous AS (
-            SELECT i.instrument_id,
-                   s.execution_date,
-                   s.previous_trade_date,
-                   CAST(s.execution_date AS TIMESTAMP) + INTERVAL '1 hour'
-                       AS preopen_cutoff
-            FROM instrument_rows i
-            JOIN session_rows s ON s.exchange = i.exchange
-            WHERE s.previous_trade_date IS NOT NULL
-        ),
-        ranked AS (
-            SELECT r.instrument_id,
-                   r.execution_date,
-                   b.close,
-                   COUNT(DISTINCT b.payload_hash) OVER (
-                       PARTITION BY r.instrument_id, r.execution_date, b.source_asof
-                   ) AS payload_variants,
-                   ROW_NUMBER() OVER (
-                       PARTITION BY r.instrument_id, r.execution_date
-                       ORDER BY b.source_asof DESC, b.ingested_at DESC, b.payload_hash
-                   ) AS version_rank
-            FROM requested_previous r
-            JOIN daily_bar_versions b
-              ON b.instrument_id = r.instrument_id
-             AND b.trade_date = r.previous_trade_date
-            WHERE b.source_asof <= r.preopen_cutoff
-              AND b.ingested_at <= r.preopen_cutoff
-        )
-        SELECT instrument_id, execution_date, close, payload_variants
-        FROM ranked
-        WHERE version_rank = 1
-        """,
-        [
-            previous_instrument_ids,
-            previous_instrument_exchanges,
-            previous_session_exchanges,
-            previous_execution_dates,
-            previous_trade_dates,
-        ],
-    ).fetchall()
+    previous_instrument_ids: list[str] = []
+    previous_execution_dates: list[date] = []
+    previous_trade_dates: list[date] = []
+    for instrument_id in normalized_ids:
+        for session in sessions:
+            if (instrument_id, session) not in event_master_by_session:
+                continue
+            master = event_master_by_session[(instrument_id, session)]
+            calendar_row = calendar_by_exchange_date[(master[1], session)]
+            previous_date = calendar_row[3]
+            if previous_date is None:
+                continue
+            previous_instrument_ids.append(instrument_id)
+            previous_execution_dates.append(session)
+            previous_trade_dates.append(previous_date)
+
+    previous_close_rows = []
+    if previous_instrument_ids:
+        previous_close_rows = connection.execute(
+            """
+            WITH requested_previous_raw AS (
+                SELECT UNNEST(?) AS instrument_id,
+                       UNNEST(?) AS execution_date,
+                       UNNEST(?) AS previous_trade_date
+            ),
+            requested_previous AS (
+                SELECT *,
+                       CAST(execution_date AS TIMESTAMP) + INTERVAL '1 hour'
+                           AS preopen_cutoff
+                FROM requested_previous_raw
+                WHERE previous_trade_date IS NOT NULL
+            ),
+            ranked AS (
+                SELECT r.instrument_id,
+                       r.execution_date,
+                       b.close,
+                       COUNT(DISTINCT b.payload_hash) OVER (
+                           PARTITION BY r.instrument_id, r.execution_date, b.source_asof
+                       ) AS payload_variants,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY r.instrument_id, r.execution_date
+                           ORDER BY b.source_asof DESC, b.ingested_at DESC, b.payload_hash
+                       ) AS version_rank
+                FROM requested_previous r
+                JOIN daily_bar_versions b
+                  ON b.instrument_id = r.instrument_id
+                 AND b.trade_date = r.previous_trade_date
+                WHERE b.source_asof <= r.preopen_cutoff
+                  AND b.ingested_at <= r.preopen_cutoff
+            )
+            SELECT instrument_id, execution_date, close, payload_variants
+            FROM ranked
+            WHERE version_rank = 1
+            """,
+            [
+                previous_instrument_ids,
+                previous_execution_dates,
+                previous_trade_dates,
+            ],
+        ).fetchall()
     previous_closes: dict[tuple[str, date], Decimal] = {}
     ambiguous_previous_closes: set[tuple[str, date]] = set()
     for row in previous_close_rows:
