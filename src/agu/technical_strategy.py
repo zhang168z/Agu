@@ -23,7 +23,7 @@ from agu.backtest_data import (
     load_execution_market_data,
 )
 from agu.execution import OrderRequest, OrderSide
-from agu.technical_screen import TechnicalScreen, calculate_technical_screen
+from agu.technical_screen import calculate_technical_screen
 
 
 _CHINA_TZ = timezone(timedelta(hours=8))
