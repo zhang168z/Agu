@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
-import decimal as dec
 import datetime as dt
+import decimal as dec
 import hashlib
 import json
 
