@@ -404,6 +404,11 @@ def build_patterns_router(settings: Settings) -> APIRouter:
                         "probability, forecast, or trading signal."
                     ),
                     (
+                        "Forward outcomes use daily-bar and exchange-calendar versions "
+                        "available and ingested by the requested asof cutoff; horizons "
+                        "after that cutoff or a calendar continuity gap are unavailable."
+                    ),
+                    (
                         "Forward outcomes are descriptive close-to-close statistics, "
                         "not executable backtest returns."
                     ),
