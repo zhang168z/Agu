@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import dataclasses
+import datetime as dt
+import decimal as dec
 import hashlib
 import json
-from dataclasses import dataclass
-from datetime import UTC, date, datetime
-from decimal import Decimal, InvalidOperation
 
 
 STATEMENT_TYPES = {"income", "balance", "cashflow", "indicator"}
@@ -34,62 +34,62 @@ ALLOWED_METRICS = {
 }
 
 
-@dataclass(frozen=True, slots=True)
+@dataclasses.dataclass(frozen=True, slots=True)
 class FinancialReport:
     instrument_id: str
     statement_type: str
-    period_end: date | str
+    period_end: dt.date | str
     period_basis: str
-    announcement_at: datetime | str
-    source_asof: datetime | str
-    metrics: dict[str, Decimal | str | int | float | None]
+    announcement_at: dt.datetime | str
+    source_asof: dt.datetime | str
+    metrics: dict[str, dec.Decimal | str | int | float | None]
     currency: str = "CNY"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclasses.dataclass(frozen=True, slots=True)
 class FinancialReportVersion:
     instrument_id: str
     statement_type: str
-    period_end: date
+    period_end: dt.date
     period_basis: str
-    announcement_at: datetime
+    announcement_at: dt.datetime
     currency: str
-    metrics: dict[str, Decimal | None]
+    metrics: dict[str, dec.Decimal | None]
     source: str
-    source_asof: datetime
+    source_asof: dt.datetime
 
 
-@dataclass(frozen=True, slots=True)
+@dataclasses.dataclass(frozen=True, slots=True)
 class FinancialReportHistory:
     source: str
-    asof: datetime
+    asof: dt.datetime
     ambiguous_keys: int
     items: tuple[FinancialReportVersion, ...]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclasses.dataclass(frozen=True, slots=True)
 class FinancialImportResult:
     batch_id: str
     rows_processed: int
     batch_size: int
 
 
-def _timestamp(value: datetime | str, field: str) -> datetime:
-    parsed = datetime.fromisoformat(value) if isinstance(value, str) else value
+def _timestamp(value: dt.datetime | str, field: str) -> dt.datetime:
+    parsed = dt.datetime.fromisoformat(value) if isinstance(value, str) else value
     if parsed.tzinfo is None:
         raise ValueError(f"{field} must include a timezone offset")
-    return parsed.astimezone(UTC).replace(tzinfo=None)
+    return parsed.astimezone(dt.UTC).replace(tzinfo=None)
 
 
-def _period_date(value: date | str) -> date:
-    parsed = date.fromisoformat(value) if isinstance(value, str) else value
-    if isinstance(parsed, datetime) or not isinstance(parsed, date):
+def _period_date(value: dt.date | str) -> dt.date:
+    parsed = dt.date.fromisoformat(value) if isinstance(value, str) else value
+    if isinstance(parsed, dt.datetime) or not isinstance(parsed, dt.date):
         raise ValueError("period_end must be a date or ISO date string")
     return parsed
 
 
 def _normalize_metrics(
-    values: dict[str, Decimal | str | int | float | None],
+    values: dict[str, dec.Decimal | str | int | float | None],
 ) -> dict[str, str | None]:
     if not isinstance(values, dict) or not values or len(values) > 100:
         raise ValueError("metrics must contain 1 to 100 named numeric values")
@@ -103,8 +103,8 @@ def _normalize_metrics(
         if isinstance(value, bool):
             raise ValueError(f"metric {key} must be numeric or null")
         try:
-            number = Decimal(str(value))
-        except (InvalidOperation, TypeError, ValueError) as exc:
+            number = dec.Decimal(str(value))
+        except (dec.InvalidOperation, TypeError, ValueError) as exc:
             raise ValueError(f"metric {key} must be numeric or null") from exc
         if not number.is_finite():
             raise ValueError(f"metric {key} must be finite")
@@ -198,7 +198,7 @@ def ingest_financial_reports(
     if not 1 <= batch_size <= 10_000:
         raise ValueError("batch_size must be between 1 and 10000")
 
-    started_at = datetime.now(UTC).replace(tzinfo=None)
+    started_at = dt.datetime.now(dt.UTC).replace(tzinfo=None)
     processed = 0
     connection.execute("BEGIN TRANSACTION")
     try:
@@ -277,11 +277,11 @@ def query_financial_reports_asof(
     connection,
     *,
     source: str,
-    asof: datetime,
+    asof: dt.datetime,
     instrument_id: str | None = None,
     statement_type: str | None = None,
-    start_period: date | None = None,
-    end_period: date | None = None,
+    start_period: dt.date | None = None,
+    end_period: dt.date | None = None,
     limit: int = 500,
 ) -> FinancialReportHistory:
     """Select latest source versions published and available by the requested cutoff."""
@@ -301,7 +301,7 @@ def query_financial_reports_asof(
     if not 1 <= limit <= 2_000:
         raise ValueError("limit must be between 1 and 2000")
 
-    cutoff = asof.astimezone(UTC).replace(tzinfo=None)
+    cutoff = asof.astimezone(dt.UTC).replace(tzinfo=None)
     filters = [
         "source = ?",
         "source_asof <= ?",
@@ -374,7 +374,7 @@ def query_financial_reports_asof(
     ).fetchall()
     return FinancialReportHistory(
         source=source,
-        asof=asof.astimezone(UTC),
+        asof=asof.astimezone(dt.UTC),
         ambiguous_keys=int(ambiguous),
         items=tuple(
             FinancialReportVersion(
@@ -382,14 +382,14 @@ def query_financial_reports_asof(
                 statement_type=row[1],
                 period_end=row[2],
                 period_basis=row[3],
-                announcement_at=row[4].replace(tzinfo=UTC),
+                announcement_at=row[4].replace(tzinfo=dt.UTC),
                 currency=row[5],
                 metrics={
-                    key: None if value is None else Decimal(value)
+                    key: None if value is None else dec.Decimal(value)
                     for key, value in json.loads(row[6]).items()
                 },
                 source=row[7],
-                source_asof=row[8].replace(tzinfo=UTC),
+                source_asof=row[8].replace(tzinfo=dt.UTC),
             )
             for row in rows
         ),
