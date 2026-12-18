@@ -72,7 +72,7 @@ Use `POST /api/v1/backtests/technical-momentum` with `start_date`, `end_date`, t
 
 Each screen is evaluated using the versioned market, reference, classification, and calendar data available by 09:00 Asia/Shanghai on the next execution session. The default signal frequency is every five sessions; the runner refuses more than 250 point-in-time screens in one run to bound local compute. Orders use whole lots and a configurable cash reserve, then pass through the T+1, fee, slippage, suspension, and price-limit execution model.
 
-This is an experimental buy-once/hold baseline, not a complete portfolio strategy: it does not sell, rebalance, or retry unfilled entries. Historical signal replay requires event-time ingestion snapshots; historical backfills ingested after a decision cutoff are not silently treated as if they had been available then. The execution data cutoff is used for realized outcome bars and must be reported separately from each signal's decision cutoff.
+This is an experimental buy-once/hold baseline, not a complete portfolio strategy: it does not sell, rebalance, or retry unfilled entries. Historical signal replay requires event-time ingestion snapshots; historical backfills ingested after a decision cutoff are not silently treated as if they had been available then. Realized OHLCV outcome bars are selected at `data_asof`; previous-close versions used for price-limit checks are selected at each execution session's 09:00 Asia/Shanghai cutoff. Instrument-master, classification, rule, and calendar reference snapshots are still dataset-cutoff-based, so fully point-in-time execution reference data remains an open gate.
 
 ## Pattern evaluation API
 
