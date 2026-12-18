@@ -15,8 +15,8 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from agu.config import Settings
-from agu.pattern_matching import find_similar_patterns
 from agu.pattern_forward import evaluate_forward_returns
+from agu.pattern_matching import find_similar_patterns
 from agu.pattern_samples import (
     ChartSample,
     create_chart_sample,
