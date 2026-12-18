@@ -29,7 +29,7 @@ class BacktestOrderInput(BaseModel):
 
 
 class BacktestRunRequest(BaseModel):
-    instrument_ids: list[str] = Field(min_length=1, max_length=5000)
+    instrument_ids: list[str] = Field(min_length=1, max_length=1000)
     start_date: date
     end_date: date
     data_asof: datetime
@@ -39,7 +39,7 @@ class BacktestRunRequest(BaseModel):
     stamp_tax_rate: Decimal = Field(ge=0)
     transfer_fee_rate: Decimal = Field(ge=0)
     slippage_bps: Decimal = Field(ge=0)
-    orders: list[BacktestOrderInput] = Field(min_length=1, max_length=20000)
+    orders: list[BacktestOrderInput] = Field(min_length=1, max_length=10000)
 
 
 class BacktestCoverageResponse(BaseModel):
