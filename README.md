@@ -2,7 +2,7 @@
 
 A local-first research and stock-selection workbench for China's A-share market. The platform is designed for evidence-backed research, reproducible screening and backtesting, and user-controlled learning from chart examples. It is a research tool, not an auto-trading system.
 
-> Status: foundation and first market-overview capabilities are implemented. Schema v13 adds append-only instrument-master and exchange-calendar source versions. Similar-pattern matching now selects immutable bar, instrument, and exchange-calendar snapshots available by the query-time `asof` cutoff. Schema migration does not backfill instrument history; timestamped reference data must be imported after upgrade. This is not yet a survivorship-free universe reconstructed at every historical candidate date. Main-branch CI has passed; this point-in-time snapshot change is undergoing its own CI validation. Target Windows 10 machine validation and licensed provider adapters remain pending.
+> Status: foundation and first market-overview capabilities are implemented. Schema v13 adds append-only instrument-master and exchange-calendar source versions. Similar-pattern matching now selects immutable bar, instrument, and exchange-calendar snapshots available by the query-time `asof` cutoff. Schema migration does not backfill instrument or calendar history; timestamped reference and calendar data must be imported after upgrade. This is not yet a survivorship-free universe reconstructed at every historical candidate date. Main-branch CI has passed; this point-in-time snapshot change is undergoing its own CI validation. Target Windows 10 machine validation and licensed provider adapters remain pending.
 
 ## Product principles
 
