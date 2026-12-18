@@ -171,7 +171,7 @@ def test_backtest_api_runs_versioned_explicit_order_schedule(tmp_path):
     assert payload["metrics"]["filled_order_count"] == 1
     assert payload["trades"][0]["status"] == "filled"
     assert payload["trades"][0]["instrument_id"] == "600000.SH"
-    assert payload["equity_curve"][-1]["equity"] == "10012.99"
+    assert Decimal(payload["equity_curve"][-1]["equity"]) == Decimal("10012.99")
     assert any("dataset cutoff" in item for item in payload["assumptions"])
 
 
