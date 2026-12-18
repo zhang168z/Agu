@@ -29,7 +29,9 @@ from agu.technical_screen import calculate_technical_screen
 
 _CORE_TABLES = (
     "instrument_master",
+    "instrument_master_versions",
     "trade_calendar",
+    "trade_calendar_versions",
     "daily_bars",
     "daily_bar_versions",
     "financial_report_versions",
