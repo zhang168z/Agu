@@ -78,12 +78,19 @@ def test_similar_pattern_scan_matches_shape_and_excludes_overlapping_sample(tmp_
     connection = initialize_database(settings)
     sessions = _weekdays(date(2026, 12, 18), 100)
     sample_date = sessions[70]
+    reference_asof = datetime.now(UTC)
     try:
         import_instruments(
             connection,
             [
-                Instrument("600000.SH", "600000", "SH", "Sample", "stock", "active", datetime.now(UTC)),
-                Instrument("600001.SH", "600001", "SH", "Peer", "stock", "active", datetime.now(UTC)),
+                Instrument(
+                    "600000.SH", "600000", "SH", "Sample", "stock", "active",
+                    reference_asof,
+                ),
+                Instrument(
+                    "600001.SH", "600001", "SH", "Peer", "stock", "active",
+                    reference_asof,
+                ),
             ],
             source="fixture",
             batch_id="instruments",
@@ -142,12 +149,19 @@ def test_similar_pattern_api_requires_sample_metadata_and_returns_matches(tmp_pa
     settings = Settings(tmp_path / "data", "INFO", 1, "512MB", 1, 1)
     connection = initialize_database(settings)
     sessions = _weekdays(date(2026, 12, 18), 80)
+    reference_asof = datetime.now(UTC)
     try:
         import_instruments(
             connection,
             [
-                Instrument("600000.SH", "600000", "SH", "Sample", "stock", "active", datetime.now(UTC)),
-                Instrument("600001.SH", "600001", "SH", "Peer", "stock", "active", datetime.now(UTC)),
+                Instrument(
+                    "600000.SH", "600000", "SH", "Sample", "stock", "active",
+                    reference_asof,
+                ),
+                Instrument(
+                    "600001.SH", "600001", "SH", "Peer", "stock", "active",
+                    reference_asof,
+                ),
             ],
             source="fixture",
             batch_id="instruments",
@@ -203,7 +217,10 @@ def test_similar_pattern_rejects_non_daily_sample_and_invalid_asof(tmp_path: Pat
     try:
         import_instruments(
             connection,
-            [Instrument("600000.SH", "600000", "SH", "Sample", "stock", "active", datetime.now(UTC))],
+            [Instrument(
+                    "600000.SH", "600000", "SH", "Sample", "stock", "active",
+                    reference_asof,
+                )],
             source="fixture",
             batch_id="instruments",
         )
