@@ -84,6 +84,8 @@ class BacktestResult:
 def _max_drawdown_pct(
     snapshots: Sequence[DailyEquitySnapshot],
 ) -> Decimal | None:
+    if any(snapshot.equity is None for snapshot in snapshots):
+        return None
     peak: Decimal | None = None
     max_drawdown = Decimal("0")
     observations = 0
@@ -237,6 +239,7 @@ def run_backtest(
         metrics=metrics,
         assumptions=(
             "Orders are supplied by a strategy and execute at the next open session.",
+            "Signal generation and provider source/ingestion provenance are not validated by this engine; callers must supply point-in-time orders and execution inputs.",
             "Opening fills use configured slippage and daily OHLCV assumptions; queue priority and partial fills are not modelled.",
             "One-word limit sessions, open-at-limit orders, suspensions, missing bars, and unknown limit rules are not assumed filled.",
             "T+1 is enforced from acquisition-date position lots.",
