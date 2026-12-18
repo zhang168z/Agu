@@ -281,7 +281,7 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                     source VARCHAR NOT NULL,
                     source_asof TIMESTAMP NOT NULL,
                     ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    PRIMARY KEY (exchange, board, security_status, effective_from, source, source_asof),
+                    PRIMARY KEY (\n                        exchange, board, security_status, effective_from, source, source_asof\n                    ),
                     CHECK (effective_to IS NULL OR effective_to >= effective_from),
                     CHECK (limit_pct IS NULL OR (limit_pct > 0 AND limit_pct < 1)),
                     CHECK (no_limit_first_sessions >= 0),
