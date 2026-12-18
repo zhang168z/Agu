@@ -162,7 +162,8 @@ def test_schema_v2_database_migrates_to_v10(tmp_path: Path) -> None:
                WHERE table_name IN (
                    'index_daily_bars', 'sector_master', 'sector_membership',
                    'sector_daily_bars', 'price_limit_rules', 'instrument_classifications',
-                   'chart_samples', 'daily_bar_versions', 'financial_report_versions', 'market_review_versions'
+                   'chart_samples', 'daily_bar_versions',
+                   'financial_report_versions', 'market_review_versions'
                )"""
         ).fetchone()[0] == 10
     finally:

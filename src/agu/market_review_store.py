@@ -6,7 +6,6 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Any
 
 
 COMPONENTS = (
@@ -28,7 +27,7 @@ class MarketReviewSnapshot:
     index_id: str
     payload_hash: str
     source_timestamps: dict[str, str | None]
-    report: dict[str, Any]
+    report: dict[str, object]
     created_at: datetime
 
 
@@ -38,7 +37,7 @@ class MarketReviewPersistResult:
     created: bool
 
 
-def _normalize_report(report: dict[str, Any]) -> tuple[Any, ...]:
+def _normalize_report(report: dict[str, object]) -> tuple[Any, ...]:
     if not isinstance(report, dict):
         raise ValueError("report must be a JSON object")
     required = {"trade_date", "asof", "index", "breadth", "activity",
@@ -92,7 +91,7 @@ def _normalize_report(report: dict[str, Any]) -> tuple[Any, ...]:
         sort_keys=True,
         separators=(",", ":"),
     )
-    payload_hash = hashlib.sha256(report_json.encode("utf-8")).hexdigest()
+    payload_hash = hashlib.sha256(report_json.encode()).hexdigest()
     snapshot_id = hashlib.sha256(
         f"{trade_date.isoformat()}|{asof.isoformat()}|{index_id}|{payload_hash}".encode(
             "utf-8"
@@ -112,7 +111,7 @@ def _normalize_report(report: dict[str, Any]) -> tuple[Any, ...]:
 
 def persist_market_review_snapshot(
     connection,
-    report: dict[str, Any],
+    report: dict[str, object],
 ) -> MarketReviewPersistResult:
     """Persist one immutable review payload; identical retries are idempotent."""
     normalized = _normalize_report(report)
