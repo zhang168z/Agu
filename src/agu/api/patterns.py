@@ -187,10 +187,11 @@ def build_patterns_router(settings: Settings) -> APIRouter:
         exists = connection.execute(
             """
             SELECT COUNT(*) FROM information_schema.tables
-            WHERE table_schema='main' AND table_name='chart_samples'
+            WHERE table_schema='main'
+              AND table_name IN ('chart_samples', 'instrument_master_versions')
             """
         ).fetchone()[0]
-        if not exists:
+        if exists != 2:
             connection.close()
             raise HTTPException(
                 status_code=409,
@@ -376,8 +377,24 @@ def build_patterns_router(settings: Settings) -> APIRouter:
                         "and daily timeframe can be matched."
                     ),
                     (
-                        "Uses the current instrument master and latest canonical "
-                        "daily-bar rows; overwritten source revisions cannot be reconstructed."
+                        "Uses immutable instrument and daily-bar source versions that "
+                        "were ingested and available by the requested asof cutoff; "
+                        "ambiguous same-timestamp versions are excluded."
+                    ),
+                    (
+                        "This is a query-time point-in-time snapshot, not a "
+                        "survivorship-free universe reconstructed separately for every "
+                        "historical candidate date. Historical listing/delisting coverage "
+                        "depends on provider reference-data history."
+                    ),
+                    (
+                        "Schema migration does not invent historical instrument snapshots; "
+                        "only timestamped imports populate the new version table. Existing "
+                        "databases need a fresh timestamped reference-data import."
+                    ),
+                    (
+                        "The exchange trading calendar is currently canonical rather "
+                        "than revision-versioned."
                     ),
                     (
                         "Similarity is a normalized OHLCV shape distance, not a "

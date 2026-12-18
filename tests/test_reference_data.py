@@ -33,6 +33,9 @@ def test_reference_imports_are_idempotent_and_version_aware(tmp_path):
         import_instruments(db, [newer], source="fixture", batch_id="i1", batch_size=1)
         import_instruments(db, [older], source="fixture", batch_id="i2", batch_size=1)
         assert db.execute("SELECT name FROM instrument_master").fetchone()[0] == "浦发银行"
+        assert db.execute(
+            "SELECT COUNT(*) FROM instrument_master_versions"
+        ).fetchone()[0] == 2
         import_trading_calendar(
             db,
             [TradingSession("SSE", date(2026, 12, 17), True)],
@@ -88,5 +91,22 @@ def test_cross_chunk_duplicate_reference_key_is_upserted(tmp_path):
         assert db.execute(
             "SELECT is_open FROM trade_calendar"
         ).fetchone()[0] is True
+    finally:
+        db.close()
+
+
+def test_instrument_without_source_timestamp_is_not_added_to_pit_history(tmp_path):
+    db = connection(tmp_path)
+    try:
+        import_instruments(
+            db,
+            [Instrument("600001.SH", "600001", "SH", "Peer", "stock", "active")],
+            source="fixture",
+            batch_id="unversioned-instrument",
+        )
+        assert db.execute("SELECT COUNT(*) FROM instrument_master").fetchone()[0] == 1
+        assert db.execute(
+            "SELECT COUNT(*) FROM instrument_master_versions"
+        ).fetchone()[0] == 0
     finally:
         db.close()

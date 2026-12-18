@@ -128,8 +128,10 @@ def find_similar_patterns(
     """Match a labelled sample against consecutive historical OHLCV windows.
 
     The scan is bounded to the requested exchange sessions and streams one instrument
-    group at a time. The current instrument master and latest canonical daily-bar rows
-    are used; this is not a revision-aware historical backtest universe.
+    group at a time. Daily bars and instrument metadata are selected from immutable
+    source versions available by the requested asof cutoff. This is a point-in-time
+    data snapshot at query time, not a survivorship-free universe reconstructed for
+    each historical candidate date.
     """
     if asof.tzinfo is None:
         raise ValueError("asof must be timezone-aware")
@@ -158,31 +160,74 @@ def find_similar_patterns(
 
     target_rows = connection.execute(
         """
-        SELECT b.instrument_id, i.name, i.exchange, b.trade_date,
-               c.session_rank, b.open, b.high, b.low, b.close, b.volume
-        FROM daily_bars b
-        JOIN instrument_master i ON i.instrument_id = b.instrument_id
-        JOIN (
+        WITH bar_ranked AS (
+            SELECT *,
+                   COUNT(DISTINCT payload_hash) OVER (
+                       PARTITION BY instrument_id, trade_date, source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY instrument_id, trade_date
+                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
+                   ) AS version_rank
+            FROM daily_bar_versions
+            WHERE source_asof <= ? AND ingested_at <= ?
+        ),
+        bar_snapshot AS (
+            SELECT * FROM bar_ranked
+            WHERE version_rank = 1 AND payload_variants = 1
+        ),
+        master_ranked AS (
+            SELECT *,
+                   COUNT(DISTINCT payload_hash) OVER (
+                       PARTITION BY instrument_id, source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY instrument_id
+                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
+                   ) AS version_rank
+            FROM instrument_master_versions
+            WHERE source_asof <= ? AND ingested_at <= ?
+        ),
+        master_snapshot AS (
+            SELECT * FROM master_ranked
+            WHERE version_rank = 1 AND payload_variants = 1
+        ),
+        ranked_sessions AS (
             SELECT exchange, trade_date,
                    ROW_NUMBER() OVER (
                        PARTITION BY exchange ORDER BY trade_date DESC
                    ) AS session_rank
             FROM trade_calendar
             WHERE is_open AND trade_date <= ?
-        ) c ON c.exchange = i.exchange AND c.trade_date = b.trade_date
+        )
+        SELECT b.instrument_id, i.name, i.exchange, b.trade_date,
+               c.session_rank, b.open, b.high, b.low, b.close, b.volume
+        FROM bar_snapshot b
+        JOIN master_snapshot i ON i.instrument_id = b.instrument_id
+        JOIN ranked_sessions c
+          ON c.exchange = i.exchange AND c.trade_date = b.trade_date
         WHERE b.instrument_id = ? AND b.trade_date <= ?
           AND c.session_rank <= ?
-          AND b.source_asof IS NOT NULL AND b.source_asof <= ?
+          AND i.instrument_type = 'stock'
+          AND (i.list_date IS NULL OR i.list_date <= b.trade_date)
+          AND (i.delist_date IS NULL OR i.delist_date >= b.trade_date)
         ORDER BY b.trade_date
         """,
         [
+            cutoff,
+            cutoff,
+            cutoff,
+            cutoff,
             cutoff.date(),
             sample_instrument,
             sample_date,
             lookback_sessions,
-            cutoff,
         ],
     ).fetchall()
+    if not target_rows:
+        raise LookupError(
+            "no versioned daily bars and instrument metadata are available by asof"
+        )
     target_bars = [_to_bar(row) for row in target_rows]
     target_index = next(
         (index for index, bar in enumerate(target_bars) if bar.trade_date == sample_date),
@@ -196,7 +241,39 @@ def find_similar_patterns(
         raise LookupError("sample window contains invalid or missing daily bars")
 
     query = """
-        WITH ranked_sessions AS (
+        WITH bar_ranked AS (
+            SELECT *,
+                   COUNT(DISTINCT payload_hash) OVER (
+                       PARTITION BY instrument_id, trade_date, source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY instrument_id, trade_date
+                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
+                   ) AS version_rank
+            FROM daily_bar_versions
+            WHERE source_asof <= ? AND ingested_at <= ?
+        ),
+        bar_snapshot AS (
+            SELECT * FROM bar_ranked
+            WHERE version_rank = 1 AND payload_variants = 1
+        ),
+        master_ranked AS (
+            SELECT *,
+                   COUNT(DISTINCT payload_hash) OVER (
+                       PARTITION BY instrument_id, source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY instrument_id
+                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
+                   ) AS version_rank
+            FROM instrument_master_versions
+            WHERE source_asof <= ? AND ingested_at <= ?
+        ),
+        master_snapshot AS (
+            SELECT * FROM master_ranked
+            WHERE version_rank = 1 AND payload_variants = 1
+        ),
+        ranked_sessions AS (
             SELECT exchange, trade_date,
                    ROW_NUMBER() OVER (
                        PARTITION BY exchange ORDER BY trade_date DESC
@@ -206,15 +283,27 @@ def find_similar_patterns(
         )
         SELECT b.instrument_id, i.name, i.exchange, b.trade_date,
                c.session_rank, b.open, b.high, b.low, b.close, b.volume
-        FROM daily_bars b
-        JOIN instrument_master i ON i.instrument_id = b.instrument_id
+        FROM bar_snapshot b
+        JOIN master_snapshot i ON i.instrument_id = b.instrument_id
         JOIN ranked_sessions c
           ON c.exchange = i.exchange AND c.trade_date = b.trade_date
         WHERE c.session_rank <= ?
-          AND b.source_asof IS NOT NULL AND b.source_asof <= ?
+          AND i.instrument_type = 'stock'
+          AND (i.list_date IS NULL OR i.list_date <= b.trade_date)
+          AND (i.delist_date IS NULL OR i.delist_date >= b.trade_date)
         ORDER BY b.instrument_id, b.trade_date
     """
-    cursor = connection.execute(query, [cutoff.date(), lookback_sessions, cutoff])
+    cursor = connection.execute(
+        query,
+        [
+            cutoff,
+            cutoff,
+            cutoff,
+            cutoff,
+            cutoff.date(),
+            lookback_sessions,
+        ],
+    )
     scanned = 0
     best: list[PatternMatch] = []
     current_id: str | None = None

@@ -11,7 +11,7 @@ Exit criteria: a clean checkout can install dependencies, start the API, and pas
 ## Gate 1 — Market-data foundation
 - [x] Define versioned instrument master, exchange-calendar, daily-bar, and adjustment-factor contracts.
 - [x] Add bounded, transactional, idempotent imports for instrument, calendar, adjustment-factor, and daily-bar records.
-- [x] Preserve timestamped daily-bar source revisions in an append-only version table; keep unknown-asof rows out of the point-in-time history.
+- [x] Preserve timestamped daily-bar and instrument-master source revisions in append-only version tables; keep unknown-asof rows out of point-in-time history.
 - [x] Add source-specific as-of daily-bar reads that exclude conflicting latest source timestamps instead of guessing.
 - [x] Add append-only financial-report versions with announcement/provider-availability cutoffs and conflict-aware as-of reads.
 - [x] Add provider-scoped durable checkpoints and point-in-time source snapshot protection for instrument/adjustment data.
@@ -43,7 +43,7 @@ Breadth uses only bars with a non-null source timestamp available at the request
 ## Gate 3 — Screening and research
 - [x] Add bounded technical indicators (5/20-session returns, SMA20/60, RSI14, relative volume20, ATR14).
 - [x] Add explainable rule-based ranking, history-completeness gates, and a read-only technical screening API.
-- [ ] Add a historical point-in-time universe and immutable source-version snapshots before using screens for backtests.
+- [ ] Reconstruct a separate survivorship-free historical universe at each candidate/decision date; query-time version snapshots alone are not sufficient for backtests.
 - [x] Add point-in-time TTM revenue/profit/cash-flow and core balance-sheet ratio snapshot.
 - [ ] Add fundamentals quality, valuation multiples, peer normalization, and volume/price pattern filters.
 - [ ] Candidate dossier with evidence links and freshness.
@@ -58,8 +58,8 @@ Breadth uses only bars with a non-null source timestamp available at the request
 ## Gate 5 — Personal chart library
 - [x] Local chart image upload, metadata, preferred/rejected/neutral feedback, and private local retrieval.
 - [x] Normalized OHLCV signatures and bounded nearest-neighbor retrieval for linked daily chart samples.
-- [ ] Forward-return windows (5/10/20/60 sessions) with point-in-time data lineage.
-- [ ] Sample-size, selection-bias, and regime breakdown reporting.
+- [x] Descriptive 5/10/20/60-session close-to-close forward-return summaries for retrieved matches, with explicit non-executable and data-lineage caveats.
+- [ ] Sample-size, overlapping-window dependence, selection-bias, and market-regime breakdown reporting.
 - [ ] Explicit user consent before any image or personal context leaves the device.
 
 ## Gate 6 — Research agents and scheduled workflows

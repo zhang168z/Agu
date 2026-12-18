@@ -10,7 +10,7 @@ import duckdb
 
 from agu.config import Settings
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 
 class InsufficientDiskSpaceError(RuntimeError):
@@ -49,7 +49,7 @@ def open_database(
     if read_only:
         if not target.is_file():
             raise FileNotFoundError(f"Database does not exist: {target}")
-        return duckdb.connect(
+        connection = duckdb.connect(
             str(target),
             read_only=True,
             config={
@@ -57,6 +57,8 @@ def open_database(
                 "threads": str(settings.duckdb_threads),
             },
         )
+        connection.execute("SET TimeZone = 'UTC'")
+        return connection
 
     minimum_free = settings.min_free_disk_gb * 1024**3
     free_bytes = _check_disk_reserve(target.parent, minimum_free)
@@ -77,6 +79,7 @@ def open_database(
             "temp_directory": str(temp_dir),
         },
     )
+    connection.execute("SET TimeZone = 'UTC'")
     connection.execute(f"SET max_temp_directory_size = '{temp_budget_mb}MB'")
     return connection
 
@@ -467,6 +470,34 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
             )
             connection.execute(
                 "INSERT INTO agu_schema_migrations (version) VALUES (11)"
+            )
+
+        if current_version < 12:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS instrument_master_versions (
+                    instrument_id VARCHAR NOT NULL,
+                    symbol VARCHAR NOT NULL,
+                    exchange VARCHAR NOT NULL,
+                    name VARCHAR NOT NULL,
+                    instrument_type VARCHAR NOT NULL,
+                    list_date DATE,
+                    delist_date DATE,
+                    status VARCHAR NOT NULL,
+                    source VARCHAR NOT NULL,
+                    source_asof TIMESTAMP NOT NULL,
+                    payload_hash VARCHAR NOT NULL,
+                    ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (
+                        instrument_id, source, source_asof, payload_hash
+                    ),
+                    CHECK (length(payload_hash) = 64),
+                    CHECK (delist_date IS NULL OR list_date IS NULL OR delist_date >= list_date)
+                )
+                """
+            )
+            connection.execute(
+                "INSERT INTO agu_schema_migrations (version) VALUES (12)"
             )
         connection.execute("COMMIT")
     except Exception:
