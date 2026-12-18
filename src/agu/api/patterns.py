@@ -443,6 +443,12 @@ def build_patterns_router(settings: Settings) -> APIRouter:
                         "Forward outcomes are descriptive close-to-close statistics, "
                         "not executable backtest returns."
                     ),
+                    (
+                        "Overlap-controlled summaries keep the highest-similarity "
+                        "non-overlapping windows per instrument. Regime breakdowns use "
+                        "persisted same-event-date market reviews; pass regime_index_id "
+                        "when multiple benchmark indices are stored."
+                    ),
                 ],
                 forward_evaluation=ForwardEvaluationResponse(
                     horizons=list(forward.horizons),
