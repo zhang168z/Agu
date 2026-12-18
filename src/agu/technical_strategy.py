@@ -39,6 +39,7 @@ _DEFAULT_EXCLUDED_RISK_FLAGS = (
 class TechnicalMomentumConfig:
     max_positions: int = 10
     allocation_fraction: Decimal = Decimal("0.10")
+    cash_buffer_fraction: Decimal = Decimal("0.05")
     minimum_score: int = 4
     signal_frequency_sessions: int = 5
     lookback_sessions: int = 120
@@ -52,6 +53,8 @@ class TechnicalMomentumConfig:
             raise ValueError("max_positions must be between 1 and 50")
         if not Decimal("0") < self.allocation_fraction <= Decimal("1"):
             raise ValueError("allocation_fraction must be greater than 0 and at most 1")
+        if not Decimal("0") <= self.cash_buffer_fraction < Decimal("0.5"):
+            raise ValueError("cash_buffer_fraction must be between 0 and 0.5")
         if self.allocation_fraction * self.max_positions > Decimal("1"):
             raise ValueError("max_positions times allocation_fraction cannot exceed 1")
         if not -5 <= self.minimum_score <= 10:
@@ -153,7 +156,13 @@ def load_a_share_sessions(
         WHERE version_rank = 1
         ORDER BY exchange, trade_date
         """,
-        [*normalized_exchanges, start_date, end_date, cutoff, cutoff],
+        [
+            *normalized_exchanges,
+            start_date - timedelta(days=30),
+            end_date,
+            cutoff,
+            cutoff,
+        ],
     ).fetchall()
 
     by_exchange: dict[str, list[tuple]] = {
@@ -167,7 +176,9 @@ def load_a_share_sessions(
         by_exchange[row[0]].append(row)
 
     session_sets = {
-        exchange: tuple(row[1] for row in values if row[2])
+        exchange: tuple(
+            row[1] for row in values if row[2] and row[1] >= start_date
+        )
         for exchange, values in by_exchange.items()
     }
     if any(not sessions for sessions in session_sets.values()):
@@ -251,7 +262,11 @@ def generate_technical_order_schedule(
     if initial_cash <= 0:
         raise ValueError("initial_cash must be positive")
 
-    budget = initial_cash * config.allocation_fraction
+    budget = (
+        initial_cash
+        * config.allocation_fraction
+        * (Decimal("1") - config.cash_buffer_fraction)
+    )
     selected_ids: set[str] = set()
     orders: list[BacktestOrder] = []
     decisions: list[TechnicalSignalDecision] = []
