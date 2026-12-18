@@ -264,6 +264,17 @@ def load_execution_market_data(
     if len(session_sets) != 1:
         raise LookupError("selected exchanges do not share the same open-session dates")
     sessions = next(iter(session_sets))
+    for exchange in exchanges:
+        open_rows = [
+            row
+            for row in calendar_rows
+            if row[0] == exchange and row[2] and int(row[4]) == 1
+        ]
+        for previous, current in zip(open_rows, open_rows[1:], strict=False):
+            if current[3] != previous[1]:
+                raise LookupError(
+                    f"calendar continuity gap for {exchange} before {current[1]}"
+                )
 
     needed_dates = set(sessions)
     for exchange in exchanges:
