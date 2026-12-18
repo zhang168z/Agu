@@ -2,9 +2,11 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
+from agu.backtest import BacktestConfig, run_backtest
 from agu.backtest_data import load_execution_market_data
 from agu.config import Settings
 from agu.ingestion import DailyBar, ingest_daily_bars
+from agu.execution import ExecutionCostConfig
 from agu.price_limits import LimitState, PriceLimitRule, persist_price_limit_rules
 from agu.reference_data import (
     Instrument,
@@ -202,6 +204,28 @@ def test_execution_data_uses_versioned_bars_rules_and_previous_close(tmp_path):
         assert second.upper_limit == Decimal("12.10")
         assert second.lower_limit == Decimal("9.90")
         assert result.limitations
+
+        backtest = run_backtest(
+            [],
+            sessions=result.sessions,
+            bars_by_date=result.bars_by_date,
+            config=BacktestConfig(
+                initial_cash=Decimal("10000"),
+                execution_costs=ExecutionCostConfig(
+                    commission_rate=Decimal("0.0003"),
+                    minimum_commission=Decimal("5"),
+                    stamp_tax_rate=Decimal("0.0005"),
+                    transfer_fee_rate=Decimal("0.00001"),
+                    slippage_bps=Decimal("10"),
+                ),
+            ),
+            input_limitations=result.limitations,
+        )
+        assert len(backtest.equity_curve) == 2
+        assert all(
+            limitation in backtest.assumptions
+            for limitation in result.limitations
+        )
     finally:
         connection.close()
 
