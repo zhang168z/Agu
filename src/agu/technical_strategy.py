@@ -497,6 +497,11 @@ def run_technical_momentum_backtest(
     instrument_ids = sorted(
         {item.order.instrument_id for item in schedule.orders}
     )
+    if len(instrument_ids) > MAX_EXECUTION_INSTRUMENTS:
+        raise ValueError(
+            "technical momentum backtests are limited to "
+            f"{MAX_EXECUTION_INSTRUMENTS} unique instruments per run"
+        )
     execution_data = load_execution_market_data(
         connection,
         instrument_ids,
