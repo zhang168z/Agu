@@ -91,6 +91,9 @@ def test_cross_chunk_duplicate_reference_key_is_upserted(tmp_path):
         assert db.execute(
             "SELECT is_open FROM trade_calendar"
         ).fetchone()[0] is True
+        assert db.execute(
+            "SELECT COUNT(*) FROM trade_calendar_versions"
+        ).fetchone()[0] == 0
     finally:
         db.close()
 
@@ -108,5 +111,55 @@ def test_instrument_without_source_timestamp_is_not_added_to_pit_history(tmp_pat
         assert db.execute(
             "SELECT COUNT(*) FROM instrument_master_versions"
         ).fetchone()[0] == 0
+    finally:
+        db.close()
+
+
+def test_trading_calendar_versions_are_immutable_and_stale_updates_do_not_overwrite(
+    tmp_path,
+):
+    db = connection(tmp_path)
+    trade_date = date(2026, 12, 18)
+    older = TradingSession(
+        "SSE", trade_date, True, None,
+        datetime(2026, 12, 17, 8, tzinfo=UTC),
+    )
+    newer = TradingSession(
+        "SSE", trade_date, False, None,
+        datetime(2026, 12, 18, 8, tzinfo=UTC),
+    )
+    try:
+        import_trading_calendar(
+            db, [older], source="exchange", batch_id="calendar-old"
+        )
+        import_trading_calendar(
+            db, [newer], source="exchange", batch_id="calendar-new"
+        )
+        import_trading_calendar(
+            db, [older], source="exchange", batch_id="calendar-stale"
+        )
+        assert db.execute(
+            "SELECT is_open FROM trade_calendar WHERE exchange='SSE'"
+        ).fetchone()[0] is False
+        assert db.execute(
+            "SELECT COUNT(*) FROM trade_calendar_versions"
+        ).fetchone()[0] == 2
+    finally:
+        db.close()
+
+
+def test_naive_trading_calendar_source_timestamp_is_rejected(tmp_path):
+    db = connection(tmp_path)
+    try:
+        with pytest.raises(ValueError, match="timezone-aware"):
+            import_trading_calendar(
+                db,
+                [TradingSession(
+                    "SSE", date(2026, 12, 18), True, None,
+                    datetime(2026, 12, 17, 8),
+                )],
+                source="fixture",
+                batch_id="calendar-naive",
+            )
     finally:
         db.close()
