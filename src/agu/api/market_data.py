@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from agu.config import Settings
 from agu.daily_bar_history import query_daily_bars_asof
 from agu.financial_reports import query_financial_reports_asof
+from agu.fundamental_analysis import build_fundamental_snapshot
 from agu.index_regime import calculate_index_regime
 from agu.market_activity import calculate_turnover_expansion
 from agu.market_breadth import calculate_market_breadth
@@ -88,6 +89,31 @@ class FinancialReportHistoryResponse(BaseModel):
     ambiguous_keys: int
     history_basis: str
     items: list[FinancialReportItem]
+
+
+class FundamentalSnapshotResponse(BaseModel):
+    instrument_id: str
+    source: str
+    asof: datetime
+    report_count: int
+    ambiguous_keys: int
+    latest_income_period: date | None
+    report_age_days: int | None
+    data_quality: str
+    revenue_ttm: Decimal | None
+    revenue_yoy_pct: Decimal | None
+    parent_net_profit_ttm: Decimal | None
+    parent_net_profit_yoy_pct: Decimal | None
+    operating_cash_flow_ttm: Decimal | None
+    cashflow_to_profit_ratio: Decimal | None
+    total_assets: Decimal | None
+    total_liabilities: Decimal | None
+    parent_equity: Decimal | None
+    debt_to_asset_pct: Decimal | None
+    roe_pct: Decimal | None
+    gross_margin_pct: Decimal | None
+    net_margin_pct: Decimal | None
+    warnings: list[str]
 
 
 class SectorRotationItem(BaseModel):
@@ -558,6 +584,95 @@ def build_market_data_router(settings: Settings) -> APIRouter:
             connection.close()
 
 
+
+
+    @router.get(
+        "/fundamentals/analysis/asof",
+        response_model=FundamentalSnapshotResponse,
+    )
+    def fundamental_analysis_asof(
+        source: str,
+        instrument_id: str,
+        asof: datetime,
+    ) -> FundamentalSnapshotResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        if not instrument_id.strip():
+            raise HTTPException(
+                status_code=422,
+                detail="instrument_id cannot be empty",
+            )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            ) from exc
+        try:
+            has_reports = connection.execute(
+                """
+                SELECT COUNT(*) FROM information_schema.tables
+                WHERE table_schema='main' AND table_name='financial_report_versions'
+                """
+            ).fetchone()[0]
+            if not has_reports:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Financial report history is unavailable. Initialize schema version 9.",
+                )
+            try:
+                history = query_financial_reports_asof(
+                    connection,
+                    source=source,
+                    asof=asof,
+                    instrument_id=instrument_id,
+                    limit=2_000,
+                )
+                result = build_fundamental_snapshot(
+                    list(history.items),
+                    instrument_id=instrument_id,
+                    source=source,
+                    asof=asof,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            return FundamentalSnapshotResponse(
+                instrument_id=result.instrument_id,
+                source=result.source,
+                asof=result.asof,
+                report_count=result.report_count,
+                ambiguous_keys=history.ambiguous_keys,
+                latest_income_period=result.latest_income_period,
+                report_age_days=result.report_age_days,
+                data_quality=result.data_quality,
+                revenue_ttm=result.revenue_ttm,
+                revenue_yoy_pct=result.revenue_yoy_pct,
+                parent_net_profit_ttm=result.parent_net_profit_ttm,
+                parent_net_profit_yoy_pct=result.parent_net_profit_yoy_pct,
+                operating_cash_flow_ttm=result.operating_cash_flow_ttm,
+                cashflow_to_profit_ratio=result.cashflow_to_profit_ratio,
+                total_assets=result.total_assets,
+                total_liabilities=result.total_liabilities,
+                parent_equity=result.parent_equity,
+                debt_to_asset_pct=result.debt_to_asset_pct,
+                roe_pct=result.roe_pct,
+                gross_margin_pct=result.gross_margin_pct,
+                net_margin_pct=result.net_margin_pct,
+                warnings=(
+                    list(result.warnings)
+                    + (
+                        ["ambiguous_latest_financial_versions_excluded"]
+                        if history.ambiguous_keys
+                        else []
+                    )
+                ),
+            )
+        finally:
+            connection.close()
 
     @router.get(
         "/fundamentals/reports/asof",
