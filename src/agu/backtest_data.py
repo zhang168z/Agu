@@ -144,6 +144,10 @@ def load_execution_market_data(
     normalized_ids = tuple(dict.fromkeys(instrument_ids))
     if not normalized_ids or any(not item.strip() for item in normalized_ids):
         raise ValueError("instrument_ids must contain non-empty identifiers")
+    if len(normalized_ids) > MAX_EXECUTION_INSTRUMENTS:
+        raise ValueError(
+            f"execution data is limited to {MAX_EXECUTION_INSTRUMENTS} instruments per run"
+        )
     cutoff = asof.astimezone(UTC).replace(tzinfo=None)
 
     master_rows = connection.execute(
@@ -263,6 +267,10 @@ def load_execution_market_data(
     if len(session_sets) != 1:
         raise LookupError("selected exchanges do not share the same open-session dates")
     sessions = next(iter(session_sets))
+    if len(sessions) > MAX_EXECUTION_SESSIONS:
+        raise ValueError(
+            f"execution data is limited to {MAX_EXECUTION_SESSIONS} sessions per run"
+        )
     for exchange in exchanges:
         open_rows = [
             row
