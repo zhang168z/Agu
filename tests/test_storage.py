@@ -155,8 +155,10 @@ def test_schema_v2_database_migrates_to_v5(tmp_path: Path) -> None:
         ).fetchone()[0] == 5
         assert connection.execute(
             """SELECT COUNT(*) FROM information_schema.tables
-               WHERE table_name IN ('index_daily_bars', 'sector_master',
-                                    'sector_membership', 'sector_daily_bars', 'price_limit_rules')"""
+               WHERE table_name IN (
+                   'index_daily_bars', 'sector_master', 'sector_membership',
+                   'sector_daily_bars', 'price_limit_rules'
+               )"""
         ).fetchone()[0] == 5
     finally:
         connection.close()
