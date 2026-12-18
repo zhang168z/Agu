@@ -90,9 +90,7 @@ def _select_master_version(
         return None, False
     latest_key = max((row[4], row[5]) for row in eligible)
     latest = [row for row in eligible if (row[4], row[5]) == latest_key]
-    if any(int(row[7]) != 1 for row in latest) or len(
-        {row[6] for row in latest}
-    ) != 1:
+    if len({row[6] for row in latest}) != 1:
         return None, True
     return sorted(latest, key=lambda row: row[6])[0], False
 
@@ -156,10 +154,7 @@ def load_execution_market_data(
                delist_date,
                source_asof,
                ingested_at,
-               payload_hash,
-               COUNT(DISTINCT payload_hash) OVER (
-                   PARTITION BY instrument_id, source_asof
-               ) AS payload_variants
+               payload_hash
         FROM instrument_master_versions
         WHERE instrument_id IN (SELECT UNNEST(?))
           AND instrument_type = 'stock'
