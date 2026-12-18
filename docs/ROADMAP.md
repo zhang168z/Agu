@@ -25,8 +25,10 @@ Gate 1 automated exit criteria are met on CI; provider licensing review and targ
 - [x] Add point-in-time turnover activity with explicit coverage ratio.
 - [x] Add effective-dated sector membership, sector daily bars, and point-in-time 5/20-session sector rotation ranking.
 - [x] Define point-in-time price-limit rule contracts, immutable rule-version storage, daily-OHLC limit states, and session-based limit-up streak calculation.
-- [ ] Add licensed exchange rule ingestion and point-in-time security board/status/listing-age reference data.
-- [ ] Add market-wide limit-up/down, activity beyond turnover, and breadth coverage metrics.
+- [x] Add immutable point-in-time instrument board/status/listing-date classification imports and market-wide daily limit summary API.
+- [ ] Add licensed exchange rule ingestion and validate historical security classification coverage.
+- [x] Add daily market-wide limit-up/down, one-word board, touch-but-unsealed counts, and explicit known/unknown coverage.
+- [ ] Add first-board promotion, board-height ladder, and daily sentiment-cycle metrics.
 - [ ] Add market regime and daily review with source timestamps.
 
 Breadth uses only bars with a non-null source timestamp available at the requested cutoff. The observed count is not a full historical-universe coverage denominator: suspended instruments and missing historical membership are not inferred.

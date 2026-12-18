@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from agu.config import Settings
 from agu.index_regime import calculate_index_regime
 from agu.market_breadth import calculate_market_breadth
+from agu.market_limit_analysis import calculate_market_limit_report
 from agu.storage import open_database
 
 _CORE_TABLES = (
@@ -18,6 +19,7 @@ _CORE_TABLES = (
     "trade_calendar",
     "daily_bars",
     "adjustment_factors",
+    "instrument_classifications",
     "data_batches",
 )
 
@@ -106,6 +108,21 @@ class MarketActivityResponse(BaseModel):
     turnover_coverage_count: int
     turnover_coverage_pct: float | None
     total_turnover: Decimal | None
+
+
+class MarketLimitSummaryResponse(BaseModel):
+    trade_date: date
+    asof: datetime
+    observed_count: int
+    classified_count: int
+    unknown_count: int
+    limit_up_count: int
+    one_word_limit_up_count: int
+    touched_up_unsealed_count: int
+    limit_down_count: int
+    one_word_limit_down_count: int
+    touched_down_unsealed_count: int
+    coverage_pct: float | None
 
 
 class MarketBreadthResponse(BaseModel):
@@ -357,6 +374,46 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 turnover_coverage_count=coverage,
                 turnover_coverage_pct=(coverage / observed * 100) if observed else None,
                 total_turnover=total,
+            )
+        finally:
+            connection.close()
+
+
+    @router.get("/limits/summary", response_model=MarketLimitSummaryResponse)
+    def market_limit_summary(
+        trade_date: date,
+        asof: datetime,
+    ) -> MarketLimitSummaryResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            ) from exc
+        try:
+            report = calculate_market_limit_report(connection, trade_date, asof=asof)
+            summary = report.summary
+            return MarketLimitSummaryResponse(
+                trade_date=report.trade_date,
+                asof=report.asof,
+                observed_count=report.observed_count,
+                classified_count=report.classified_count,
+                unknown_count=summary.unknown_count,
+                limit_up_count=summary.limit_up_count,
+                one_word_limit_up_count=summary.one_word_limit_up_count,
+                touched_up_unsealed_count=summary.touched_up_unsealed_count,
+                limit_down_count=summary.limit_down_count,
+                one_word_limit_down_count=summary.one_word_limit_down_count,
+                touched_down_unsealed_count=summary.touched_down_unsealed_count,
+                coverage_pct=(
+                    None if summary.coverage_pct is None else float(summary.coverage_pct)
+                ),
             )
         finally:
             connection.close()

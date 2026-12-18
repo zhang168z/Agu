@@ -25,6 +25,18 @@ class Instrument:
 
 
 @dataclass(frozen=True, slots=True)
+class InstrumentClassification:
+    instrument_id: str
+    exchange: str
+    board: str
+    security_status: str
+    effective_from: date
+    source_asof: datetime
+    listing_date: date | None = None
+    effective_to: date | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class TradingSession:
     exchange: str
     trade_date: date
@@ -99,6 +111,7 @@ def _import_batch[T](
     batch_size: int,
     normalize: Callable[[T], tuple[object, ...]],
     sql: str,
+    key_builder: Callable[[tuple[object, ...]], tuple[object, ...]] | None = None,
 ) -> ReferenceImportResult:
     source, batch_id = source.strip(), batch_id.strip()
     if not source or not batch_id:
@@ -124,7 +137,10 @@ def _import_batch[T](
         chunk: dict[tuple[object, ...], tuple[object, ...]] = {}
         for item in rows:
             values = normalize(item)
-            key = (values[0],) if dataset == "instrument_master" else tuple(values[:2])
+            if key_builder:
+                key = key_builder(values)
+            else:
+                key = (values[0],) if dataset == "instrument_master" else tuple(values[:2])
             chunk[key] = values
             if len(chunk) >= batch_size:
                 connection.executemany(
@@ -271,3 +287,59 @@ def import_adjustment_factors(connection, rows, *, source, batch_id, batch_size=
         normalize=_adjustment_values,
         sql=sql,
     )
+
+
+def _classification_values(row: InstrumentClassification) -> tuple[object, ...]:
+    required = (
+        row.instrument_id,
+        row.exchange,
+        row.board,
+        row.security_status,
+    )
+    if any(not value.strip() for value in required):
+        raise ValueError("classification fields cannot be empty")
+    if row.effective_to is not None and row.effective_to < row.effective_from:
+        raise ValueError("effective_to cannot precede effective_from")
+    if row.listing_date is not None and row.listing_date > row.effective_from:
+        raise ValueError("listing_date cannot be after effective_from")
+    if row.source_asof is None or row.source_asof.tzinfo is None:
+        raise ValueError("classification source_asof must be timezone-aware")
+    return (
+        row.instrument_id.strip(),
+        row.exchange.strip(),
+        row.board.strip().upper(),
+        row.security_status.strip().upper(),
+        row.listing_date,
+        row.effective_from,
+        row.effective_to,
+        _timestamp(row.source_asof),
+    )
+
+
+def import_instrument_classifications(
+    connection,
+    rows,
+    *,
+    source,
+    batch_id,
+    batch_size=5_000,
+):
+    sql = """
+        INSERT INTO instrument_classifications
+        (instrument_id, exchange, board, security_status, listing_date,
+         effective_from, effective_to, source_asof, source)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT DO NOTHING
+    """
+    return _import_batch(
+        connection,
+        rows,
+        source=source,
+        batch_id=batch_id,
+        dataset="instrument_classifications",
+        batch_size=batch_size,
+        normalize=_classification_values,
+        sql=sql,
+        key_builder=lambda values: (values[0], values[5], values[7]),
+    )
+

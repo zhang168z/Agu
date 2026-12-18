@@ -8,8 +8,11 @@ timestamp, source identifier, tick size, and initial no-limit listing sessions.
 Historical changes are separate effective-dated records. Select only rules published
 by the simulated decision timestamp.
 
-Missing board/status, listing-session age, previous close, rule coverage, or source
-timestamp yields UNKNOWN, never a guessed classification. Current security status
+Security board/status/listing-date snapshots are stored in the append-only
+`instrument_classifications` table with effective dates and source availability timestamps.
+The market-limit summary API joins only classifications and rules available at its requested
+`asof` cutoff. Missing board/status, listing-session age, previous close, rule coverage,
+or source timestamp yields UNKNOWN, never a guessed classification. Current security status
 must not be applied retroactively.
 
 ## What daily OHLC can establish

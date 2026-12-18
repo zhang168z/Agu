@@ -34,6 +34,7 @@ FastAPI application
 Initial logical entities:
 
 - instruments and listing/delisting status
+- append-only point-in-time instrument board/status/listing-date classifications
 - exchange trading calendar
 - daily bars and adjustment factors
 - index daily bars with source snapshot timestamps and bounded import batches
