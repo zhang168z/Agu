@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, timezone
 
+from agu.instrument_status import classify_instrument_status
+
 
 @dataclass(frozen=True, slots=True)
 class UniverseMember:
@@ -222,17 +224,11 @@ def resolve_point_in_time_universe(
             if int(master_variants) != 1:
                 ambiguous_master_count += 1
                 continue
-            normalized_status = str(status).strip().casefold()
-            if normalized_status in {"delisted", "退市", "已退市"}:
+            status_exclusion = classify_instrument_status(status)
+            if status_exclusion == "delisted":
                 delisted_count += 1
                 continue
-            if normalized_status in {
-                "inactive",
-                "terminated",
-                "terminated_listing",
-                "终止上市",
-                "已终止上市",
-            }:
+            if status_exclusion == "inactive":
                 inactive_status_count += 1
                 continue
             if delist_date is not None and delist_date < trade_date:
