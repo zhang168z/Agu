@@ -166,3 +166,53 @@ def test_fixed_parameter_runner_chains_disjoint_oos_returns(monkeypatch):
     ) * Decimal("100")
     assert result.stitched_max_drawdown_pct == Decimal("0")
     assert "does not train" in " ".join(result.assumptions)
+
+
+def test_stitched_drawdown_includes_initial_oos_baseline(monkeypatch):
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    import agu.technical_strategy as technical_strategy
+    from agu.backtest import DailyEquitySnapshot
+    from agu.walk_forward import run_technical_momentum_walk_forward
+
+    sessions = _sessions(5)
+
+    def fake_load_sessions(*args, **kwargs):
+        return sessions
+
+    def fake_run(connection, **kwargs):
+        values = [Decimal("10000"), Decimal("10000"), Decimal("10000"),
+                  Decimal("9000"), Decimal("9900")]
+        curve = tuple(
+            DailyEquitySnapshot(
+                trade_date=session,
+                cash=Decimal("10000"),
+                market_value=Decimal("0"),
+                equity=values[index],
+                stale_position_count=0,
+                unpriced_position_count=0,
+            )
+            for index, session in enumerate(sessions)
+        )
+        return SimpleNamespace(
+            result=SimpleNamespace(equity_curve=curve),
+            execution_data=SimpleNamespace(sessions=sessions),
+            signal_schedule=SimpleNamespace(audits=(), entry_candidates=()),
+        )
+
+    monkeypatch.setattr(technical_strategy, "load_a_share_sessions", fake_load_sessions)
+    monkeypatch.setattr(technical_strategy, "run_technical_momentum_backtest", fake_run)
+    result = run_technical_momentum_walk_forward(
+        object(),
+        start_date=sessions[0],
+        end_date=sessions[-1],
+        data_asof=None,
+        backtest_config=object(),
+        strategy_config=SimpleNamespace(exchanges=("SH",), lookback_sessions=3),
+        train_sessions=3,
+        test_sessions=2,
+    )
+
+    assert result.stitched_total_return_pct == Decimal("-1.00")
+    assert result.stitched_max_drawdown_pct == Decimal("10.0")
