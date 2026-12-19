@@ -435,7 +435,7 @@ def test_strategy_backtest_connects_signals_to_realized_execution_data(monkeypat
         backtest_config=backtest_config,
         strategy_config=TechnicalMomentumConfig(exchanges=("SH",)),
     )
-    assert result.strategy_name == "technical_momentum_buy_and_hold_baseline"
+    assert result.strategy_name == "technical_momentum_with_risk_exits"
     assert result.result.metrics.order_count == 1
     assert result.result.metrics.filled_order_count == 1
     assert result.result.trades[0].result.fill_price == Decimal("10.00")
@@ -645,7 +645,7 @@ def test_technical_strategy_uses_event_time_versions_and_executes_next_session(t
         ].limit_state == LimitState.NORMAL
         assert result.result.trades[0].result.status.value == "filled"
         assert any(
-            "buys each selected instrument once" in limitation
+            "Entry candidates are selected at most once" in limitation
             for limitation in result.result.assumptions
         )
     finally:
