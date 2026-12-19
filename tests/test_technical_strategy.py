@@ -780,3 +780,64 @@ def test_strategy_config_validates_risk_exit_parameters():
         TechnicalMomentumConfig(stop_loss_fraction=Decimal("1"))
     with pytest.raises(ValueError, match="max_holding_sessions"):
         TechnicalMomentumConfig(max_holding_sessions=251)
+
+
+
+def test_exit_callback_schedules_next_session_close_below_moving_average():
+    from agu.backtest import BacktestSessionState
+    from agu.execution import PositionLot
+    from agu.technical_strategy import _build_exit_callback
+
+    sessions = tuple(
+        date(2026, 1, 5) + timedelta(days=index) for index in range(21)
+    )
+    instrument_id = "600000.SH"
+    bars_by_date = {}
+    for index, session in enumerate(sessions[:20]):
+        close = Decimal("9") if index == 19 else Decimal("10")
+        bar = DailyExecutionBar(
+            instrument_id=instrument_id,
+            trade_date=session,
+            open_price=close,
+            high=Decimal("10"),
+            low=Decimal("8.9"),
+            close=close,
+            volume=100_000,
+            tick_size=Decimal("0.01"),
+            limit_state=LimitState.NO_LIMIT,
+        )
+        bars_by_date[session] = {instrument_id: bar}
+
+    callback = _build_exit_callback(
+        sessions,
+        TechnicalMomentumConfig(
+            stop_loss_fraction=Decimal("0.5"),
+            trailing_stop_fraction=Decimal("0.5"),
+            max_holding_sessions=250,
+            trend_exit_sessions=20,
+        ),
+        bars_by_date,
+    )
+    state = BacktestSessionState(
+        trade_date=sessions[19],
+        next_session=sessions[20],
+        cash=Decimal("0"),
+        positions=(
+            PositionLot(instrument_id, sessions[0], 100, Decimal("10")),
+        ),
+        marks={instrument_id: Decimal("9")},
+        bars=bars_by_date[sessions[19]],
+        session_trades=(),
+    )
+
+    orders = callback(state)
+
+    assert len(orders) == 1
+    assert orders[0].side == OrderSide.SELL
+    assert orders[0].trade_date == sessions[20]
+    assert orders[0].quantity == 100
+
+
+def test_strategy_config_validates_trend_exit_window():
+    with pytest.raises(ValueError, match="trend_exit_sessions"):
+        TechnicalMomentumConfig(trend_exit_sessions=4)
