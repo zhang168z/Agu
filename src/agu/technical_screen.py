@@ -50,6 +50,7 @@ def _universe_warnings(universe) -> tuple[str, ...]:
     checks = (
         ("ambiguous_master_records_excluded", universe.ambiguous_master_count),
         ("delisted_before_trade_date_excluded", universe.delisted_count),
+        ("inactive_master_status_excluded", universe.inactive_status_count),
         ("not_yet_listed_excluded", universe.not_yet_listed_count),
         ("unknown_listing_date_excluded", universe.unknown_listing_date_count),
         ("listing_date_conflicts_excluded", universe.listing_date_conflict_count),
