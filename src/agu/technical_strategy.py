@@ -1,9 +1,9 @@
-"""Point-in-time technical momentum signals connected to the event-driven backtest.
+"""Point-in-time technical momentum entries with next-session risk exits.
 
-Signals are computed separately at each decision cutoff before the next session
-opens. The initial baseline buys each selected instrument once and holds it to
-the end of the test window; it does not claim to be a complete exit/rebalance
-strategy.
+Entry screens use event-date information available before the next open. Fixed
+stop-loss, trailing-stop, and maximum-holding rules are evaluated after each
+close and submitted for the following session. Dynamic re-entry and portfolio
+rebalancing are not yet implemented.
 """
 from __future__ import annotations  # noqa: I001
 
@@ -293,11 +293,12 @@ def generate_technical_order_schedule(
     initial_cash: Decimal,
     config: TechnicalMomentumConfig = TechnicalMomentumConfig(),
 ) -> TechnicalSignalSchedule:
-    """Generate event-date technical signals and next-session buy orders.
+    """Generate bounded event-date entry signals and next-session buy orders.
 
     The screen is rerun only at the configured session frequency. Every screen
     uses a 09:00 Asia/Shanghai decision cutoff on its next execution session.
-    Each instrument is entered at most once; there are no exits or rebalances.
+    Each instrument is selected at most once; exits are handled by the backtest
+    close callback, while dynamic re-entry and rebalancing remain out of scope.
     """
     ordered_sessions = tuple(sessions)
     if len(ordered_sessions) < 2:
@@ -451,8 +452,8 @@ def generate_technical_order_schedule(
                 "using a 09:00 Asia/Shanghai cutoff before the next session open."
             ),
             (
-                "This baseline buys each selected instrument once and holds it to the "
-                "end of the backtest; it does not implement exits or rebalancing."
+                "Entry candidates are selected at most once; dynamic replacement "
+                "entries and portfolio rebalancing are not implemented."
             ),
             (
                 "Position size is fixed from the signal-date close; next-open gaps can "
@@ -548,7 +549,7 @@ def run_technical_momentum_backtest(
     backtest_config: BacktestConfig,
     strategy_config: TechnicalMomentumConfig = TechnicalMomentumConfig(),
 ) -> TechnicalStrategyBacktest:
-    """Run the technical momentum baseline with event-date signals and realized fills."""
+    """Run point-in-time momentum entries with close-confirmed risk exits."""
     if data_asof.tzinfo is None:
         raise ValueError("data_asof must be timezone-aware")
     if data_asof.astimezone(UTC).date() < end_date:
@@ -603,8 +604,14 @@ def run_technical_momentum_backtest(
             *execution_data.limitations,
             *execution_data.warnings,
             *schedule.limitations,
-            "Risk exits use close-confirmed fixed stop-loss, trailing stop, or maximum holding sessions and execute no earlier than the next open.",
-            "Unfilled or T+1-blocked exit orders remain pending and are retried on later sessions.",
+            (
+                "Risk exits use close-confirmed fixed stop-loss, trailing stop, or "
+                "maximum holding sessions and execute no earlier than the next open."
+            ),
+            (
+                "Unfilled or T+1-blocked exit orders remain pending and are retried "
+                "on later sessions."
+            ),
         ),
         on_session_close=_build_exit_callback(sessions, strategy_config),
     )
