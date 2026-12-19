@@ -184,7 +184,9 @@ class TechnicalMomentumBacktestResponse(BaseModel):
     session_count: int
     screen_count: int
     selected_signal_count: int
+    candidate_signal_count: int
     signals: list[TechnicalSignalResponse]
+    candidate_signals: list[TechnicalSignalResponse]
     screens: list[TechnicalScreenAuditResponse]
     coverage: BacktestCoverageResponse
     metrics: BacktestMetricsResponse
@@ -340,6 +342,7 @@ def build_backtests_router(settings: Settings) -> APIRouter:
             session_count=len(market_data.sessions),
             screen_count=len(result.signal_schedule.audits),
             selected_signal_count=len(result.signal_schedule.decisions),
+            candidate_signal_count=len(result.signal_schedule.entry_candidates),
             signals=[
                 TechnicalSignalResponse(
                     signal_date=item.signal_date,
@@ -353,6 +356,20 @@ def build_backtests_router(settings: Settings) -> APIRouter:
                     quantity=item.quantity,
                 )
                 for item in result.signal_schedule.decisions
+            ],
+            candidate_signals=[
+                TechnicalSignalResponse(
+                    signal_date=item.signal_date,
+                    decision_asof=item.decision_asof,
+                    execution_date=item.execution_date,
+                    instrument_id=item.instrument_id,
+                    score=item.score,
+                    reasons=list(item.reasons),
+                    risk_flags=list(item.risk_flags),
+                    reference_close=item.reference_close,
+                    quantity=item.quantity,
+                )
+                for item in result.signal_schedule.entry_candidates
             ],
             screens=[
                 TechnicalScreenAuditResponse(
