@@ -11,33 +11,36 @@ def _sessions(count):
 
 
 def test_expanding_walk_forward_windows_are_chronological_and_disjoint():
+    sessions = _sessions(12)
     folds = build_walk_forward_folds(
-        _sessions(12), train_sessions=4, test_sessions=2
+        sessions, train_sessions=4, test_sessions=2
     )
     assert len(folds) == 4
-    assert folds[0].train_sessions == _sessions(4)
-    assert folds[0].test_sessions == _sessions(4)[4:6]
-    assert folds[1].train_sessions == _sessions(6)
-    assert folds[1].test_sessions == _sessions(6)[4:6]
+    assert folds[0].train_sessions == sessions[:4]
+    assert folds[0].test_sessions == sessions[4:6]
+    assert folds[1].train_sessions == sessions[:6]
+    assert folds[1].test_sessions == sessions[6:8]
     assert folds[0].test_end < folds[1].test_start
     assert all(fold.train_end < fold.test_start for fold in folds)
 
 
 def test_rolling_walk_forward_windows_keep_fixed_training_length():
+    sessions = _sessions(12)
     folds = build_walk_forward_folds(
-        _sessions(12), train_sessions=4, test_sessions=2, expanding=False
+        sessions, train_sessions=4, test_sessions=2, expanding=False
     )
-    assert folds[0].train_sessions == _sessions(4)
-    assert folds[1].train_sessions == _sessions(6)[2:6]
+    assert folds[0].train_sessions == sessions[:4]
+    assert folds[1].train_sessions == sessions[2:6]
     assert all(len(fold.train_sessions) == 4 for fold in folds)
 
 
 def test_walk_forward_step_can_leave_gaps_without_overlapping_tests():
+    sessions = _sessions(15)
     folds = build_walk_forward_folds(
-        _sessions(15), train_sessions=3, test_sessions=2, step_sessions=4
+        sessions, train_sessions=3, test_sessions=2, step_sessions=4
     )
-    assert folds[0].test_sessions == _sessions(5)[3:5]
-    assert folds[1].test_sessions == _sessions(9)[7:9]
+    assert folds[0].test_sessions == sessions[3:5]
+    assert folds[1].test_sessions == sessions[7:9]
     assert folds[0].test_end < folds[1].test_start
 
 
