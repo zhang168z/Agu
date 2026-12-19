@@ -217,7 +217,6 @@ def test_backtest_api_requires_initialized_storage(tmp_path):
     assert response.json()["detail"] == "Storage is not initialized."
 
 
-
 @pytest.mark.parametrize("status", ["inactive", "terminated_listing", "终止上市"])
 def test_backtest_api_excludes_inactive_status_and_reports_coverage(tmp_path, status):
     settings = Settings(tmp_path / "market", "INFO", 1, "512MB", 1, 1)
