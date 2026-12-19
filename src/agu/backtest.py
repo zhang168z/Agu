@@ -1,4 +1,4 @@
-""""Deterministic A-share backtest runner with next-session strategy callbacks.
+"""Deterministic A-share backtest runner with next-session strategy callbacks.
 
 The engine executes orders at the next open session. Optional close callbacks
 allow strategies to inspect the completed session and create orders for the
