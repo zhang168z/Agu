@@ -477,8 +477,9 @@ def generate_technical_order_schedule(
                 "form a bounded queue for next-session replacement entries."
             ),
             (
-                "Position size is fixed from the signal-date close; next-open gaps can "
-                "cause conservative execution rejection or unfilled orders."
+                "Initial position size uses the signal-date close; replacement entries "
+                "are sized from marked portfolio equity and available cash. Next-open "
+                "gaps can still cause conservative execution rejection."
             ),
             (
                 "Signal screens run at the configured session frequency; intermediate "
