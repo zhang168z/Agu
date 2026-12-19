@@ -127,6 +127,7 @@ def run_backtest(
     config: BacktestConfig,
     input_limitations: Sequence[str] = (),
     on_session_close: SessionCloseCallback | None = None,
+    metrics_start_date: date | None = None,
 ) -> BacktestResult:
     """Run next-session open orders with T+1, costs, and daily NAV.
 
@@ -144,6 +145,13 @@ def run_backtest(
         raise ValueError("sessions cannot be empty")
     if tuple(sorted(set(ordered_sessions))) != ordered_sessions:
         raise ValueError("sessions must be unique and strictly increasing")
+    metrics_start_index = 0
+    if metrics_start_date is not None:
+        if metrics_start_date not in ordered_sessions:
+            raise ValueError("metrics_start_date must be one of the backtest sessions")
+        metrics_start_index = ordered_sessions.index(metrics_start_date)
+        if metrics_start_index == 0:
+            raise ValueError("metrics_start_date requires a preceding baseline session")
     next_session = {
         ordered_sessions[index]: ordered_sessions[index + 1]
         for index in range(len(ordered_sessions) - 1)
@@ -250,44 +258,59 @@ def run_backtest(
                     BacktestOrder(signal_date=trade_date, order=order)
                 )
 
+    metric_trades = (
+        trades
+        if metrics_start_date is None
+        else [trade for trade in trades if trade.execution_date >= metrics_start_date]
+    )
+    metric_snapshots = (
+        equity_curve
+        if metrics_start_date is None
+        else [equity_curve[metrics_start_index - 1], *equity_curve[metrics_start_index:]]
+    )
     filled = sum(
-        trade.result.status == ExecutionStatus.FILLED for trade in trades
+        trade.result.status == ExecutionStatus.FILLED for trade in metric_trades
     )
     unfilled = sum(
-        trade.result.status == ExecutionStatus.UNFILLED for trade in trades
+        trade.result.status == ExecutionStatus.UNFILLED for trade in metric_trades
     )
     rejected = sum(
-        trade.result.status == ExecutionStatus.REJECTED for trade in trades
+        trade.result.status == ExecutionStatus.REJECTED for trade in metric_trades
     )
     total_fees = sum(
-        (trade.result.total_fees for trade in trades),
+        (trade.result.total_fees for trade in metric_trades),
         start=Decimal("0"),
     )
     final_equity = equity_curve[-1].equity
+    baseline_equity = (
+        config.initial_cash
+        if metrics_start_date is None
+        else equity_curve[metrics_start_index - 1].equity
+    )
     total_return = (
         None
-        if final_equity is None
-        else (final_equity / config.initial_cash - Decimal("1")) * Decimal("100")
+        if final_equity is None or baseline_equity is None or baseline_equity <= 0
+        else (final_equity / baseline_equity - Decimal("1")) * Decimal("100")
     )
     metrics = BacktestMetrics(
-        order_count=len(trades),
+        order_count=len(metric_trades),
         filled_order_count=filled,
         unfilled_order_count=unfilled,
         rejected_order_count=rejected,
         fill_rate_pct=(
-            Decimal(filled) / Decimal(len(trades)) * Decimal("100")
-            if trades
+            Decimal(filled) / Decimal(len(metric_trades)) * Decimal("100")
+            if metric_trades
             else None
         ),
         total_fees=total_fees,
         final_equity=final_equity,
         total_return_pct=total_return,
-        max_drawdown_pct=_max_drawdown_pct(equity_curve),
+        max_drawdown_pct=_max_drawdown_pct(metric_snapshots),
         stale_position_days=sum(
-            snapshot.stale_position_count for snapshot in equity_curve
+            snapshot.stale_position_count for snapshot in metric_snapshots[1:]
         ),
         unpriced_position_days=sum(
-            snapshot.unpriced_position_count for snapshot in equity_curve
+            snapshot.unpriced_position_count for snapshot in metric_snapshots[1:]
         ),
     )
     assumptions = [
@@ -315,6 +338,11 @@ def run_backtest(
             "in ExecutionCostConfig are not modelled."
         ),
     ]
+    if metrics_start_date is not None:
+        assumptions.append(
+            "Performance metrics are measured only from the requested out-of-sample "
+            "start date; the immediately preceding close is the equity baseline."
+        )
     if on_session_close is not None:
         assumptions.append(
             "The strategy callback sees completed session data and may schedule "

@@ -294,6 +294,7 @@ def generate_technical_order_schedule(
     *,
     initial_cash: Decimal,
     config: TechnicalMomentumConfig = TechnicalMomentumConfig(),
+    signal_start_date: date | None = None,
 ) -> TechnicalSignalSchedule:
     """Generate initial orders and a bounded queue of point-in-time candidates.
 
@@ -319,14 +320,18 @@ def generate_technical_order_schedule(
     entry_candidates: list[TechnicalSignalDecision] = []
     candidate_instrument_ids: set[str] = set()
     audits: list[TechnicalScreenAudit] = []
+    signal_start_index = (
+        0 if signal_start_date is None else ordered_sessions.index(signal_start_date)
+    )
+    first_signal_index = max(config.lookback_sessions - 1, signal_start_index)
     first_signal_date = (
-        ordered_sessions[config.lookback_sessions - 1]
-        if len(ordered_sessions) > config.lookback_sessions
+        ordered_sessions[first_signal_index]
+        if first_signal_index < len(ordered_sessions) - 1
         else None
     )
 
     signal_indices = range(
-        config.lookback_sessions - 1,
+        first_signal_index,
         len(ordered_sessions) - 1,
         config.signal_frequency_sessions,
     )
@@ -702,6 +707,8 @@ def run_technical_momentum_backtest(
     data_asof: datetime,
     backtest_config: BacktestConfig,
     strategy_config: TechnicalMomentumConfig = TechnicalMomentumConfig(),
+    signal_start_date: date | None = None,
+    metrics_start_date: date | None = None,
 ) -> TechnicalStrategyBacktest:
     """Run point-in-time momentum entries with close-confirmed risk exits."""
     if data_asof.tzinfo is None:
@@ -725,6 +732,7 @@ def run_technical_momentum_backtest(
         sessions,
         initial_cash=backtest_config.initial_cash,
         config=strategy_config,
+        signal_start_date=signal_start_date,
     )
     entry_candidates = getattr(schedule, "entry_candidates", ())
     if not schedule.orders and not entry_candidates:
@@ -758,9 +766,15 @@ def run_technical_momentum_backtest(
         entry_candidates_by_date.setdefault(candidate.signal_date, []).append(
             candidate
         )
+    signal_start_index = (
+        0 if signal_start_date is None else sessions.index(signal_start_date)
+    )
+    first_signal_index = max(
+        strategy_config.lookback_sessions - 1, signal_start_index
+    )
     first_signal_date = (
-        sessions[strategy_config.lookback_sessions - 1]
-        if len(sessions) > strategy_config.lookback_sessions
+        sessions[first_signal_index]
+        if first_signal_index < len(sessions) - 1
         else None
     )
     result = run_backtest(
@@ -793,6 +807,7 @@ def run_technical_momentum_backtest(
             entry_candidates_by_date,
             first_signal_date,
         ),
+        metrics_start_date=metrics_start_date,
     )
     return TechnicalStrategyBacktest(
         strategy_name="technical_momentum_with_risk_exits",
