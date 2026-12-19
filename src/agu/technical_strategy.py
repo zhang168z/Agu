@@ -376,17 +376,19 @@ def generate_technical_order_schedule(
                     excluded.get("excluded_risk_flags", 0) + 1
                 )
                 continue
-            if candidate.instrument_id in selected_ids:
-                excluded["already_entered"] = excluded.get("already_entered", 0) + 1
+            if candidate.instrument_id in selected_this_screen:
+                excluded["duplicate_candidate"] = (
+                    excluded.get("duplicate_candidate", 0) + 1
+                )
                 continue
             if candidate.exchange not in config.exchanges:
                 excluded["exchange_not_configured"] = (
                     excluded.get("exchange_not_configured", 0) + 1
                 )
                 continue
-            if len(selected_ids) >= config.max_positions:
-                excluded["max_positions_reached"] = (
-                    excluded.get("max_positions_reached", 0) + 1
+            if selected_this_date >= config.max_positions:
+                excluded["screen_candidate_limit_reached"] = (
+                    excluded.get("screen_candidate_limit_reached", 0) + 1
                 )
                 continue
             if not _next_session_is_known(
@@ -419,21 +421,22 @@ def generate_technical_order_schedule(
                 quantity=quantity,
                 lot_size=config.lot_size,
             )
-            orders.append(BacktestOrder(signal_date=signal_date, order=order))
-            decisions.append(
-                TechnicalSignalDecision(
-                    signal_date=signal_date,
-                    decision_asof=decision_asof,
-                    execution_date=next_session,
-                    instrument_id=candidate.instrument_id,
-                    score=candidate.score,
-                    reasons=candidate.reasons,
-                    risk_flags=candidate.risk_flags,
-                    reference_close=reference_close,
-                    quantity=quantity,
-                )
+            decision = TechnicalSignalDecision(
+                signal_date=signal_date,
+                decision_asof=decision_asof,
+                execution_date=next_session,
+                instrument_id=candidate.instrument_id,
+                score=candidate.score,
+                reasons=candidate.reasons,
+                risk_flags=candidate.risk_flags,
+                reference_close=reference_close,
+                quantity=quantity,
             )
-            selected_ids.add(candidate.instrument_id)
+            entry_candidates.append(decision)
+            if signal_date == first_signal_date:
+                orders.append(BacktestOrder(signal_date=signal_date, order=order))
+                decisions.append(decision)
+            selected_this_screen.add(candidate.instrument_id)
             selected_this_date += 1
 
         audits.append(
@@ -454,14 +457,15 @@ def generate_technical_order_schedule(
         orders=tuple(orders),
         decisions=tuple(decisions),
         audits=tuple(audits),
+        entry_candidates=tuple(entry_candidates),
         limitations=(
             (
                 "Signals are generated from event-date point-in-time technical screens "
                 "using a 09:00 Asia/Shanghai cutoff before the next session open."
             ),
             (
-                "Entry candidates are selected at most once; dynamic replacement "
-                "entries and portfolio rebalancing are not implemented."
+                "Initial entries use the first screen; later point-in-time screens "
+                "form a bounded queue for next-session replacement entries."
             ),
             (
                 "Position size is fixed from the signal-date close; next-open gaps can "
