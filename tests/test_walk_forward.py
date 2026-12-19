@@ -91,3 +91,78 @@ def test_fold_value_object_rejects_overlapping_training_and_test_data():
             train_sessions=sessions[:2],
             test_sessions=sessions[1:],
         )
+
+def test_fixed_parameter_runner_chains_disjoint_oos_returns(monkeypatch):
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    import agu.technical_strategy as technical_strategy
+    from agu.backtest import DailyEquitySnapshot
+    from agu.walk_forward import run_technical_momentum_walk_forward
+
+    sessions = _sessions(9)
+    calls = []
+
+    def fake_load_sessions(*args, **kwargs):
+        return sessions
+
+    def fake_run(connection, **kwargs):
+        calls.append(kwargs)
+        fold_sessions = tuple(
+            session
+            for session in sessions
+            if kwargs["start_date"] <= session <= kwargs["end_date"]
+        )
+        curve = tuple(
+            DailyEquitySnapshot(
+                trade_date=session,
+                cash=Decimal("10000"),
+                market_value=Decimal("0"),
+                equity=Decimal("10000") * (Decimal("1.1") ** index),
+                stale_position_count=0,
+                unpriced_position_count=0,
+            )
+            for index, session in enumerate(fold_sessions)
+        )
+        return SimpleNamespace(
+            result=SimpleNamespace(equity_curve=curve),
+            execution_data=SimpleNamespace(sessions=fold_sessions),
+            signal_schedule=SimpleNamespace(audits=(), entry_candidates=()),
+        )
+
+    monkeypatch.setattr(technical_strategy, "load_a_share_sessions", fake_load_sessions)
+    monkeypatch.setattr(technical_strategy, "run_technical_momentum_backtest", fake_run)
+    monkeypatch.setattr(
+        "agu.backtest_data.MAX_EXECUTION_SESSIONS",
+        250,
+    )
+    result = run_technical_momentum_walk_forward(
+        object(),
+        start_date=sessions[0],
+        end_date=sessions[-1],
+        data_asof=None,
+        backtest_config=object(),
+        strategy_config=SimpleNamespace(
+            exchanges=("SH",),
+            lookback_sessions=3,
+        ),
+        train_sessions=3,
+        test_sessions=2,
+        expanding=True,
+    )
+
+    assert len(result.folds) == 3
+    assert [call["signal_start_date"] for call in calls] == [
+        sessions[3],
+        sessions[5],
+        sessions[7],
+    ]
+    assert all(call["metrics_start_date"] == call["signal_start_date"] for call in calls)
+    assert [point.fold_number for point in result.stitched_equity_curve] == [
+        1, 1, 2, 2, 3, 3
+    ]
+    assert result.stitched_total_return_pct == (
+        Decimal("1.1") ** 6 - Decimal("1")
+    ) * Decimal("100")
+    assert result.stitched_max_drawdown_pct == Decimal("0")
+    assert "does not train" in " ".join(result.assumptions)
