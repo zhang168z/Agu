@@ -282,7 +282,7 @@ def test_close_callback_schedules_only_next_session_and_retries_unfilled_sell():
     assert result.metrics.order_count == 3
     assert result.metrics.unfilled_order_count == 1
     assert result.metrics.filled_order_count == 2
-    assert not result.trades[-1].result.status == ExecutionStatus.UNFILLED
+    assert result.trades[-1].result.status == ExecutionStatus.FILLED
 
 
 def test_close_callback_rejects_same_day_or_skipped_session_orders():
