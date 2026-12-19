@@ -308,3 +308,79 @@ def test_close_callback_rejects_same_day_or_skipped_session_orders():
             config=config(),
             on_session_close=invalid_callback,
         )
+
+
+def test_oos_metrics_exclude_warmup_trades_and_use_pretest_equity_baseline():
+    warmup_signal = date(2026, 12, 18)
+    warmup_buy = date(2026, 12, 21)
+    test_signal = date(2026, 12, 22)
+    test_sell = date(2026, 12, 23)
+    orders = [
+        BacktestOrder(
+            warmup_signal,
+            OrderRequest("600000.SH", warmup_buy, OrderSide.BUY, 100),
+        ),
+        BacktestOrder(
+            test_signal,
+            OrderRequest("600000.SH", test_sell, OrderSide.SELL, 100),
+        ),
+    ]
+    result = run_backtest(
+        orders,
+        sessions=[warmup_signal, warmup_buy, test_signal, test_sell],
+        bars_by_date={
+            warmup_buy: {
+                "600000.SH": bar(
+                    warmup_buy,
+                    open_price="10",
+                    high="10.8",
+                    low="9.8",
+                    close="10.5",
+                )
+            },
+            test_signal: {
+                "600000.SH": bar(
+                    test_signal,
+                    open_price="11",
+                    high="11.2",
+                    low="10.8",
+                    close="11",
+                )
+            },
+            test_sell: {
+                "600000.SH": bar(
+                    test_sell,
+                    open_price="12",
+                    high="12.2",
+                    low="11.8",
+                    close="12",
+                )
+            },
+        },
+        config=config(),
+        metrics_start_date=test_signal,
+    )
+
+    baseline = result.equity_curve[1].equity
+    assert baseline is not None
+    assert result.metrics.order_count == 1
+    assert result.metrics.filled_order_count == 1
+    assert result.metrics.total_fees == result.trades[1].result.total_fees
+    assert result.metrics.total_return_pct == (
+        result.metrics.final_equity / baseline - Decimal("1")
+    ) * Decimal("100")
+    assert "immediately preceding close is the equity baseline" in " ".join(
+        result.assumptions
+    )
+
+
+def test_oos_metrics_require_a_preceding_baseline_session():
+    only_session = date(2026, 12, 18)
+    with pytest.raises(ValueError, match="preceding baseline"):
+        run_backtest(
+            [],
+            sessions=[only_session],
+            bars_by_date={},
+            config=config(),
+            metrics_start_date=only_session,
+        )
