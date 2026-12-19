@@ -311,10 +311,13 @@ def generate_technical_order_schedule(
     if initial_cash <= 0:
         raise ValueError("initial_cash must be positive")
 
-    budget = (
+    per_position_budget = (
         initial_cash
         * config.allocation_fraction
         * (Decimal("1") - config.cash_buffer_fraction)
+    )
+    remaining_allocation_budget = (
+        initial_cash * (Decimal("1") - config.cash_buffer_fraction)
     )
     selected_ids: set[str] = set()
     orders: list[BacktestOrder] = []
@@ -397,9 +400,10 @@ def generate_technical_order_schedule(
                 continue
 
             reference_close = Decimal(str(candidate.close))
-            lots = (budget / reference_close / Decimal(config.lot_size)).to_integral_value(
-                rounding=ROUND_FLOOR
-            )
+            budget = min(per_position_budget, remaining_allocation_budget)
+            lots = (
+                budget / reference_close / Decimal(config.lot_size)
+            ).to_integral_value(rounding=ROUND_FLOOR)
             quantity = int(lots) * config.lot_size
             if quantity <= 0:
                 excluded["budget_below_one_lot"] = (
@@ -429,6 +433,7 @@ def generate_technical_order_schedule(
                 )
             )
             selected_ids.add(candidate.instrument_id)
+            remaining_allocation_budget -= reference_close * quantity
             selected_this_date += 1
 
         audits.append(
@@ -459,8 +464,9 @@ def generate_technical_order_schedule(
                 "entries and portfolio rebalancing are not implemented."
             ),
             (
-                "Position size is fixed from the signal-date close; next-open gaps can "
-                "cause conservative execution rejection or unfilled orders."
+                "Each entry is capped by the per-position allocation and the shared "
+                "portfolio allocation budget after reserving the configured cash buffer; "
+                "next-open gaps can still cause conservative execution rejection."
             ),
             (
                 "Signal screens run at the configured session frequency; intermediate "
