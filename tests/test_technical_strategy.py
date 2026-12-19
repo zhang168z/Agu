@@ -753,6 +753,7 @@ def test_exit_callback_schedules_next_session_stop_loss():
             stop_loss_fraction=Decimal("0.08"),
             trailing_stop_fraction=Decimal("0.15"),
         ),
+        {},
     )
     from agu.backtest import BacktestSessionState
     from agu.execution import PositionLot
