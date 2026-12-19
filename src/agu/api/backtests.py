@@ -135,6 +135,9 @@ class TechnicalMomentumBacktestRequest(BaseModel):
     signal_frequency_sessions: int = Field(default=5, ge=1, le=60)
     lookback_sessions: int = Field(default=120, ge=60, le=250)
     screen_limit: int = Field(default=200, ge=1, le=200)
+    stop_loss_fraction: Decimal = Field(default=Decimal("0.08"), gt=0, lt=1)
+    trailing_stop_fraction: Decimal = Field(default=Decimal("0.15"), gt=0, lt=1)
+    max_holding_sessions: int = Field(default=60, ge=1, le=250)
     lot_size: int = Field(default=100, gt=0)
     exchanges: list[str] = Field(
         default_factory=lambda: ["SH", "SZ", "BJ"],
@@ -245,6 +248,9 @@ def build_backtests_router(settings: Settings) -> APIRouter:
                     signal_frequency_sessions=request.signal_frequency_sessions,
                     lookback_sessions=request.lookback_sessions,
                     screen_limit=request.screen_limit,
+                    stop_loss_fraction=request.stop_loss_fraction,
+                    trailing_stop_fraction=request.trailing_stop_fraction,
+                    max_holding_sessions=request.max_holding_sessions,
                     lot_size=request.lot_size,
                     exchanges=tuple(request.exchanges),
                 ),

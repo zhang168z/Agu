@@ -124,7 +124,7 @@ def test_technical_momentum_backtest_api_returns_signal_audit_and_execution(monk
         limitations=("event-time signal cutoff",),
     )
     strategy_result = TechnicalStrategyBacktest(
-        strategy_name="technical_momentum_buy_and_hold_baseline",
+        strategy_name="technical_momentum_with_risk_exits",
         strategy_config=TechnicalMomentumConfig(exchanges=("SH",)),
         signal_schedule=schedule,
         execution_data=market_data,
@@ -135,10 +135,16 @@ def test_technical_momentum_backtest_api_returns_signal_audit_and_execution(monk
         "open_database",
         lambda *args, **kwargs: FakeConnection(),
     )
+    captured = {}
+
+    def fake_run(*args, **kwargs):
+        captured.update(kwargs)
+        return strategy_result
+
     monkeypatch.setattr(
         api_backtests,
         "run_technical_momentum_backtest",
-        lambda *args, **kwargs: strategy_result,
+        fake_run,
     )
     client = TestClient(create_app(settings))
 
@@ -150,6 +156,9 @@ def test_technical_momentum_backtest_api_returns_signal_audit_and_execution(monk
             "data_asof": "2026-01-10T00:00:00+00:00",
             "initial_cash": "10000",
             "exchanges": ["SH"],
+            "stop_loss_fraction": "0.06",
+            "trailing_stop_fraction": "0.12",
+            "max_holding_sessions": 30,
             "commission_rate": "0",
             "minimum_commission": "0",
             "stamp_tax_rate": "0",
@@ -160,7 +169,10 @@ def test_technical_momentum_backtest_api_returns_signal_audit_and_execution(monk
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["strategy_name"] == "technical_momentum_buy_and_hold_baseline"
+    assert payload["strategy_name"] == "technical_momentum_with_risk_exits"
+    assert captured["strategy_config"].stop_loss_fraction == Decimal("0.06")
+    assert captured["strategy_config"].trailing_stop_fraction == Decimal("0.12")
+    assert captured["strategy_config"].max_holding_sessions == 30
     assert payload["session_count"] == 2
     assert payload["screen_count"] == 1
     assert payload["selected_signal_count"] == 1

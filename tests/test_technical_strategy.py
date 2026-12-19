@@ -435,7 +435,7 @@ def test_strategy_backtest_connects_signals_to_realized_execution_data(monkeypat
         backtest_config=backtest_config,
         strategy_config=TechnicalMomentumConfig(exchanges=("SH",)),
     )
-    assert result.strategy_name == "technical_momentum_buy_and_hold_baseline"
+    assert result.strategy_name == "technical_momentum_with_risk_exits"
     assert result.result.metrics.order_count == 1
     assert result.result.metrics.filled_order_count == 1
     assert result.result.trades[0].result.fill_price == Decimal("10.00")
@@ -645,7 +645,7 @@ def test_technical_strategy_uses_event_time_versions_and_executes_next_session(t
         ].limit_state == LimitState.NORMAL
         assert result.result.trades[0].result.status.value == "filled"
         assert any(
-            "buys each selected instrument once" in limitation
+            "Entry candidates are selected at most once" in limitation
             for limitation in result.result.assumptions
         )
     finally:
@@ -741,3 +741,42 @@ def test_technical_momentum_rejects_more_than_1000_unique_instruments_before_loa
                 execution_costs=costs,
             ),
         )
+
+
+def test_exit_callback_schedules_next_session_stop_loss():
+    from agu.technical_strategy import _build_exit_callback
+
+    sessions = (date(2026, 1, 5), date(2026, 1, 6), date(2026, 1, 7))
+    callback = _build_exit_callback(
+        sessions,
+        TechnicalMomentumConfig(
+            stop_loss_fraction=Decimal("0.08"),
+            trailing_stop_fraction=Decimal("0.15"),
+        ),
+    )
+    from agu.backtest import BacktestSessionState
+    from agu.execution import PositionLot
+
+    state = BacktestSessionState(
+        trade_date=sessions[1],
+        next_session=sessions[2],
+        cash=Decimal("0"),
+        positions=(
+            PositionLot("600000.SH", sessions[0], 100, Decimal("10")),
+        ),
+        marks={"600000.SH": Decimal("9")},
+        bars={},
+        session_trades=(),
+    )
+    orders = callback(state)
+    assert len(orders) == 1
+    assert orders[0].side == OrderSide.SELL
+    assert orders[0].trade_date == sessions[2]
+    assert orders[0].quantity == 100
+
+
+def test_strategy_config_validates_risk_exit_parameters():
+    with pytest.raises(ValueError, match="stop_loss_fraction"):
+        TechnicalMomentumConfig(stop_loss_fraction=Decimal("1"))
+    with pytest.raises(ValueError, match="max_holding_sessions"):
+        TechnicalMomentumConfig(max_holding_sessions=251)
