@@ -749,6 +749,8 @@ def test_technical_momentum_rejects_more_than_1000_unique_instruments_before_loa
 
 
 def test_exit_callback_schedules_next_session_stop_loss():
+    from agu.backtest import BacktestSessionState
+    from agu.execution import PositionLot
     from agu.technical_strategy import _build_exit_callback
 
     sessions = (date(2026, 1, 5), date(2026, 1, 6), date(2026, 1, 7))
@@ -764,8 +766,6 @@ def test_exit_callback_schedules_next_session_stop_loss():
             }
         },
     )
-    from agu.backtest import BacktestSessionState
-
     state = BacktestSessionState(
         trade_date=sessions[1],
         next_session=sessions[2],
