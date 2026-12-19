@@ -296,12 +296,11 @@ def generate_technical_order_schedule(
     initial_cash: Decimal,
     config: TechnicalMomentumConfig = TechnicalMomentumConfig(),
 ) -> TechnicalSignalSchedule:
-    """Generate bounded event-date entry signals and next-session buy orders.
+    """Generate initial orders and a bounded queue of point-in-time candidates.
 
-    The screen is rerun only at the configured session frequency. Every screen
-    uses a 09:00 Asia/Shanghai decision cutoff on its next execution session.
-    Each instrument is selected at most once; exits are handled by the backtest
-    close callback, while dynamic re-entry and rebalancing remain out of scope.
+    Screens run only at the configured session frequency and use the 09:00
+    Asia/Shanghai cutoff before the next open. The first screen creates initial
+    orders; later screens supply candidates for vacant slots after exits.
     """
     ordered_sessions = tuple(sessions)
     if len(ordered_sessions) < 2:
@@ -320,10 +319,10 @@ def generate_technical_order_schedule(
     decisions: list[TechnicalSignalDecision] = []
     entry_candidates: list[TechnicalSignalDecision] = []
     candidate_instrument_ids: set[str] = set()
-    audits: list[TechnicalScreenAudit] =
+    audits: list[TechnicalScreenAudit] = []
     first_signal_date = (
         ordered_sessions[config.lookback_sessions - 1]
-        if len(ordered_sessions) > config.lookback_sessions - 1
+        if len(ordered_sessions) > config.lookback_sessions
         else None
     )
 
@@ -561,7 +560,7 @@ def _build_exit_callback(
     entry_candidates_by_date=None,
     first_signal_date=None,
 ):
-    """Build a stateful callback for close-confirmed next-session risk exits."""
+    """Build a callback for next-session risk exits and candidate-based entries."""
     from collections import defaultdict
 
     session_index = {session: index for index, session in enumerate(sessions)}
