@@ -1,9 +1,8 @@
-"""Point-in-time technical momentum entries with next-session risk exits.
+"""Point-in-time technical momentum entries with dynamic portfolio replacement.
 
-Entry screens use event-date information available before the next open. Fixed
-stop-loss, trailing-stop, maximum-holding, and moving-average trend exits are
-evaluated after each close and submitted for the following session. Dynamic
-re-entry and portfolio rebalancing are not yet implemented.
+Entry screens use event-date information available before the next open. Fixed stop-loss, trailing-stop, maximum-holding, and moving-average trend exits
+are evaluated after each close and submitted for the following session. Later
+point-in-time screens refill vacant slots with next-session orders.
 """
 from __future__ import annotations  # noqa: I001
 
@@ -718,11 +717,12 @@ def run_technical_momentum_backtest(
         initial_cash=backtest_config.initial_cash,
         config=strategy_config,
     )
-    if not schedule.orders:
+    if not schedule.orders and not schedule.entry_candidates:
         raise LookupError("no qualifying technical signals produced an order")
 
     instrument_ids = sorted(
         {item.order.instrument_id for item in schedule.orders}
+        | {item.instrument_id for item in schedule.entry_candidates}
     )
     if len(instrument_ids) > MAX_EXECUTION_INSTRUMENTS:
         raise ValueError(
@@ -743,6 +743,16 @@ def run_technical_momentum_backtest(
 
     point_in_time_exit_bars = _load_point_in_time_exit_bars(
         connection, instrument_ids, sessions
+    )
+    entry_candidates_by_date: dict[date, list[TechnicalSignalDecision]] = {}
+    for candidate in schedule.entry_candidates:
+        entry_candidates_by_date.setdefault(candidate.signal_date, []).append(
+            candidate
+        )
+    first_signal_date = (
+        schedule.entry_candidates[0].signal_date
+        if schedule.entry_candidates
+        else None
     )
     result = run_backtest(
         schedule.orders,
@@ -768,7 +778,11 @@ def run_technical_momentum_backtest(
             ),
         ),
         on_session_close=_build_exit_callback(
-            sessions, strategy_config, point_in_time_exit_bars
+            sessions,
+            strategy_config,
+            point_in_time_exit_bars,
+            entry_candidates_by_date,
+            first_signal_date,
         ),
     )
     return TechnicalStrategyBacktest(
