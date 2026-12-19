@@ -15,7 +15,7 @@ on:
       - ".env.example"
       - ".gitignore"
   pull_request:
-    branches: [main]
+    branches: [main, feat/streaming-local-market-data-import]
     paths:
       - "src/**"
       - "tests/**"
