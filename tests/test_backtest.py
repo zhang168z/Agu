@@ -195,3 +195,116 @@ def test_backtest_result_carries_market_data_limitations():
         input_limitations=("execution data uses a dataset-level cutoff",),
     )
     assert "execution data uses a dataset-level cutoff" in result.assumptions
+
+
+def test_close_callback_schedules_only_next_session_and_retries_unfilled_sell():
+    first = date(2026, 12, 18)
+    buy_day = date(2026, 12, 21)
+    blocked_day = date(2026, 12, 22)
+    fill_day = date(2026, 12, 23)
+    initial_order = BacktestOrder(
+        first,
+        OrderRequest("600000.SH", buy_day, OrderSide.BUY, 100),
+    )
+    calls = []
+
+    def close_callback(state):
+        calls.append(state.trade_date)
+        if state.positions:
+            assert state.next_session > state.trade_date
+            assert state.positions[0].acquired_date == buy_day
+            return (
+                OrderRequest(
+                    "600000.SH",
+                    state.next_session,
+                    OrderSide.SELL,
+                    100,
+                ),
+            )
+        return ()
+
+    blocked_bar = DailyExecutionBar(
+        instrument_id="600000.SH",
+        trade_date=blocked_day,
+        open_price=Decimal("10.50"),
+        high=Decimal("10.50"),
+        low=Decimal("10.50"),
+        close=Decimal("10.50"),
+        volume=100_000,
+        tick_size=Decimal("0.01"),
+        limit_state=LimitState.NORMAL,
+        upper_limit=Decimal("11.55"),
+        lower_limit=Decimal("9.45"),
+        suspended=True,
+    )
+    result = run_backtest(
+        [initial_order],
+        sessions=[first, buy_day, blocked_day, fill_day],
+        bars_by_date={
+            buy_day: {
+                "600000.SH": bar(
+                    buy_day,
+                    open_price="10",
+                    high="10.50",
+                    low="9.80",
+                    close="10.20",
+                )
+            },
+            blocked_day: {"600000.SH": blocked_bar},
+            fill_day: {
+                "600000.SH": bar(
+                    fill_day,
+                    open_price="10.40",
+                    high="10.60",
+                    low="10.20",
+                    close="10.30",
+                )
+            },
+        },
+        config=config(),
+        on_session_close=close_callback,
+    )
+
+    assert calls == [first, buy_day, blocked_day]
+    assert [trade.result.status for trade in result.trades] == [
+        ExecutionStatus.FILLED,
+        ExecutionStatus.UNFILLED,
+        ExecutionStatus.FILLED,
+    ]
+    assert result.trades[1].result.reason == "suspended"
+    assert [trade.result.side for trade in result.trades] == [
+        OrderSide.BUY,
+        OrderSide.SELL,
+        OrderSide.SELL,
+    ]
+    assert result.trades[1].signal_date == buy_day
+    assert result.trades[2].signal_date == blocked_day
+    assert result.metrics.order_count == 3
+    assert result.metrics.unfilled_order_count == 1
+    assert result.metrics.filled_order_count == 2
+    assert not result.trades[-1].result.status == ExecutionStatus.UNFILLED
+
+
+def test_close_callback_rejects_same_day_or_skipped_session_orders():
+    first = date(2026, 12, 18)
+    second = date(2026, 12, 21)
+    third = date(2026, 12, 22)
+
+    def invalid_callback(state):
+        return (
+            OrderRequest(
+                "600000.SH",
+                third,
+                OrderSide.BUY,
+                100,
+            ),
+        )
+
+    with pytest.raises(ValueError, match="next open session"):
+        run_backtest(
+            [],
+            sessions=[first, second, third],
+            bars_by_date={},
+            config=config(),
+            on_session_close=invalid_callback,
+        )
