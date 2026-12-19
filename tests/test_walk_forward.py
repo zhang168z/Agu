@@ -11,7 +11,9 @@ def _sessions(count):
 
 
 def test_expanding_walk_forward_windows_are_chronological_and_disjoint():
-    folds = build_walk_forward_folds(_sessions(12), train_sessions=4, test_sessions=2)
+    folds = build_walk_forward_folds(
+        _sessions(12), train_sessions=4, test_sessions=2
+    )
     assert len(folds) == 4
     assert folds[0].train_sessions == _sessions(4)
     assert folds[0].test_sessions == _sessions(4)[4:6]
@@ -55,17 +57,31 @@ def test_walk_forward_rejects_invalid_window_sizes(kwargs, message):
 def test_walk_forward_rejects_unsorted_or_duplicate_sessions():
     sessions = _sessions(5)
     with pytest.raises(ValueError, match="unique and strictly increasing"):
-        build_walk_forward_folds((sessions[0], sessions[2], sessions[1]), train_sessions=1, test_sessions=1)
+        build_walk_forward_folds(
+            (sessions[0], sessions[2], sessions[1]),
+            train_sessions=1,
+            test_sessions=1,
+        )
     with pytest.raises(ValueError, match="unique and strictly increasing"):
-        build_walk_forward_folds((sessions[0], sessions[1], sessions[1]), train_sessions=1, test_sessions=1)
+        build_walk_forward_folds(
+            (sessions[0], sessions[1], sessions[1]),
+            train_sessions=1,
+            test_sessions=1,
+        )
 
 
 def test_walk_forward_requires_at_least_one_complete_test_window():
     with pytest.raises(ValueError, match="at least 6 sessions"):
-        build_walk_forward_folds(_sessions(5), train_sessions=4, test_sessions=2)
+        build_walk_forward_folds(
+            _sessions(5), train_sessions=4, test_sessions=2
+        )
 
 
 def test_fold_value_object_rejects_overlapping_training_and_test_data():
     sessions = _sessions(3)
     with pytest.raises(ValueError, match="end before"):
-        WalkForwardFold(fold_number=1, train_sessions=sessions[:2], test_sessions=sessions[1:])
+        WalkForwardFold(
+            fold_number=1,
+            train_sessions=sessions[:2],
+            test_sessions=sessions[1:],
+        )
