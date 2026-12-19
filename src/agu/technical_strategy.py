@@ -2,8 +2,8 @@
 
 Entry screens use event-date information available before the next open. Fixed
 stop-loss, trailing-stop, maximum-holding, and moving-average trend exits are
-evaluated after each close and submitted for the following session. Dynamic re-entry and portfolio
-rebalancing are not yet implemented.
+evaluated after each close and submitted for the following session. Dynamic
+re-entry and portfolio rebalancing are not yet implemented.
 """
 from __future__ import annotations  # noqa: I001
 
@@ -487,12 +487,16 @@ def _load_point_in_time_exit_bars(connection, instrument_ids, sessions):
         .replace(tzinfo=None)
         for index in range(len(trade_dates))
     ]
+    cutoff_values = ", ".join("(?, ?)" for _ in trade_dates)
+    cutoff_parameters = [
+        value
+        for trade_date, cutoff in zip(trade_dates, cutoffs, strict=True)
+        for value in (trade_date, cutoff)
+    ]
     rows = connection.execute(
-        """
-        WITH session_cutoffs AS (
-            SELECT *
-            FROM UNNEST(?::DATE[], ?::TIMESTAMP[])
-                 AS cutoff_rows(trade_date, cutoff)
+        f"""
+        WITH session_cutoffs(trade_date, cutoff) AS (
+            VALUES {cutoff_values}
         ),
         ranked AS (
             SELECT b.instrument_id,
@@ -520,7 +524,7 @@ def _load_point_in_time_exit_bars(connection, instrument_ids, sessions):
           AND volume > 0
         ORDER BY trade_date, instrument_id
         """,
-        [trade_dates, cutoffs, list(instrument_ids)],
+        [*cutoff_parameters, list(instrument_ids)],
     ).fetchall()
     result = {}
     for instrument_id, trade_date, high, close in rows:
