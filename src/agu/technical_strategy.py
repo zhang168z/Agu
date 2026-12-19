@@ -1,8 +1,7 @@
-"""Point-in-time technical momentum entries with dynamic portfolio replacement.
+"""Point-in-time technical momentum with dynamic next-session portfolio entries.
 
-Entry screens use event-date information available before the next open. Fixed stop-loss, trailing-stop, maximum-holding, and moving-average trend exits
-are evaluated after each close and submitted for the following session. Later
-point-in-time screens refill vacant slots with next-session orders.
+Entry screens use information available before the next open. Risk exits are
+confirmed after each close; later screens refill vacant slots on the next open.
 """
 from __future__ import annotations  # noqa: I001
 
