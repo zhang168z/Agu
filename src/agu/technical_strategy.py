@@ -750,8 +750,8 @@ def run_technical_momentum_backtest(
             candidate
         )
     first_signal_date = (
-        schedule.entry_candidates[0].signal_date
-        if schedule.entry_candidates
+        sessions[strategy_config.lookback_sessions - 1]
+        if len(sessions) > strategy_config.lookback_sessions
         else None
     )
     result = run_backtest(
