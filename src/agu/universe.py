@@ -28,6 +28,7 @@ class PointInTimeUniverse:
     master_snapshot_count: int
     ambiguous_master_count: int
     delisted_count: int
+    inactive_status_count: int
     not_yet_listed_count: int
     unknown_listing_date_count: int
     listing_date_conflict_count: int
@@ -44,6 +45,7 @@ class PointInTimeUniverse:
             self.master_snapshot_count
             - self.ambiguous_master_count
             - self.delisted_count
+            - self.inactive_status_count
             - self.not_yet_listed_count
             - self.unknown_listing_date_count
             - self.listing_date_conflict_count
@@ -187,6 +189,7 @@ def resolve_point_in_time_universe(
     master_snapshot_count = 0
     ambiguous_master_count = 0
     delisted_count = 0
+    inactive_status_count = 0
     not_yet_listed_count = 0
     unknown_listing_date_count = 0
     listing_date_conflict_count = 0
@@ -218,6 +221,19 @@ def resolve_point_in_time_universe(
 
             if int(master_variants) != 1:
                 ambiguous_master_count += 1
+                continue
+            normalized_status = str(status).strip().casefold()
+            if normalized_status in {"delisted", "退市", "已退市"}:
+                delisted_count += 1
+                continue
+            if normalized_status in {
+                "inactive",
+                "terminated",
+                "terminated_listing",
+                "终止上市",
+                "已终止上市",
+            }:
+                inactive_status_count += 1
                 continue
             if delist_date is not None and delist_date < trade_date:
                 delisted_count += 1
@@ -297,6 +313,7 @@ def resolve_point_in_time_universe(
         master_snapshot_count=master_snapshot_count,
         ambiguous_master_count=ambiguous_master_count,
         delisted_count=delisted_count,
+        inactive_status_count=inactive_status_count,
         not_yet_listed_count=not_yet_listed_count,
         unknown_listing_date_count=unknown_listing_date_count,
         listing_date_conflict_count=listing_date_conflict_count,
