@@ -545,7 +545,11 @@ def _load_point_in_time_exit_bars(connection, instrument_ids, sessions):
 
 
 def _build_exit_callback(
-    sessions, config: TechnicalMomentumConfig, point_in_time_bars_by_date
+    sessions,
+    config: TechnicalMomentumConfig,
+    point_in_time_bars_by_date,
+    entry_candidates_by_date=None,
+    first_signal_date=None,
 ):
     """Build a stateful callback for close-confirmed next-session risk exits."""
     from collections import defaultdict
@@ -628,6 +632,55 @@ def _build_exit_callback(
                         lot_size=config.lot_size,
                     )
                 )
+        if (
+            entry_candidates_by_date
+            and state.trade_date != first_signal_date
+        ):
+            marked_value = Decimal("0")
+            fully_marked = True
+            for instrument_id, lots in lots_by_id.items():
+                mark = state.marks.get(instrument_id)
+                if mark is None:
+                    fully_marked = False
+                    break
+                marked_value += mark * sum(lot.quantity for lot in lots)
+            equity = state.cash + marked_value if fully_marked else Decimal("0")
+            available_budget = max(
+                Decimal("0"),
+                state.cash - equity * config.cash_buffer_fraction,
+            )
+            per_position_budget = equity * config.allocation_fraction
+            pending_ids: set[str] = set()
+            candidates = sorted(
+                entry_candidates_by_date.get(state.trade_date, ()),
+                key=lambda item: (-item.score, item.instrument_id),
+            )
+            for candidate in candidates:
+                occupied = set(lots_by_id).union(pending_ids)
+                if len(occupied) >= config.max_positions:
+                    break
+                if candidate.instrument_id in occupied:
+                    continue
+                budget = min(per_position_budget, available_budget)
+                lots = (
+                    budget
+                    / candidate.reference_close
+                    / Decimal(config.lot_size)
+                ).to_integral_value(rounding=ROUND_FLOOR)
+                quantity = int(lots) * config.lot_size
+                if quantity <= 0:
+                    continue
+                orders.append(
+                    OrderRequest(
+                        instrument_id=candidate.instrument_id,
+                        trade_date=state.next_session,
+                        side=OrderSide.BUY,
+                        quantity=quantity,
+                        lot_size=config.lot_size,
+                    )
+                )
+                pending_ids.add(candidate.instrument_id)
+                available_budget -= candidate.reference_close * quantity
         return tuple(orders)
 
     return callback
