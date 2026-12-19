@@ -21,6 +21,7 @@ from agu.technical_strategy import (
     TechnicalMomentumConfig,
     run_technical_momentum_backtest,
 )
+from agu.walk_forward import run_technical_momentum_walk_forward
 
 
 class BacktestOrderInput(BaseModel):
@@ -193,6 +194,41 @@ class TechnicalMomentumBacktestResponse(BaseModel):
     trades: list[BacktestTradeResponse]
     equity_curve: list[BacktestEquityResponse]
     warnings: list[str]
+    assumptions: list[str]
+
+
+class WalkForwardBacktestRequest(TechnicalMomentumBacktestRequest):
+    train_sessions: int = Field(default=120, ge=60, le=250)
+    test_sessions: int = Field(default=20, ge=1, le=250)
+    step_sessions: int | None = Field(default=None, ge=1, le=250)
+    expanding: bool = True
+
+
+class WalkForwardFoldResponse(BaseModel):
+    fold_number: int
+    train_start: date
+    train_end: date
+    test_start: date
+    test_end: date
+    session_count: int
+    screen_count: int
+    candidate_signal_count: int
+    metrics: BacktestMetricsResponse
+
+
+class WalkForwardEquityPointResponse(BaseModel):
+    trade_date: date
+    fold_number: int
+    equity_index: Decimal | None
+
+
+class WalkForwardBacktestResponse(BaseModel):
+    data_asof: datetime
+    fold_count: int
+    folds: list[WalkForwardFoldResponse]
+    stitched_equity_curve: list[WalkForwardEquityPointResponse]
+    stitched_total_return_pct: Decimal | None
+    stitched_max_drawdown_pct: Decimal | None
     assumptions: list[str]
 
 
@@ -547,5 +583,123 @@ def build_backtests_router(settings: Settings) -> APIRouter:
             warnings=list(market_data.warnings),
             assumptions=list(result.assumptions),
         )
+
+    @router.post(
+        "/technical-momentum/walk-forward",
+        response_model=WalkForwardBacktestResponse,
+    )
+    def run_technical_momentum_walk_forward_api(
+        request: WalkForwardBacktestRequest,
+    ) -> WalkForwardBacktestResponse:
+        database_path = settings.data_dir / "agu.duckdb"
+        if not database_path.is_file():
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            )
+        if request.start_date > request.end_date:
+            raise HTTPException(
+                status_code=422,
+                detail="start_date must not be after end_date.",
+            )
+        if request.data_asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="data_asof must be timezone-aware.",
+            )
+        try:
+            connection = open_database(settings, read_only=True)
+        except (FileNotFoundError, RuntimeError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        try:
+            evaluation = run_technical_momentum_walk_forward(
+                connection,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                data_asof=request.data_asof,
+                backtest_config=BacktestConfig(
+                    initial_cash=request.initial_cash,
+                    execution_costs=ExecutionCostConfig(
+                        commission_rate=request.commission_rate,
+                        minimum_commission=request.minimum_commission,
+                        stamp_tax_rate=request.stamp_tax_rate,
+                        transfer_fee_rate=request.transfer_fee_rate,
+                        slippage_bps=request.slippage_bps,
+                    ),
+                ),
+                strategy_config=TechnicalMomentumConfig(
+                    max_positions=request.max_positions,
+                    allocation_fraction=request.allocation_fraction,
+                    cash_buffer_fraction=request.cash_buffer_fraction,
+                    minimum_score=request.minimum_score,
+                    signal_frequency_sessions=request.signal_frequency_sessions,
+                    lookback_sessions=request.lookback_sessions,
+                    screen_limit=request.screen_limit,
+                    stop_loss_fraction=request.stop_loss_fraction,
+                    trailing_stop_fraction=request.trailing_stop_fraction,
+                    max_holding_sessions=request.max_holding_sessions,
+                    trend_exit_sessions=request.trend_exit_sessions,
+                    lot_size=request.lot_size,
+                    exchanges=tuple(request.exchanges),
+                ),
+                train_sessions=request.train_sessions,
+                test_sessions=request.test_sessions,
+                step_sessions=request.step_sessions,
+                expanding=request.expanding,
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        finally:
+            connection.close()
+
+        fold_responses = []
+        for item in evaluation.folds:
+            metrics = item.strategy_result.result.metrics
+            fold_responses.append(
+                WalkForwardFoldResponse(
+                    fold_number=item.fold.fold_number,
+                    train_start=item.fold.train_start,
+                    train_end=item.fold.train_end,
+                    test_start=item.fold.test_start,
+                    test_end=item.fold.test_end,
+                    session_count=len(item.strategy_result.execution_data.sessions),
+                    screen_count=len(item.strategy_result.signal_schedule.audits),
+                    candidate_signal_count=len(
+                        item.strategy_result.signal_schedule.entry_candidates
+                    ),
+                    metrics=BacktestMetricsResponse(
+                        order_count=metrics.order_count,
+                        filled_order_count=metrics.filled_order_count,
+                        unfilled_order_count=metrics.unfilled_order_count,
+                        rejected_order_count=metrics.rejected_order_count,
+                        fill_rate_pct=metrics.fill_rate_pct,
+                        total_fees=metrics.total_fees,
+                        final_equity=metrics.final_equity,
+                        total_return_pct=metrics.total_return_pct,
+                        max_drawdown_pct=metrics.max_drawdown_pct,
+                        stale_position_days=metrics.stale_position_days,
+                        unpriced_position_days=metrics.unpriced_position_days,
+                    ),
+                )
+            )
+        return WalkForwardBacktestResponse(
+            data_asof=request.data_asof,
+            fold_count=len(evaluation.folds),
+            folds=fold_responses,
+            stitched_equity_curve=[
+                WalkForwardEquityPointResponse(
+                    trade_date=point.trade_date,
+                    fold_number=point.fold_number,
+                    equity_index=point.equity_index,
+                )
+                for point in evaluation.stitched_equity_curve
+            ],
+            stitched_total_return_pct=evaluation.stitched_total_return_pct,
+            stitched_max_drawdown_pct=evaluation.stitched_max_drawdown_pct,
+            assumptions=list(evaluation.assumptions),
+        )
+
 
     return router
