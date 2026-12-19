@@ -707,6 +707,8 @@ def run_technical_momentum_backtest(
     data_asof: datetime,
     backtest_config: BacktestConfig,
     strategy_config: TechnicalMomentumConfig = TechnicalMomentumConfig(),
+    signal_start_date: date | None = None,
+    metrics_start_date: date | None = None,
 ) -> TechnicalStrategyBacktest:
     """Run point-in-time momentum entries with close-confirmed risk exits."""
     if data_asof.tzinfo is None:
