@@ -416,6 +416,11 @@ def test_strategy_backtest_connects_signals_to_realized_execution_data(monkeypat
         "load_execution_market_data",
         lambda *args, **kwargs: market_data,
     )
+    monkeypatch.setattr(
+        strategy,
+        "_load_point_in_time_exit_bars",
+        lambda *args, **kwargs: {},
+    )
     backtest_config = BacktestConfig(
         initial_cash=Decimal("10000"),
         execution_costs=ExecutionCostConfig(
@@ -852,3 +857,62 @@ def test_exit_callback_schedules_next_session_close_below_moving_average():
 def test_strategy_config_validates_trend_exit_window():
     with pytest.raises(ValueError, match="trend_exit_sessions"):
         TechnicalMomentumConfig(trend_exit_sessions=4)
+
+
+
+def test_signal_schedule_respects_shared_portfolio_allocation_budget(monkeypatch):
+    import agu.technical_strategy as strategy
+
+    sessions = tuple(
+        date(2026, 1, 1) + timedelta(days=index) for index in range(61)
+    )
+    signal_date = sessions[-2]
+    candidates = (
+        _candidate("600000.SH", trade_date=signal_date, score=8),
+        _candidate("600001.SH", trade_date=signal_date, score=7),
+    )
+
+    def fake_screen(connection, trade_date, **kwargs):
+        return TechnicalScreen(
+            trade_date=trade_date,
+            asof=kwargs["asof"].astimezone(UTC),
+            observed_instruments=2,
+            eligible_instruments=2,
+            excluded_instruments=0,
+            lookback_sessions=kwargs["lookback_sessions"],
+            universe_instruments=2,
+            universe_classification_coverage_pct=100.0,
+            universe_data_warnings=(),
+            items=candidates if trade_date == signal_date else (),
+        )
+
+    monkeypatch.setattr(strategy, "calculate_technical_screen", fake_screen)
+    monkeypatch.setattr(
+        strategy, "_next_session_is_known", lambda *args, **kwargs: True
+    )
+    config = TechnicalMomentumConfig(
+        max_positions=2,
+        allocation_fraction=Decimal("0.5"),
+        signal_frequency_sessions=1,
+        lookback_sessions=60,
+        screen_limit=10,
+        exchanges=("SH",),
+    )
+
+    schedule = generate_technical_order_schedule(
+        object(),
+        sessions,
+        initial_cash=Decimal("10000"),
+        config=config,
+    )
+
+    assert len(schedule.orders) == 2
+    reference_notional = sum(
+        (
+            decision.reference_close * decision.quantity
+            for decision in schedule.decisions
+        ),
+        start=Decimal("0"),
+    )
+    assert reference_notional <= Decimal("9500")
+    assert [item.order.quantity for item in schedule.orders] == [400, 400]
