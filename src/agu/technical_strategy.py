@@ -1,9 +1,9 @@
 """Point-in-time technical momentum entries with next-session risk exits.
 
 Entry screens use event-date information available before the next open. Fixed
-stop-loss, trailing-stop, and maximum-holding rules are evaluated after each
-close and submitted for the following session. Dynamic re-entry and portfolio
-rebalancing are not yet implemented.
+stop-loss, trailing-stop, maximum-holding, and moving-average trend exits are
+evaluated after each close and submitted for the following session. Dynamic
+re-entry and portfolio rebalancing are not yet implemented.
 """
 from __future__ import annotations  # noqa: I001
 
@@ -52,6 +52,7 @@ class TechnicalMomentumConfig:
     stop_loss_fraction: Decimal = Decimal("0.08")
     trailing_stop_fraction: Decimal = Decimal("0.15")
     max_holding_sessions: int = 60
+    trend_exit_sessions: int = 20
 
     def __post_init__(self) -> None:
         if not 1 <= self.max_positions <= 50:
@@ -78,6 +79,8 @@ class TechnicalMomentumConfig:
             raise ValueError("trailing_stop_fraction must be between 0 and 1")
         if not 1 <= self.max_holding_sessions <= 250:
             raise ValueError("max_holding_sessions must be between 1 and 250")
+        if not 5 <= self.trend_exit_sessions <= 60:
+            raise ValueError("trend_exit_sessions must be between 5 and 60")
         normalized_exchanges = tuple(
             exchange.strip().upper() for exchange in self.exchanges
         )
@@ -472,7 +475,69 @@ def generate_technical_order_schedule(
 
 
 
-def _build_exit_callback(sessions, config: TechnicalMomentumConfig):
+def _load_point_in_time_exit_bars(connection, instrument_ids, sessions):
+    """Load exit-observation OHLC fields as known by each next-session pre-open."""
+    ordered_sessions = tuple(sessions)
+    if len(ordered_sessions) < 2:
+        return {}
+    trade_dates = list(ordered_sessions[:-1])
+    cutoffs = [
+        _decision_cutoff(ordered_sessions[index + 1])
+        .astimezone(UTC)
+        .replace(tzinfo=None)
+        for index in range(len(trade_dates))
+    ]
+    cutoff_values = ", ".join("(?, ?)" for _ in trade_dates)
+    cutoff_parameters = [
+        value
+        for trade_date, cutoff in zip(trade_dates, cutoffs, strict=True)
+        for value in (trade_date, cutoff)
+    ]
+    rows = connection.execute(
+        f"""
+        WITH session_cutoffs(trade_date, cutoff) AS (
+            VALUES {cutoff_values}
+        ),
+        ranked AS (
+            SELECT b.instrument_id,
+                   b.trade_date,
+                   b.high,
+                   b.close,
+                   b.volume,
+                   COUNT(DISTINCT b.payload_hash) OVER (
+                       PARTITION BY b.instrument_id, b.trade_date, b.source_asof
+                   ) AS payload_variants,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY b.instrument_id, b.trade_date
+                       ORDER BY b.source_asof DESC, b.ingested_at DESC, b.payload_hash
+                   ) AS version_rank
+            FROM daily_bar_versions b
+            JOIN session_cutoffs c ON c.trade_date = b.trade_date
+            WHERE b.instrument_id IN (SELECT UNNEST(?))
+              AND b.source_asof <= c.cutoff
+              AND b.ingested_at <= c.cutoff
+        )
+        SELECT instrument_id, trade_date, high, close
+        FROM ranked
+        WHERE version_rank = 1
+          AND payload_variants = 1
+          AND volume > 0
+        ORDER BY trade_date, instrument_id
+        """,
+        [*cutoff_parameters, list(instrument_ids)],
+    ).fetchall()
+    result = {}
+    for instrument_id, trade_date, high, close in rows:
+        result.setdefault(trade_date, {})[instrument_id] = (
+            Decimal(str(high)),
+            Decimal(str(close)),
+        )
+    return result
+
+
+def _build_exit_callback(
+    sessions, config: TechnicalMomentumConfig, point_in_time_bars_by_date
+):
     """Build a stateful callback for close-confirmed next-session risk exits."""
     from collections import defaultdict
 
@@ -490,11 +555,14 @@ def _build_exit_callback(sessions, config: TechnicalMomentumConfig):
 
         orders = []
         for instrument_id, lots in lots_by_id.items():
-            bar = state.bars.get(instrument_id)
-            mark = state.marks.get(instrument_id)
-            if bar is not None and not bar.suspended and bar.volume > 0:
+            point_in_time_bar = point_in_time_bars_by_date.get(
+                state.trade_date, {}
+            ).get(instrument_id)
+            mark = point_in_time_bar[1] if point_in_time_bar is not None else None
+            if point_in_time_bar is not None:
                 high_water[instrument_id] = max(
-                    high_water.get(instrument_id, bar.high), bar.high
+                    high_water.get(instrument_id, point_in_time_bar[0]),
+                    point_in_time_bar[0],
                 )
             if instrument_id not in pending_exits and mark is not None:
                 quantity = sum(lot.quantity for lot in lots)
@@ -516,7 +584,23 @@ def _build_exit_callback(sessions, config: TechnicalMomentumConfig):
                     Decimal("1") - config.trailing_stop_fraction
                 )
                 time_exit = held_sessions >= config.max_holding_sessions
-                if fixed_stop or trailing_stop or time_exit:
+                current_index = session_index[state.trade_date]
+                trend_start = current_index - config.trend_exit_sessions + 1
+                trend_closes = []
+                if trend_start >= 0:
+                    for session in sessions[trend_start : current_index + 1]:
+                        historical_bar = point_in_time_bars_by_date.get(
+                            session, {}
+                        ).get(instrument_id)
+                        if historical_bar is not None:
+                            trend_closes.append(historical_bar[1])
+                trend_exit = (
+                    len(trend_closes) == config.trend_exit_sessions
+                    and mark
+                    < sum(trend_closes, start=Decimal("0"))
+                    / Decimal(config.trend_exit_sessions)
+                )
+                if fixed_stop or trailing_stop or time_exit or trend_exit:
                     pending_exits.add(instrument_id)
 
             if instrument_id not in pending_exits:
@@ -595,6 +679,9 @@ def run_technical_momentum_backtest(
             "execution-data sessions differ from the point-in-time signal calendar"
         )
 
+    point_in_time_exit_bars = _load_point_in_time_exit_bars(
+        connection, instrument_ids, sessions
+    )
     result = run_backtest(
         schedule.orders,
         sessions=sessions,
@@ -606,14 +693,21 @@ def run_technical_momentum_backtest(
             *schedule.limitations,
             (
                 "Risk exits use close-confirmed fixed stop-loss, trailing stop, or "
-                "maximum holding sessions and execute no earlier than the next open."
+                "maximum holding sessions, or a close below the configured "
+                "simple moving average and execute no earlier than the next open."
             ),
             (
                 "Unfilled or T+1-blocked exit orders remain pending and are retried "
                 "on later sessions."
             ),
+            (
+                "Stop, trailing, and moving-average exit observations use daily bars "
+                "available by the next-session 09:00 Asia/Shanghai cutoff."
+            ),
         ),
-        on_session_close=_build_exit_callback(sessions, strategy_config),
+        on_session_close=_build_exit_callback(
+            sessions, strategy_config, point_in_time_exit_bars
+        ),
     )
     return TechnicalStrategyBacktest(
         strategy_name="technical_momentum_with_risk_exits",
