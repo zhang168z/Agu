@@ -1,8 +1,8 @@
 """Point-in-time technical momentum entries with next-session risk exits.
 
 Entry screens use event-date information available before the next open. Fixed
-stop-loss, trailing-stop, and maximum-holding rules are evaluated after each
-close and submitted for the following session. Dynamic re-entry and portfolio
+stop-loss, trailing-stop, maximum-holding, and moving-average trend exits are
+evaluated after each close and submitted for the following session. Dynamic re-entry and portfolio
 rebalancing are not yet implemented.
 """
 from __future__ import annotations  # noqa: I001
