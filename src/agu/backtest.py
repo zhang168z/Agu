@@ -291,7 +291,10 @@ def run_backtest(
         ),
     )
     assumptions = [
-        "Orders execute at the next open session; session-close callbacks cannot trade at the same close.",
+        (
+            "Orders execute at the next open session; callbacks cannot trade "
+            "at the same close."
+        ),
         (
             "Signal generation and provider source/ingestion provenance are not "
             "validated by this engine; callers must supply point-in-time inputs."
@@ -314,7 +317,8 @@ def run_backtest(
     ]
     if on_session_close is not None:
         assumptions.append(
-            "The strategy callback sees completed session data and may schedule only next-session orders."
+            "The strategy callback sees completed session data and may schedule "
+            "only next-session orders."
         )
     return BacktestResult(
         trades=tuple(trades),
