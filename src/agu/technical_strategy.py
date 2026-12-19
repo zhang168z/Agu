@@ -726,12 +726,12 @@ def run_technical_momentum_backtest(
         initial_cash=backtest_config.initial_cash,
         config=strategy_config,
     )
-    if not schedule.orders and not schedule.entry_candidates:
+    entry_candidates = getattr(schedule, "entry_candidates", ())
+    if not schedule.orders and not entry_candidates:
         raise LookupError("no qualifying technical signals produced an order")
-
     instrument_ids = sorted(
         {item.order.instrument_id for item in schedule.orders}
-        | {item.instrument_id for item in schedule.entry_candidates}
+        | {item.instrument_id for item in entry_candidates}
     )
     if len(instrument_ids) > MAX_EXECUTION_INSTRUMENTS:
         raise ValueError(
@@ -754,7 +754,7 @@ def run_technical_momentum_backtest(
         connection, instrument_ids, sessions
     )
     entry_candidates_by_date: dict[date, list[TechnicalSignalDecision]] = {}
-    for candidate in schedule.entry_candidates:
+    for candidate in entry_candidates:
         entry_candidates_by_date.setdefault(candidate.signal_date, []).append(
             candidate
         )
