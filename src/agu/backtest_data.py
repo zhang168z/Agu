@@ -15,6 +15,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 
 from agu.execution import DailyExecutionBar
+from agu.instrument_status import classify_instrument_status
 from agu.price_limits import (
     LimitState,
     PriceLimitRule,
@@ -37,6 +38,7 @@ class ExecutionMarketData:
     ambiguous_master_count: int
     not_yet_listed_count: int
     delisted_count: int
+    inactive_status_count: int
     unknown_listing_date_count: int
     missing_bar_count: int
     ambiguous_bar_count: int
@@ -61,6 +63,7 @@ class ExecutionMarketData:
             ("ambiguous_master_sessions", self.ambiguous_master_session_count),
             ("not_yet_listed", self.not_yet_listed_count),
             ("delisted", self.delisted_count),
+            ("inactive_status", self.inactive_status_count),
             ("unknown_listing_date", self.unknown_listing_date_count),
             ("missing_bars", self.missing_bar_count),
             ("ambiguous_bars", self.ambiguous_bar_count),
@@ -493,6 +496,7 @@ def load_execution_market_data(
     unknown_limit_count = 0
     not_yet_listed_count = 0
     delisted_count = 0
+    inactive_status_count = 0
     unknown_listing_date_count = 0
 
     for trade_date in sessions:
@@ -506,11 +510,14 @@ def load_execution_market_data(
             if master_listing_date is not None and master_listing_date > trade_date:
                 not_yet_listed_count += 1
                 continue
-            if (
-                str(master[7]).lower() in {"delisted", "inactive", "terminated"}
-                or (delist_date is not None and delist_date < trade_date)
+            status_exclusion = classify_instrument_status(master[7])
+            if status_exclusion == "delisted" or (
+                delist_date is not None and delist_date < trade_date
             ):
                 delisted_count += 1
+                continue
+            if status_exclusion == "inactive":
+                inactive_status_count += 1
                 continue
 
             key = (instrument_id, trade_date)
@@ -678,6 +685,7 @@ def load_execution_market_data(
         ambiguous_master_count=ambiguous_master_count,
         not_yet_listed_count=not_yet_listed_count,
         delisted_count=delisted_count,
+        inactive_status_count=inactive_status_count,
         unknown_listing_date_count=unknown_listing_date_count,
         missing_bar_count=missing_bar_count,
         ambiguous_bar_count=ambiguous_bar_count,
