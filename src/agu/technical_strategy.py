@@ -49,6 +49,9 @@ class TechnicalMomentumConfig:
     lot_size: int = 100
     exchanges: tuple[str, ...] = ("SH", "SZ", "BJ")
     excluded_risk_flags: tuple[str, ...] = _DEFAULT_EXCLUDED_RISK_FLAGS
+    stop_loss_fraction: Decimal = Decimal("0.08")
+    trailing_stop_fraction: Decimal = Decimal("0.15")
+    max_holding_sessions: int = 60
 
     def __post_init__(self) -> None:
         if not 1 <= self.max_positions <= 50:
@@ -69,6 +72,12 @@ class TechnicalMomentumConfig:
             raise ValueError("screen_limit must be between 1 and 200")
         if self.lot_size <= 0:
             raise ValueError("lot_size must be positive")
+        if not Decimal("0") < self.stop_loss_fraction < Decimal("1"):
+            raise ValueError("stop_loss_fraction must be between 0 and 1")
+        if not Decimal("0") < self.trailing_stop_fraction < Decimal("1"):
+            raise ValueError("trailing_stop_fraction must be between 0 and 1")
+        if not 1 <= self.max_holding_sessions <= 250:
+            raise ValueError("max_holding_sessions must be between 1 and 250")
         normalized_exchanges = tuple(
             exchange.strip().upper() for exchange in self.exchanges
         )
@@ -461,6 +470,75 @@ def generate_technical_order_schedule(
     )
 
 
+
+def _build_exit_callback(sessions, config: TechnicalMomentumConfig):
+    """Build a stateful callback for close-confirmed next-session risk exits."""
+    from collections import defaultdict
+
+    session_index = {session: index for index, session in enumerate(sessions)}
+    high_water: dict[str, Decimal] = {}
+    pending_exits: set[str] = set()
+
+    def callback(state):
+        lots_by_id: dict[str, list] = defaultdict(list)
+        for lot in state.positions:
+            lots_by_id[lot.instrument_id].append(lot)
+        for instrument_id in tuple(pending_exits):
+            if instrument_id not in lots_by_id:
+                pending_exits.discard(instrument_id)
+
+        orders = []
+        for instrument_id, lots in lots_by_id.items():
+            bar = state.bars.get(instrument_id)
+            mark = state.marks.get(instrument_id)
+            if bar is not None and not bar.suspended and bar.volume > 0:
+                high_water[instrument_id] = max(
+                    high_water.get(instrument_id, bar.high), bar.high
+                )
+            if instrument_id not in pending_exits and mark is not None:
+                quantity = sum(lot.quantity for lot in lots)
+                average_cost = sum(
+                    (lot.cost_basis_per_share * lot.quantity for lot in lots),
+                    start=Decimal("0"),
+                ) / Decimal(quantity)
+                peak = high_water.get(instrument_id, mark)
+                first_acquired = min(lot.acquired_date for lot in lots)
+                held_sessions = (
+                    session_index[state.trade_date]
+                    - session_index.get(first_acquired, session_index[state.trade_date])
+                    + 1
+                )
+                fixed_stop = mark <= average_cost * (
+                    Decimal("1") - config.stop_loss_fraction
+                )
+                trailing_stop = mark <= peak * (
+                    Decimal("1") - config.trailing_stop_fraction
+                )
+                time_exit = held_sessions >= config.max_holding_sessions
+                if fixed_stop or trailing_stop or time_exit:
+                    pending_exits.add(instrument_id)
+
+            if instrument_id not in pending_exits:
+                continue
+            sellable = sum(
+                lot.quantity for lot in lots
+                if lot.acquired_date < state.next_session
+            )
+            if sellable:
+                orders.append(
+                    OrderRequest(
+                        instrument_id=instrument_id,
+                        trade_date=state.next_session,
+                        side=OrderSide.SELL,
+                        quantity=sellable,
+                        lot_size=config.lot_size,
+                    )
+                )
+        return tuple(orders)
+
+    return callback
+
+
 def run_technical_momentum_backtest(
     connection,
     *,
@@ -525,10 +603,13 @@ def run_technical_momentum_backtest(
             *execution_data.limitations,
             *execution_data.warnings,
             *schedule.limitations,
+            "Risk exits use close-confirmed fixed stop-loss, trailing stop, or maximum holding sessions and execute no earlier than the next open.",
+            "Unfilled or T+1-blocked exit orders remain pending and are retried on later sessions.",
         ),
+        on_session_close=_build_exit_callback(sessions, strategy_config),
     )
     return TechnicalStrategyBacktest(
-        strategy_name="technical_momentum_buy_and_hold_baseline",
+        strategy_name="technical_momentum_with_risk_exits",
         strategy_config=strategy_config,
         signal_schedule=schedule,
         execution_data=execution_data,
