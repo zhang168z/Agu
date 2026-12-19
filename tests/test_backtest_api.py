@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
+import pytest
 from fastapi.testclient import TestClient
 
 from agu.config import Settings
@@ -18,7 +19,7 @@ from agu.reference_data import (
 from agu.storage import initialize_database
 
 
-def _seed_backtest_database(settings):
+def _seed_backtest_database(settings, *, status="active"):
     connection = initialize_database(settings)
     instrument_id = "600000.SH"
     signal_day = date(2026, 12, 18)
@@ -35,7 +36,7 @@ def _seed_backtest_database(settings):
                 "SH",
                 "Alpha",
                 "stock",
-                "active",
+                status,
                 source_asof,
                 date(2010, 1, 1),
             )
@@ -181,6 +182,7 @@ def test_backtest_api_runs_versioned_explicit_order_schedule(tmp_path):
     payload = response.json()
     assert payload["session_count"] == 2
     assert payload["coverage"]["master_available_instruments"] == 1
+    assert payload["coverage"]["inactive_status_count"] == 0
     assert payload["coverage"]["unknown_limit_count"] == 0
     assert payload["warnings"] == []
     assert payload["metrics"]["order_count"] == 1
@@ -213,3 +215,23 @@ def test_backtest_api_requires_initialized_storage(tmp_path):
 
     assert response.status_code == 409
     assert response.json()["detail"] == "Storage is not initialized."
+
+
+@pytest.mark.parametrize("status", ["inactive", "terminated_listing", "终止上市"])
+def test_backtest_api_excludes_inactive_status_and_reports_coverage(tmp_path, status):
+    settings = Settings(tmp_path / "market", "INFO", 1, "512MB", 1, 1)
+    signal_day, execution_day = _seed_backtest_database(settings, status=status)
+    client = TestClient(create_app(settings))
+
+    response = client.post(
+        "/api/v1/backtests/run",
+        json=_request_body(signal_day, execution_day),
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["coverage"]["inactive_status_count"] == 2
+    assert payload["coverage"]["delisted_count"] == 0
+    assert "inactive_status:2" in payload["warnings"]
+    assert payload["metrics"]["filled_order_count"] == 0
+    assert payload["metrics"]["unfilled_order_count"] == 1

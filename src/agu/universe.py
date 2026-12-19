@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, timezone
 
+from agu.instrument_status import classify_instrument_status
+
 
 @dataclass(frozen=True, slots=True)
 class UniverseMember:
@@ -28,6 +30,7 @@ class PointInTimeUniverse:
     master_snapshot_count: int
     ambiguous_master_count: int
     delisted_count: int
+    inactive_status_count: int
     not_yet_listed_count: int
     unknown_listing_date_count: int
     listing_date_conflict_count: int
@@ -44,6 +47,7 @@ class PointInTimeUniverse:
             self.master_snapshot_count
             - self.ambiguous_master_count
             - self.delisted_count
+            - self.inactive_status_count
             - self.not_yet_listed_count
             - self.unknown_listing_date_count
             - self.listing_date_conflict_count
@@ -187,6 +191,7 @@ def resolve_point_in_time_universe(
     master_snapshot_count = 0
     ambiguous_master_count = 0
     delisted_count = 0
+    inactive_status_count = 0
     not_yet_listed_count = 0
     unknown_listing_date_count = 0
     listing_date_conflict_count = 0
@@ -218,6 +223,13 @@ def resolve_point_in_time_universe(
 
             if int(master_variants) != 1:
                 ambiguous_master_count += 1
+                continue
+            status_exclusion = classify_instrument_status(status)
+            if status_exclusion == "delisted":
+                delisted_count += 1
+                continue
+            if status_exclusion == "inactive":
+                inactive_status_count += 1
                 continue
             if delist_date is not None and delist_date < trade_date:
                 delisted_count += 1
@@ -297,6 +309,7 @@ def resolve_point_in_time_universe(
         master_snapshot_count=master_snapshot_count,
         ambiguous_master_count=ambiguous_master_count,
         delisted_count=delisted_count,
+        inactive_status_count=inactive_status_count,
         not_yet_listed_count=not_yet_listed_count,
         unknown_listing_date_count=unknown_listing_date_count,
         listing_date_conflict_count=listing_date_conflict_count,

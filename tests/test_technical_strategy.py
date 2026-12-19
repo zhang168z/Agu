@@ -391,6 +391,7 @@ def test_strategy_backtest_connects_signals_to_realized_execution_data(monkeypat
         ambiguous_master_count=0,
         not_yet_listed_count=0,
         delisted_count=0,
+        inactive_status_count=0,
         unknown_listing_date_count=0,
         missing_bar_count=0,
         ambiguous_bar_count=0,

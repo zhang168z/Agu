@@ -48,6 +48,10 @@ def test_event_date_universe_excludes_future_ingestion_and_unknown_history(tmp_p
             datetime(2026, 12, 18, 6, 0, tzinfo=UTC),
         ),
         Instrument(
+            "600007.SH", "600007", "SH", "Inactive Without Delist Date",
+            "stock", "inactive", datetime(2026, 12, 18, 6, 0, tzinfo=UTC),
+        ),
+        Instrument(
             "600004.SH", "600004", "SH", "Conflict A", "stock", "active",
             datetime(2026, 12, 18, 6, 0, tzinfo=UTC), date(2010, 1, 1),
         ),
@@ -182,9 +186,10 @@ def test_event_date_universe_excludes_future_ingestion_and_unknown_history(tmp_p
         assert [item.instrument_id for item in result.members] == ["600000.SH"]
         assert result.members[0].name == "Alpha"
         assert result.members[0].board == "MAIN"
-        assert result.master_snapshot_count == 7
+        assert result.master_snapshot_count == 8
         assert result.ambiguous_master_count == 1
         assert result.delisted_count == 1
+        assert result.inactive_status_count == 1
         assert result.not_yet_listed_count == 1
         assert result.unknown_listing_date_count == 1
         assert result.listing_date_conflict_count == 0
