@@ -319,7 +319,8 @@ def generate_technical_order_schedule(
     orders: list[BacktestOrder] = []
     decisions: list[TechnicalSignalDecision] = []
     entry_candidates: list[TechnicalSignalDecision] = []
-    audits: list[TechnicalScreenAudit] = []
+    candidate_instrument_ids: set[str] = set()
+    audits: list[TechnicalScreenAudit] =
     first_signal_date = (
         ordered_sessions[config.lookback_sessions - 1]
         if len(ordered_sessions) > config.lookback_sessions - 1
@@ -402,6 +403,15 @@ def generate_technical_order_schedule(
                 )
                 continue
 
+            if (
+                candidate.instrument_id not in candidate_instrument_ids
+                and len(candidate_instrument_ids) >= MAX_EXECUTION_INSTRUMENTS
+            ):
+                excluded["candidate_pool_cap_reached"] = (
+                    excluded.get("candidate_pool_cap_reached", 0) + 1
+                )
+                continue
+            candidate_instrument_ids.add(candidate.instrument_id)
             reference_close = Decimal(str(candidate.close))
             lots = (budget / reference_close / Decimal(config.lot_size)).to_integral_value(
                 rounding=ROUND_FLOOR
