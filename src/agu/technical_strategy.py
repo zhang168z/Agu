@@ -125,6 +125,7 @@ class TechnicalSignalSchedule:
     decisions: tuple[TechnicalSignalDecision, ...]
     audits: tuple[TechnicalScreenAudit, ...]
     limitations: tuple[str, ...]
+    entry_candidates: tuple[TechnicalSignalDecision, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -316,10 +317,15 @@ def generate_technical_order_schedule(
         * config.allocation_fraction
         * (Decimal("1") - config.cash_buffer_fraction)
     )
-    selected_ids: set[str] = set()
     orders: list[BacktestOrder] = []
     decisions: list[TechnicalSignalDecision] = []
+    entry_candidates: list[TechnicalSignalDecision] = []
     audits: list[TechnicalScreenAudit] = []
+    first_signal_date = (
+        ordered_sessions[config.lookback_sessions - 1]
+        if len(ordered_sessions) > config.lookback_sessions - 1
+        else None
+    )
 
     signal_indices = range(
         config.lookback_sessions - 1,
@@ -332,8 +338,6 @@ def generate_technical_order_schedule(
             "increase signal_frequency_sessions or shorten the date range"
         )
     for signal_index in signal_indices:
-        if len(selected_ids) >= config.max_positions:
-            break
         signal_date = ordered_sessions[signal_index]
         next_session = ordered_sessions[signal_index + 1]
         decision_asof = _decision_cutoff(next_session)
@@ -348,6 +352,7 @@ def generate_technical_order_schedule(
         )
         excluded: dict[str, int] = {}
         selected_this_date = 0
+        selected_this_screen: set[str] = set()
 
         for candidate in screen.items:
             if candidate.trade_date != signal_date:
