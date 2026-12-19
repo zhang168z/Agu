@@ -650,7 +650,7 @@ def test_technical_strategy_uses_event_time_versions_and_executes_next_session(t
         ].limit_state == LimitState.NORMAL
         assert result.result.trades[0].result.status.value == "filled"
         assert any(
-            "Entry candidates are selected at most once" in limitation
+            "Initial entries use the first screen" in limitation
             for limitation in result.result.assumptions
         )
     finally:
