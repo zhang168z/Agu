@@ -17,6 +17,10 @@ from agu.execution import (
     OrderSide,
 )
 from agu.storage import open_database
+from agu.technical_strategy import (
+    TechnicalMomentumConfig,
+    run_technical_momentum_backtest,
+)
 
 
 class BacktestOrderInput(BaseModel):
@@ -29,7 +33,7 @@ class BacktestOrderInput(BaseModel):
 
 
 class BacktestRunRequest(BaseModel):
-    instrument_ids: list[str] = Field(min_length=1, max_length=5000)
+    instrument_ids: list[str] = Field(min_length=1, max_length=1000)
     start_date: date
     end_date: date
     data_asof: datetime
@@ -39,7 +43,7 @@ class BacktestRunRequest(BaseModel):
     stamp_tax_rate: Decimal = Field(ge=0)
     transfer_fee_rate: Decimal = Field(ge=0)
     slippage_bps: Decimal = Field(ge=0)
-    orders: list[BacktestOrderInput] = Field(min_length=1, max_length=20000)
+    orders: list[BacktestOrderInput] = Field(min_length=1, max_length=10000)
 
 
 class BacktestCoverageResponse(BaseModel):
@@ -47,6 +51,8 @@ class BacktestCoverageResponse(BaseModel):
     master_available_instruments: int
     missing_master_count: int
     ambiguous_master_count: int
+    missing_master_session_count: int
+    ambiguous_master_session_count: int
     not_yet_listed_count: int
     delisted_count: int
     unknown_listing_date_count: int
@@ -116,8 +122,250 @@ class BacktestRunResponse(BaseModel):
     assumptions: list[str]
 
 
+class TechnicalMomentumBacktestRequest(BaseModel):
+    start_date: date
+    end_date: date
+    data_asof: datetime
+    initial_cash: Decimal = Field(gt=0)
+    max_positions: int = Field(default=10, ge=1, le=50)
+    allocation_fraction: Decimal = Field(default=Decimal("0.10"), gt=0, le=1)
+    cash_buffer_fraction: Decimal = Field(default=Decimal("0.05"), ge=0, lt=Decimal("0.5"))
+    minimum_score: int = Field(default=4, ge=-5, le=10)
+    signal_frequency_sessions: int = Field(default=5, ge=1, le=60)
+    lookback_sessions: int = Field(default=120, ge=60, le=250)
+    screen_limit: int = Field(default=200, ge=1, le=200)
+    lot_size: int = Field(default=100, gt=0)
+    exchanges: list[str] = Field(
+        default_factory=lambda: ["SH", "SZ", "BJ"],
+        min_length=1,
+        max_length=3,
+    )
+    commission_rate: Decimal = Field(default=Decimal("0.0003"), ge=0)
+    minimum_commission: Decimal = Field(default=Decimal("5"), ge=0)
+    stamp_tax_rate: Decimal = Field(default=Decimal("0.0005"), ge=0)
+    transfer_fee_rate: Decimal = Field(default=Decimal("0.00001"), ge=0)
+    slippage_bps: Decimal = Field(default=Decimal("10"), ge=0)
+
+
+class TechnicalSignalResponse(BaseModel):
+    signal_date: date
+    decision_asof: datetime
+    execution_date: date
+    instrument_id: str
+    score: int
+    reasons: list[str]
+    risk_flags: list[str]
+    reference_close: Decimal
+    quantity: int
+
+
+class TechnicalScreenAuditResponse(BaseModel):
+    trade_date: date
+    decision_asof: datetime
+    observed_instruments: int
+    eligible_instruments: int
+    universe_instruments: int
+    classification_coverage_pct: float | None
+    selected_orders: int
+    excluded_by_reason: dict[str, int]
+    warnings: list[str]
+
+
+class TechnicalMomentumBacktestResponse(BaseModel):
+    strategy_name: str
+    data_asof: datetime
+    start_date: date
+    end_date: date
+    session_count: int
+    screen_count: int
+    selected_signal_count: int
+    signals: list[TechnicalSignalResponse]
+    screens: list[TechnicalScreenAuditResponse]
+    coverage: BacktestCoverageResponse
+    metrics: BacktestMetricsResponse
+    trades: list[BacktestTradeResponse]
+    equity_curve: list[BacktestEquityResponse]
+    warnings: list[str]
+    assumptions: list[str]
+
+
 def build_backtests_router(settings: Settings) -> APIRouter:
     router = APIRouter(prefix="/api/v1/backtests", tags=["backtests"])
+
+    @router.post(
+        "/technical-momentum",
+        response_model=TechnicalMomentumBacktestResponse,
+    )
+    def run_technical_momentum(
+        request: TechnicalMomentumBacktestRequest,
+    ) -> TechnicalMomentumBacktestResponse:
+        database_path = settings.data_dir / "agu.duckdb"
+        if not database_path.is_file():
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            )
+        if request.start_date > request.end_date:
+            raise HTTPException(
+                status_code=422,
+                detail="start_date must not be after end_date.",
+            )
+        if request.data_asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="data_asof must be timezone-aware.",
+            )
+
+        try:
+            connection = open_database(settings, read_only=True)
+        except (FileNotFoundError, RuntimeError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        try:
+            result = run_technical_momentum_backtest(
+                connection,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                data_asof=request.data_asof,
+                backtest_config=BacktestConfig(
+                    initial_cash=request.initial_cash,
+                    execution_costs=ExecutionCostConfig(
+                        commission_rate=request.commission_rate,
+                        minimum_commission=request.minimum_commission,
+                        stamp_tax_rate=request.stamp_tax_rate,
+                        transfer_fee_rate=request.transfer_fee_rate,
+                        slippage_bps=request.slippage_bps,
+                    ),
+                ),
+                strategy_config=TechnicalMomentumConfig(
+                    max_positions=request.max_positions,
+                    allocation_fraction=request.allocation_fraction,
+                    cash_buffer_fraction=request.cash_buffer_fraction,
+                    minimum_score=request.minimum_score,
+                    signal_frequency_sessions=request.signal_frequency_sessions,
+                    lookback_sessions=request.lookback_sessions,
+                    screen_limit=request.screen_limit,
+                    lot_size=request.lot_size,
+                    exchanges=tuple(request.exchanges),
+                ),
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        finally:
+            connection.close()
+
+        market_data = result.execution_data
+        backtest = result.result
+        coverage = BacktestCoverageResponse(
+            requested_instruments=market_data.requested_instruments,
+            master_available_instruments=market_data.master_available_instruments,
+            missing_master_count=market_data.missing_master_count,
+            ambiguous_master_count=market_data.ambiguous_master_count,
+            missing_master_session_count=market_data.missing_master_session_count,
+            ambiguous_master_session_count=market_data.ambiguous_master_session_count,
+            not_yet_listed_count=market_data.not_yet_listed_count,
+            delisted_count=market_data.delisted_count,
+            unknown_listing_date_count=market_data.unknown_listing_date_count,
+            missing_bar_count=market_data.missing_bar_count,
+            ambiguous_bar_count=market_data.ambiguous_bar_count,
+            missing_classification_count=market_data.missing_classification_count,
+            ambiguous_classification_count=market_data.ambiguous_classification_count,
+            listing_date_conflict_count=market_data.listing_date_conflict_count,
+            missing_previous_close_count=market_data.missing_previous_close_count,
+            missing_price_rule_count=market_data.missing_price_rule_count,
+            ambiguous_price_rule_count=market_data.ambiguous_price_rule_count,
+            invalid_bar_count=market_data.invalid_bar_count,
+            unknown_limit_count=market_data.unknown_limit_count,
+        )
+        metrics = BacktestMetricsResponse(
+            order_count=backtest.metrics.order_count,
+            filled_order_count=backtest.metrics.filled_order_count,
+            unfilled_order_count=backtest.metrics.unfilled_order_count,
+            rejected_order_count=backtest.metrics.rejected_order_count,
+            fill_rate_pct=backtest.metrics.fill_rate_pct,
+            total_fees=backtest.metrics.total_fees,
+            final_equity=backtest.metrics.final_equity,
+            total_return_pct=backtest.metrics.total_return_pct,
+            max_drawdown_pct=backtest.metrics.max_drawdown_pct,
+            stale_position_days=backtest.metrics.stale_position_days,
+            unpriced_position_days=backtest.metrics.unpriced_position_days,
+        )
+        trades = [
+            BacktestTradeResponse(
+                signal_date=trade.signal_date,
+                execution_date=trade.execution_date,
+                instrument_id=trade.result.instrument_id,
+                side=trade.result.side.value,
+                status=trade.result.status.value,
+                reason=trade.result.reason,
+                filled_quantity=trade.result.filled_quantity,
+                fill_price=trade.result.fill_price,
+                gross_notional=trade.result.gross_notional,
+                commission=trade.result.commission,
+                stamp_tax=trade.result.stamp_tax,
+                transfer_fee=trade.result.transfer_fee,
+                total_fees=trade.result.total_fees,
+                cash_delta=trade.result.cash_delta,
+                realized_pnl=trade.result.realized_pnl,
+            )
+            for trade in backtest.trades
+        ]
+        equity_curve = [
+            BacktestEquityResponse(
+                trade_date=snapshot.trade_date,
+                cash=snapshot.cash,
+                market_value=snapshot.market_value,
+                equity=snapshot.equity,
+                stale_position_count=snapshot.stale_position_count,
+                unpriced_position_count=snapshot.unpriced_position_count,
+            )
+            for snapshot in backtest.equity_curve
+        ]
+        return TechnicalMomentumBacktestResponse(
+            strategy_name=result.strategy_name,
+            data_asof=market_data.asof,
+            start_date=request.start_date,
+            end_date=request.end_date,
+            session_count=len(market_data.sessions),
+            screen_count=len(result.signal_schedule.audits),
+            selected_signal_count=len(result.signal_schedule.decisions),
+            signals=[
+                TechnicalSignalResponse(
+                    signal_date=item.signal_date,
+                    decision_asof=item.decision_asof,
+                    execution_date=item.execution_date,
+                    instrument_id=item.instrument_id,
+                    score=item.score,
+                    reasons=list(item.reasons),
+                    risk_flags=list(item.risk_flags),
+                    reference_close=item.reference_close,
+                    quantity=item.quantity,
+                )
+                for item in result.signal_schedule.decisions
+            ],
+            screens=[
+                TechnicalScreenAuditResponse(
+                    trade_date=item.trade_date,
+                    decision_asof=item.decision_asof,
+                    observed_instruments=item.observed_instruments,
+                    eligible_instruments=item.eligible_instruments,
+                    universe_instruments=item.universe_instruments,
+                    classification_coverage_pct=item.classification_coverage_pct,
+                    selected_orders=item.selected_orders,
+                    excluded_by_reason=item.excluded_by_reason,
+                    warnings=list(item.warnings),
+                )
+                for item in result.signal_schedule.audits
+            ],
+            coverage=coverage,
+            metrics=metrics,
+            trades=trades,
+            equity_curve=equity_curve,
+            warnings=list(market_data.warnings),
+            assumptions=list(backtest.assumptions),
+        )
+
 
     @router.post("/run", response_model=BacktestRunResponse)
     def run_explicit_order_backtest(
@@ -199,6 +447,8 @@ def build_backtests_router(settings: Settings) -> APIRouter:
             master_available_instruments=market_data.master_available_instruments,
             missing_master_count=market_data.missing_master_count,
             ambiguous_master_count=market_data.ambiguous_master_count,
+            missing_master_session_count=market_data.missing_master_session_count,
+            ambiguous_master_session_count=market_data.ambiguous_master_session_count,
             not_yet_listed_count=market_data.not_yet_listed_count,
             delisted_count=market_data.delisted_count,
             unknown_listing_date_count=market_data.unknown_listing_date_count,

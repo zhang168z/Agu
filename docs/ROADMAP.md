@@ -46,27 +46,33 @@ Breadth uses only bars with a non-null source timestamp available at the request
 - [x] Add explainable rule-based ranking, history-completeness gates, and a read-only technical screening API.
 - [x] Add a strict event-date universe resolver using versioned instrument master, effective-dated classifications, and exchange-calendar snapshots with source/ingestion cutoffs.
 - [x] Integrate the event-date resolver into the technical screening API, using versioned bars, master, classification, and calendar data.
-- [ ] Validate complete historical provider coverage and integrate the resolver into execution-aware backtesting before claiming survivorship-free results.
+- [x] Integrate the event-date resolver into execution-aware technical backtesting.
+- [ ] Validate complete historical provider coverage and survivorship-free universe coverage before claiming unbiased results.
 - [x] Add point-in-time TTM revenue/profit/cash-flow and core balance-sheet ratio snapshot.
 - [ ] Add fundamentals quality, valuation multiples, peer normalization, and volume/price pattern filters.
 - [ ] Candidate dossier with evidence links and freshness.
 - [ ] AI-assisted synthesis behind an optional provider adapter.
 
 ## Gate 4 — Backtesting
-- [ ] Point-in-time universe and historical instrument status.
+- [x] Resolve event-time instrument master/status, effective-dated classification, exchange calendar, price-limit rules, and previous-close references at each session's pre-open cutoff; report missing/ambiguous master-session coverage.
 - [x] Add a conservative opening-price execution primitive with configurable fees/slippage, a T+1 lot ledger, and fail-closed handling of missing bars, suspensions, unknown limits, and limit-locked opens.
 - [x] Add an event-driven runner for explicit next-session order schedules, T+1 ledger execution, cash/position constraints, daily NAV, fees, fill rate, drawdown, and stale marks.
 - [x] Load versioned daily execution bars, prior closes, exchange calendars, classifications, and price-limit rules into the execution model with explicit coverage counters.
 - [x] Expose the explicit-order backtest runner through a local API endpoint returning trades, daily NAV, fees, drawdown, coverage warnings, and modelling assumptions.
-- [ ] Integrate strategy signal generation and point-in-time data retrieval; add corporate actions, partial/queue-aware fills, and out-of-sample/walk-forward evaluation.
+- [x] Bound each backtest data load to 1,000 instruments and 250 exchange sessions to prevent unbounded local-memory materialization.
+- [x] Integrate a rule-based technical momentum buy-and-hold baseline with event-date point-in-time screens, pre-open decision cutoffs, configurable weekly signal frequency, risk gates, lot sizing, and the existing event-driven execution engine.
+- [ ] Add exits/rebalancing, corporate actions, and partial/queue-aware fills.
 - [ ] Out-of-sample and walk-forward evaluation.
 - [x] Append-only strategy versions, validation evidence, and explicit manual promotion/rejection gate.
+
+
+Historical signal replay requires event-time ingestion snapshots; a backfill imported after the decision cutoff is deliberately excluded. The current strategy baseline is buy-once/hold with no exits or rebalancing. Realized OHLCV bars use the dataset cutoff; previous-close versions used for limit checks use each session's 09:00 Asia/Shanghai cutoff. Instrument-master, effective-dated classification, exchange-calendar, price-limit-rule, and previous-close references now use each execution session's 09:00 Asia/Shanghai cutoff. Realized OHLCV outcome bars remain selected at the dataset cutoff. Complete provider coverage and survivorship-free historical-universe validation remain open.
 
 ## Gate 5 — Personal chart library
 - [x] Local chart image upload, metadata, preferred/rejected/neutral feedback, and private local retrieval.
 - [x] Normalized OHLCV signatures and bounded nearest-neighbor retrieval for linked daily chart samples.
-- [x] Descriptive 5/10/20/60-session close-to-close forward-return summaries for retrieved matches, with explicit non-executable and data-lineage caveats.
-- [ ] Sample-size, overlapping-window dependence, selection-bias, and market-regime breakdown reporting.
+- [x] Descriptive 5/10/20/60-session close-to-close forward-return summaries using query-cutoff point-in-time bar/calendar versions; fail closed on calendar gaps and disclose non-executable/data-lineage caveats.
+- [x] Add per-horizon sample counts, greedy non-overlapping-window summaries, and persisted event-date market-regime breakdowns; disclose remaining similarity-selection bias and incomplete regime coverage.
 - [ ] Explicit user consent before any image or personal context leaves the device.
 
 ## Gate 6 — Research agents and scheduled workflows

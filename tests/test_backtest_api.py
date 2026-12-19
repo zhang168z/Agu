@@ -25,6 +25,7 @@ def _seed_backtest_database(settings):
     execution_day = date(2026, 12, 21)
     previous_day = date(2026, 12, 17)
     source_asof = datetime(2026, 12, 17, 8, tzinfo=UTC)
+    calendar_asof = datetime(2026, 12, 16, 8, tzinfo=UTC)
     import_instruments(
         connection,
         [
@@ -61,9 +62,9 @@ def _seed_backtest_database(settings):
     import_trading_calendar(
         connection,
         [
-            TradingSession("SH", previous_day, True, date(2026, 12, 16), source_asof),
-            TradingSession("SH", signal_day, True, previous_day, source_asof),
-            TradingSession("SH", execution_day, True, signal_day, source_asof),
+            TradingSession("SH", previous_day, True, date(2026, 12, 16), calendar_asof),
+            TradingSession("SH", signal_day, True, previous_day, calendar_asof),
+            TradingSession("SH", execution_day, True, signal_day, calendar_asof),
         ],
         source="fixture",
         batch_id="calendar",
@@ -121,6 +122,21 @@ def _seed_backtest_database(settings):
         ],
         source="fixture",
         batch_id="bars",
+    )
+    connection.execute(
+        "UPDATE instrument_master_versions SET ingested_at = source_asof"
+    )
+    connection.execute(
+        "UPDATE instrument_classifications SET ingested_at = source_asof"
+    )
+    connection.execute(
+        "UPDATE trade_calendar_versions SET ingested_at = source_asof"
+    )
+    connection.execute(
+        "UPDATE price_limit_rules SET ingested_at = source_asof"
+    )
+    connection.execute(
+        "UPDATE daily_bar_versions SET ingested_at = source_asof"
     )
     connection.close()
     return signal_day, execution_day
