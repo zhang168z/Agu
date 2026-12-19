@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
+from decimal import Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,3 +95,166 @@ def build_walk_forward_folds(
             f"at least {required} sessions are required to build one walk-forward fold"
         )
     return tuple(folds)
+
+
+@dataclass(frozen=True, slots=True)
+class WalkForwardEquityPoint:
+    """One chained out-of-sample observation, indexed from 100 at the first fold."""
+
+    trade_date: date
+    fold_number: int
+    equity_index: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
+class WalkForwardFoldEvaluation:
+    """A single fixed-parameter fold result; training sessions are warmup only."""
+
+    fold: WalkForwardFold
+    strategy_result: object
+
+
+@dataclass(frozen=True, slots=True)
+class WalkForwardEvaluation:
+    folds: tuple[WalkForwardFoldEvaluation, ...]
+    stitched_equity_curve: tuple[WalkForwardEquityPoint, ...]
+    stitched_total_return_pct: Decimal | None
+    stitched_max_drawdown_pct: Decimal | None
+    assumptions: tuple[str, ...]
+
+
+def run_technical_momentum_walk_forward(
+    connection,
+    *,
+    start_date: date,
+    end_date: date,
+    data_asof: datetime,
+    backtest_config,
+    strategy_config,
+    train_sessions: int,
+    test_sessions: int,
+    step_sessions: int | None = None,
+    expanding: bool = True,
+) -> WalkForwardEvaluation:
+    """Run fixed-parameter technical momentum folds and report stitched OOS results.
+
+    Training windows are indicator warmup only: no orders are generated before
+    each fold's test_start. Each fold starts with fresh initial cash. OOS metrics
+    use the immediately preceding close as the baseline, and test windows cannot
+    overlap. This is evaluation, not parameter fitting or optimization.
+    """
+    from agu.backtest_data import MAX_EXECUTION_SESSIONS
+    from agu.technical_strategy import (
+        load_a_share_sessions,
+        run_technical_momentum_backtest,
+    )
+
+    sessions = load_a_share_sessions(
+        connection,
+        start_date=start_date,
+        end_date=end_date,
+        asof=data_asof,
+        exchanges=strategy_config.exchanges,
+    )
+    if len(sessions) > MAX_EXECUTION_SESSIONS:
+        raise ValueError(
+            f"walk-forward evaluation is limited to {MAX_EXECUTION_SESSIONS} sessions"
+        )
+    folds = build_walk_forward_folds(
+        sessions,
+        train_sessions=train_sessions,
+        test_sessions=test_sessions,
+        step_sessions=step_sessions,
+        expanding=expanding,
+    )
+    if any(len(fold.train_sessions) < strategy_config.lookback_sessions for fold in folds):
+        raise ValueError(
+            "every training window must contain at least strategy lookback_sessions "
+            "for indicator warmup"
+        )
+
+    evaluations: list[WalkForwardFoldEvaluation] = []
+    stitched: list[WalkForwardEquityPoint] = []
+    chained_index: Decimal | None = Decimal("100")
+    previous_equity: Decimal | None = None
+
+    for fold in folds:
+        strategy_result = run_technical_momentum_backtest(
+            connection,
+            start_date=fold.train_start,
+            end_date=fold.test_end,
+            data_asof=data_asof,
+            backtest_config=backtest_config,
+            strategy_config=strategy_config,
+            signal_start_date=fold.test_start,
+            metrics_start_date=fold.test_start,
+        )
+        curve = strategy_result.result.equity_curve
+        test_start_index = next(
+            index
+            for index, snapshot in enumerate(curve)
+            if snapshot.trade_date == fold.test_start
+        )
+        if test_start_index == 0:
+            raise ValueError("fold test window has no preceding equity baseline")
+        baseline = curve[test_start_index - 1].equity
+        if baseline is None or baseline <= 0:
+            chained_index = None
+            previous_equity = None
+        else:
+            previous_equity = baseline
+
+        for snapshot in curve[test_start_index:]:
+            if snapshot.equity is None or previous_equity is None or previous_equity <= 0:
+                chained_index = None
+            elif chained_index is not None:
+                chained_index *= snapshot.equity / previous_equity
+            stitched.append(
+                WalkForwardEquityPoint(
+                    trade_date=snapshot.trade_date,
+                    fold_number=fold.fold_number,
+                    equity_index=chained_index,
+                )
+            )
+            previous_equity = snapshot.equity
+        evaluations.append(
+            WalkForwardFoldEvaluation(
+                fold=fold,
+                strategy_result=strategy_result,
+            )
+        )
+
+    index_values = [
+        point.equity_index
+        for point in stitched
+        if point.equity_index is not None
+    ]
+    complete_curve = len(index_values) == len(stitched) and bool(index_values)
+    total_return = (
+        (index_values[-1] / Decimal("100") - Decimal("1")) * Decimal("100")
+        if complete_curve
+        else None
+    )
+    peak: Decimal | None = None
+    drawdown = Decimal("0")
+    for value in index_values:
+        peak = value if peak is None else max(peak, value)
+        drawdown = max(drawdown, (Decimal("1") - value / peak) * Decimal("100"))
+    return WalkForwardEvaluation(
+        folds=tuple(evaluations),
+        stitched_equity_curve=tuple(stitched),
+        stitched_total_return_pct=total_return,
+        stitched_max_drawdown_pct=drawdown if complete_curve else None,
+        assumptions=(
+            "This runner evaluates fixed strategy parameters; it does not train, "
+            "fit, or optimize parameters on the training window.",
+            "Training sessions are used only to warm up point-in-time indicators; "
+            "the portfolio starts with fresh initial cash at each test boundary.",
+            "OOS returns are chained fold by fold from the equity close immediately "
+            "before each test window; test windows are disjoint.",
+            "Each fold independently loads at most 250 sessions and 1,000 candidate "
+            "instruments under the existing execution-data limits.",
+            "If any OOS equity observation is unavailable, stitched total return "
+            "and maximum drawdown are withheld rather than interpolated.",
+        ),
+    )
