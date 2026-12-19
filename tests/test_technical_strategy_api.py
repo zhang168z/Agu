@@ -62,6 +62,7 @@ def test_technical_momentum_backtest_api_returns_signal_audit_and_execution(monk
         ambiguous_master_count=0,
         not_yet_listed_count=0,
         delisted_count=0,
+        inactive_status_count=0,
         unknown_listing_date_count=0,
         missing_bar_count=0,
         ambiguous_bar_count=0,
