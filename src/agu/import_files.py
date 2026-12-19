@@ -128,7 +128,9 @@ def iter_daily_bars_parquet(
 
         turnover_expr = column("turnover") if "turnover" in available else "NULL"
         source_asof_expr = (
-            column("source_asof") if "source_asof" in available else "NULL"
+            f"CAST({column('source_asof')} AS VARCHAR)"
+            if "source_asof" in available
+            else "NULL"
         )
         query = f"""
             SELECT {column("instrument_id")},
