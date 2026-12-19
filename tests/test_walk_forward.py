@@ -46,7 +46,10 @@ def test_walk_forward_step_can_leave_gaps_without_overlapping_tests():
     [
         ({"train_sessions": 0, "test_sessions": 2}, "train_sessions"),
         ({"train_sessions": 2, "test_sessions": 0}, "test_sessions"),
-        ({"train_sessions": 2, "test_sessions": 3, "step_sessions": 2}, "step_sessions"),
+        (
+            {"train_sessions": 2, "test_sessions": 3, "step_sessions": 2},
+            "step_sessions",
+        ),
     ],
 )
 def test_walk_forward_rejects_invalid_window_sizes(kwargs, message):
