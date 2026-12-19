@@ -122,6 +122,19 @@ def test_technical_momentum_backtest_api_returns_signal_audit_and_execution(monk
             ),
         ),
         limitations=("event-time signal cutoff",),
+        entry_candidates=(
+            TechnicalSignalDecision(
+                signal_date=signal_date,
+                decision_asof=datetime(2026, 1, 6, 1, tzinfo=UTC),
+                execution_date=execution_date,
+                instrument_id="600000.SH",
+                score=5,
+                reasons=("positive_20_session_momentum",),
+                risk_flags=(),
+                reference_close=Decimal("10"),
+                quantity=100,
+            ),
+        ),
     )
     strategy_result = TechnicalStrategyBacktest(
         strategy_name="technical_momentum_with_risk_exits",
@@ -178,6 +191,8 @@ def test_technical_momentum_backtest_api_returns_signal_audit_and_execution(monk
     assert payload["session_count"] == 2
     assert payload["screen_count"] == 1
     assert payload["selected_signal_count"] == 1
+    assert payload["candidate_signal_count"] == 1
+    assert payload["candidate_signals"][0]["instrument_id"] == "600000.SH"
     assert payload["signals"][0]["instrument_id"] == "600000.SH"
     assert payload["signals"][0]["quantity"] == 100
     assert payload["screens"][0]["excluded_by_reason"]["score_below_minimum"] == 4

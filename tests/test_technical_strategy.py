@@ -650,7 +650,7 @@ def test_technical_strategy_uses_event_time_versions_and_executes_next_session(t
         ].limit_state == LimitState.NORMAL
         assert result.result.trades[0].result.status.value == "filled"
         assert any(
-            "Entry candidates are selected at most once" in limitation
+            "Initial entries use the first screen" in limitation
             for limitation in result.result.assumptions
         )
     finally:
@@ -749,6 +749,8 @@ def test_technical_momentum_rejects_more_than_1000_unique_instruments_before_loa
 
 
 def test_exit_callback_schedules_next_session_stop_loss():
+    from agu.backtest import BacktestSessionState
+    from agu.execution import PositionLot
     from agu.technical_strategy import _build_exit_callback
 
     sessions = (date(2026, 1, 5), date(2026, 1, 6), date(2026, 1, 7))
@@ -764,9 +766,6 @@ def test_exit_callback_schedules_next_session_stop_loss():
             }
         },
     )
-    from agu.backtest import BacktestSessionState
-    from agu.execution import PositionLot
-
     state = BacktestSessionState(
         trade_date=sessions[1],
         next_session=sessions[2],
@@ -857,3 +856,57 @@ def test_exit_callback_schedules_next_session_close_below_moving_average():
 def test_strategy_config_validates_trend_exit_window():
     with pytest.raises(ValueError, match="trend_exit_sessions"):
         TechnicalMomentumConfig(trend_exit_sessions=4)
+
+
+
+def test_dynamic_candidate_queue_refills_vacant_slot_on_next_session():
+    from agu.backtest import BacktestSessionState
+    from agu.technical_strategy import _build_exit_callback
+
+    sessions = tuple(
+        date(2026, 1, 5) + timedelta(days=index) for index in range(4)
+    )
+    signal_date = sessions[2]
+    candidate = TechnicalSignalDecision(
+        signal_date=signal_date,
+        decision_asof=datetime(2026, 1, 7, 1, tzinfo=UTC),
+        execution_date=sessions[3],
+        instrument_id="600001.SH",
+        score=8,
+        reasons=("positive_20_session_momentum",),
+        risk_flags=(),
+        reference_close=Decimal("10"),
+        quantity=900,
+    )
+    callback = _build_exit_callback(
+        sessions,
+        TechnicalMomentumConfig(
+            max_positions=1,
+            allocation_fraction=Decimal("0.10"),
+            cash_buffer_fraction=Decimal("0.05"),
+            stop_loss_fraction=Decimal("0.5"),
+            trailing_stop_fraction=Decimal("0.5"),
+            max_holding_sessions=250,
+            trend_exit_sessions=20,
+        ),
+        {},
+        {signal_date: [candidate]},
+        first_signal_date=sessions[1],
+    )
+    state = BacktestSessionState(
+        trade_date=signal_date,
+        next_session=sessions[3],
+        cash=Decimal("10000"),
+        positions=(),
+        marks={},
+        bars={},
+        session_trades=(),
+    )
+
+    orders = callback(state)
+
+    assert len(orders) == 1
+    assert orders[0].instrument_id == "600001.SH"
+    assert orders[0].side == OrderSide.BUY
+    assert orders[0].trade_date == sessions[3]
+    assert orders[0].quantity == 100

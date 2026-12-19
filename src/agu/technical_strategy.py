@@ -1,9 +1,7 @@
-"""Point-in-time technical momentum entries with next-session risk exits.
+"""Point-in-time technical momentum with dynamic next-session portfolio entries.
 
-Entry screens use event-date information available before the next open. Fixed
-stop-loss, trailing-stop, maximum-holding, and moving-average trend exits are
-evaluated after each close and submitted for the following session. Dynamic
-re-entry and portfolio rebalancing are not yet implemented.
+Entry screens use information available before the next open. Risk exits are
+confirmed after each close; later screens refill vacant slots on the next open.
 """
 from __future__ import annotations  # noqa: I001
 
@@ -125,6 +123,7 @@ class TechnicalSignalSchedule:
     decisions: tuple[TechnicalSignalDecision, ...]
     audits: tuple[TechnicalScreenAudit, ...]
     limitations: tuple[str, ...]
+    entry_candidates: tuple[TechnicalSignalDecision, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,12 +295,11 @@ def generate_technical_order_schedule(
     initial_cash: Decimal,
     config: TechnicalMomentumConfig = TechnicalMomentumConfig(),
 ) -> TechnicalSignalSchedule:
-    """Generate bounded event-date entry signals and next-session buy orders.
+    """Generate initial orders and a bounded queue of point-in-time candidates.
 
-    The screen is rerun only at the configured session frequency. Every screen
-    uses a 09:00 Asia/Shanghai decision cutoff on its next execution session.
-    Each instrument is selected at most once; exits are handled by the backtest
-    close callback, while dynamic re-entry and rebalancing remain out of scope.
+    Screens run only at the configured session frequency and use the 09:00
+    Asia/Shanghai cutoff before the next open. The first screen creates initial
+    orders; later screens supply candidates for vacant slots after exits.
     """
     ordered_sessions = tuple(sessions)
     if len(ordered_sessions) < 2:
@@ -316,10 +314,16 @@ def generate_technical_order_schedule(
         * config.allocation_fraction
         * (Decimal("1") - config.cash_buffer_fraction)
     )
-    selected_ids: set[str] = set()
     orders: list[BacktestOrder] = []
     decisions: list[TechnicalSignalDecision] = []
+    entry_candidates: list[TechnicalSignalDecision] = []
+    candidate_instrument_ids: set[str] = set()
     audits: list[TechnicalScreenAudit] = []
+    first_signal_date = (
+        ordered_sessions[config.lookback_sessions - 1]
+        if len(ordered_sessions) > config.lookback_sessions
+        else None
+    )
 
     signal_indices = range(
         config.lookback_sessions - 1,
@@ -332,8 +336,6 @@ def generate_technical_order_schedule(
             "increase signal_frequency_sessions or shorten the date range"
         )
     for signal_index in signal_indices:
-        if len(selected_ids) >= config.max_positions:
-            break
         signal_date = ordered_sessions[signal_index]
         next_session = ordered_sessions[signal_index + 1]
         decision_asof = _decision_cutoff(next_session)
@@ -348,6 +350,7 @@ def generate_technical_order_schedule(
         )
         excluded: dict[str, int] = {}
         selected_this_date = 0
+        selected_this_screen: set[str] = set()
 
         for candidate in screen.items:
             if candidate.trade_date != signal_date:
@@ -371,17 +374,19 @@ def generate_technical_order_schedule(
                     excluded.get("excluded_risk_flags", 0) + 1
                 )
                 continue
-            if candidate.instrument_id in selected_ids:
-                excluded["already_entered"] = excluded.get("already_entered", 0) + 1
+            if candidate.instrument_id in selected_this_screen:
+                excluded["duplicate_candidate"] = (
+                    excluded.get("duplicate_candidate", 0) + 1
+                )
                 continue
             if candidate.exchange not in config.exchanges:
                 excluded["exchange_not_configured"] = (
                     excluded.get("exchange_not_configured", 0) + 1
                 )
                 continue
-            if len(selected_ids) >= config.max_positions:
-                excluded["max_positions_reached"] = (
-                    excluded.get("max_positions_reached", 0) + 1
+            if selected_this_date >= config.max_positions:
+                excluded["screen_candidate_limit_reached"] = (
+                    excluded.get("screen_candidate_limit_reached", 0) + 1
                 )
                 continue
             if not _next_session_is_known(
@@ -396,6 +401,15 @@ def generate_technical_order_schedule(
                 )
                 continue
 
+            if (
+                candidate.instrument_id not in candidate_instrument_ids
+                and len(candidate_instrument_ids) >= MAX_EXECUTION_INSTRUMENTS
+            ):
+                excluded["candidate_pool_cap_reached"] = (
+                    excluded.get("candidate_pool_cap_reached", 0) + 1
+                )
+                continue
+            candidate_instrument_ids.add(candidate.instrument_id)
             reference_close = Decimal(str(candidate.close))
             lots = (budget / reference_close / Decimal(config.lot_size)).to_integral_value(
                 rounding=ROUND_FLOOR
@@ -414,21 +428,22 @@ def generate_technical_order_schedule(
                 quantity=quantity,
                 lot_size=config.lot_size,
             )
-            orders.append(BacktestOrder(signal_date=signal_date, order=order))
-            decisions.append(
-                TechnicalSignalDecision(
-                    signal_date=signal_date,
-                    decision_asof=decision_asof,
-                    execution_date=next_session,
-                    instrument_id=candidate.instrument_id,
-                    score=candidate.score,
-                    reasons=candidate.reasons,
-                    risk_flags=candidate.risk_flags,
-                    reference_close=reference_close,
-                    quantity=quantity,
-                )
+            decision = TechnicalSignalDecision(
+                signal_date=signal_date,
+                decision_asof=decision_asof,
+                execution_date=next_session,
+                instrument_id=candidate.instrument_id,
+                score=candidate.score,
+                reasons=candidate.reasons,
+                risk_flags=candidate.risk_flags,
+                reference_close=reference_close,
+                quantity=quantity,
             )
-            selected_ids.add(candidate.instrument_id)
+            entry_candidates.append(decision)
+            if signal_date == first_signal_date:
+                orders.append(BacktestOrder(signal_date=signal_date, order=order))
+                decisions.append(decision)
+            selected_this_screen.add(candidate.instrument_id)
             selected_this_date += 1
 
         audits.append(
@@ -449,18 +464,20 @@ def generate_technical_order_schedule(
         orders=tuple(orders),
         decisions=tuple(decisions),
         audits=tuple(audits),
+        entry_candidates=tuple(entry_candidates),
         limitations=(
             (
                 "Signals are generated from event-date point-in-time technical screens "
                 "using a 09:00 Asia/Shanghai cutoff before the next session open."
             ),
             (
-                "Entry candidates are selected at most once; dynamic replacement "
-                "entries and portfolio rebalancing are not implemented."
+                "Initial entries use the first screen; later point-in-time screens "
+                "form a bounded queue for next-session replacement entries."
             ),
             (
-                "Position size is fixed from the signal-date close; next-open gaps can "
-                "cause conservative execution rejection or unfilled orders."
+                "Initial position size uses the signal-date close; replacement entries "
+                "are sized from marked portfolio equity and available cash. Next-open "
+                "gaps can still cause conservative execution rejection."
             ),
             (
                 "Signal screens run at the configured session frequency; intermediate "
@@ -536,9 +553,13 @@ def _load_point_in_time_exit_bars(connection, instrument_ids, sessions):
 
 
 def _build_exit_callback(
-    sessions, config: TechnicalMomentumConfig, point_in_time_bars_by_date
+    sessions,
+    config: TechnicalMomentumConfig,
+    point_in_time_bars_by_date,
+    entry_candidates_by_date=None,
+    first_signal_date=None,
 ):
-    """Build a stateful callback for close-confirmed next-session risk exits."""
+    """Build a callback for next-session risk exits and candidate-based entries."""
     from collections import defaultdict
 
     session_index = {session: index for index, session in enumerate(sessions)}
@@ -619,6 +640,55 @@ def _build_exit_callback(
                         lot_size=config.lot_size,
                     )
                 )
+        if (
+            entry_candidates_by_date
+            and state.trade_date != first_signal_date
+        ):
+            marked_value = Decimal("0")
+            fully_marked = True
+            for instrument_id, lots in lots_by_id.items():
+                mark = state.marks.get(instrument_id)
+                if mark is None:
+                    fully_marked = False
+                    break
+                marked_value += mark * sum(lot.quantity for lot in lots)
+            equity = state.cash + marked_value if fully_marked else Decimal("0")
+            available_budget = max(
+                Decimal("0"),
+                state.cash - equity * config.cash_buffer_fraction,
+            )
+            per_position_budget = equity * config.allocation_fraction
+            pending_ids: set[str] = set()
+            candidates = sorted(
+                entry_candidates_by_date.get(state.trade_date, ()),
+                key=lambda item: (-item.score, item.instrument_id),
+            )
+            for candidate in candidates:
+                occupied = set(lots_by_id).union(pending_ids)
+                if len(occupied) >= config.max_positions:
+                    break
+                if candidate.instrument_id in occupied:
+                    continue
+                budget = min(per_position_budget, available_budget)
+                lots = (
+                    budget
+                    / candidate.reference_close
+                    / Decimal(config.lot_size)
+                ).to_integral_value(rounding=ROUND_FLOOR)
+                quantity = int(lots) * config.lot_size
+                if quantity <= 0:
+                    continue
+                orders.append(
+                    OrderRequest(
+                        instrument_id=candidate.instrument_id,
+                        trade_date=state.next_session,
+                        side=OrderSide.BUY,
+                        quantity=quantity,
+                        lot_size=config.lot_size,
+                    )
+                )
+                pending_ids.add(candidate.instrument_id)
+                available_budget -= candidate.reference_close * quantity
         return tuple(orders)
 
     return callback
@@ -656,11 +726,12 @@ def run_technical_momentum_backtest(
         initial_cash=backtest_config.initial_cash,
         config=strategy_config,
     )
-    if not schedule.orders:
+    entry_candidates = getattr(schedule, "entry_candidates", ())
+    if not schedule.orders and not entry_candidates:
         raise LookupError("no qualifying technical signals produced an order")
-
     instrument_ids = sorted(
         {item.order.instrument_id for item in schedule.orders}
+        | {item.instrument_id for item in entry_candidates}
     )
     if len(instrument_ids) > MAX_EXECUTION_INSTRUMENTS:
         raise ValueError(
@@ -681,6 +752,16 @@ def run_technical_momentum_backtest(
 
     point_in_time_exit_bars = _load_point_in_time_exit_bars(
         connection, instrument_ids, sessions
+    )
+    entry_candidates_by_date: dict[date, list[TechnicalSignalDecision]] = {}
+    for candidate in entry_candidates:
+        entry_candidates_by_date.setdefault(candidate.signal_date, []).append(
+            candidate
+        )
+    first_signal_date = (
+        sessions[strategy_config.lookback_sessions - 1]
+        if len(sessions) > strategy_config.lookback_sessions
+        else None
     )
     result = run_backtest(
         schedule.orders,
@@ -706,7 +787,11 @@ def run_technical_momentum_backtest(
             ),
         ),
         on_session_close=_build_exit_callback(
-            sessions, strategy_config, point_in_time_exit_bars
+            sessions,
+            strategy_config,
+            point_in_time_exit_bars,
+            entry_candidates_by_date,
+            first_signal_date,
         ),
     )
     return TechnicalStrategyBacktest(
