@@ -235,7 +235,7 @@ def run_technical_momentum_walk_forward(
         if complete_curve
         else None
     )
-    peak: Decimal | None = None
+    peak: Decimal | None = Decimal("100") if complete_curve else None
     drawdown = Decimal("0")
     for value in index_values:
         peak = value if peak is None else max(peak, value)
