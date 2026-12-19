@@ -861,7 +861,6 @@ def test_strategy_config_validates_trend_exit_window():
 
 def test_dynamic_candidate_queue_refills_vacant_slot_on_next_session():
     from agu.backtest import BacktestSessionState
-    from agu.execution import PositionLot
     from agu.technical_strategy import _build_exit_callback
 
     sessions = tuple(
