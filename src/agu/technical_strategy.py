@@ -52,6 +52,7 @@ class TechnicalMomentumConfig:
     stop_loss_fraction: Decimal = Decimal("0.08")
     trailing_stop_fraction: Decimal = Decimal("0.15")
     max_holding_sessions: int = 60
+    trend_exit_sessions: int = 20
 
     def __post_init__(self) -> None:
         if not 1 <= self.max_positions <= 50:
@@ -78,6 +79,8 @@ class TechnicalMomentumConfig:
             raise ValueError("trailing_stop_fraction must be between 0 and 1")
         if not 1 <= self.max_holding_sessions <= 250:
             raise ValueError("max_holding_sessions must be between 1 and 250")
+        if not 5 <= self.trend_exit_sessions <= 60:
+            raise ValueError("trend_exit_sessions must be between 5 and 60")
         normalized_exchanges = tuple(
             exchange.strip().upper() for exchange in self.exchanges
         )
@@ -472,7 +475,7 @@ def generate_technical_order_schedule(
 
 
 
-def _build_exit_callback(sessions, config: TechnicalMomentumConfig):
+def _build_exit_callback(sessions, config: TechnicalMomentumConfig, bars_by_date):
     """Build a stateful callback for close-confirmed next-session risk exits."""
     from collections import defaultdict
 
@@ -516,7 +519,27 @@ def _build_exit_callback(sessions, config: TechnicalMomentumConfig):
                     Decimal("1") - config.trailing_stop_fraction
                 )
                 time_exit = held_sessions >= config.max_holding_sessions
-                if fixed_stop or trailing_stop or time_exit:
+                current_index = session_index[state.trade_date]
+                trend_start = current_index - config.trend_exit_sessions + 1
+                trend_closes = []
+                if trend_start >= 0:
+                    for session in sessions[trend_start : current_index + 1]:
+                        historical_bar = bars_by_date.get(session, {}).get(
+                            instrument_id
+                        )
+                        if (
+                            historical_bar is not None
+                            and not historical_bar.suspended
+                            and historical_bar.volume > 0
+                        ):
+                            trend_closes.append(historical_bar.close)
+                trend_exit = (
+                    len(trend_closes) == config.trend_exit_sessions
+                    and mark
+                    < sum(trend_closes, start=Decimal("0"))
+                    / Decimal(config.trend_exit_sessions)
+                )
+                if fixed_stop or trailing_stop or time_exit or trend_exit:
                     pending_exits.add(instrument_id)
 
             if instrument_id not in pending_exits:
@@ -606,14 +629,17 @@ def run_technical_momentum_backtest(
             *schedule.limitations,
             (
                 "Risk exits use close-confirmed fixed stop-loss, trailing stop, or "
-                "maximum holding sessions and execute no earlier than the next open."
+                "maximum holding sessions, or a close below the configured "
+                "simple moving average and execute no earlier than the next open."
             ),
             (
                 "Unfilled or T+1-blocked exit orders remain pending and are retried "
                 "on later sessions."
             ),
         ),
-        on_session_close=_build_exit_callback(sessions, strategy_config),
+        on_session_close=_build_exit_callback(
+            sessions, strategy_config, execution_data.bars_by_date
+        ),
     )
     return TechnicalStrategyBacktest(
         strategy_name="technical_momentum_with_risk_exits",
