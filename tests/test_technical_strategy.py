@@ -753,7 +753,11 @@ def test_exit_callback_schedules_next_session_stop_loss():
             stop_loss_fraction=Decimal("0.08"),
             trailing_stop_fraction=Decimal("0.15"),
         ),
-        {},
+        {
+            sessions[1]: {
+                "600000.SH": (Decimal("9"), Decimal("9")),
+            }
+        },
     )
     from agu.backtest import BacktestSessionState
     from agu.execution import PositionLot
@@ -817,7 +821,13 @@ def test_exit_callback_schedules_next_session_close_below_moving_average():
             max_holding_sessions=250,
             trend_exit_sessions=20,
         ),
-        bars_by_date,
+        {
+            session: {
+                instrument_id: (bar.high, bar.close)
+                for instrument_id, bar in bars.items()
+            }
+            for session, bars in bars_by_date.items()
+        },
     )
     state = BacktestSessionState(
         trade_date=sessions[19],
