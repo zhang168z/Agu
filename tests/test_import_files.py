@@ -92,7 +92,7 @@ def test_parquet_reader_fetches_bounded_batches_and_normalizes_types(tmp_path: P
     assert len(rows) == 2
     assert rows[0].trade_date == date(2026, 12, 17)
     assert rows[0].volume == 1000
-    assert rows[0].source_asof == datetime(2026, 12, 17, 8, tzinfo=UTC)
+    assert rows[0].source_asof == "2026-12-17 08:00:00+00"
     assert rows[1].close == Decimal("10.60")
 
 
@@ -132,9 +132,9 @@ def test_file_import_rolls_back_all_chunks_when_a_later_row_is_invalid(tmp_path:
     connection = initialize_database(settings)
     path = tmp_path / "invalid-bars.csv"
     path.write_text(
-        "instrument_id,trade_date,open,high,low,close,volume,source_asof\\n"
-        "600000.SH,2026-12-17,10,10.5,9.8,10.2,1000,2026-12-17T08:00:00+00:00\\n"
-        "600000.SH,2026-12-18,10.2,10.3,10.1,10.6,1200,2026-12-18T08:00:00+00:00\\n",
+        "instrument_id,trade_date,open,high,low,close,volume,source_asof\n"
+        "600000.SH,2026-12-17,10,10.5,9.8,10.2,1000,2026-12-17T08:00:00+00:00\n"
+        "600000.SH,2026-12-18,10.2,10.3,10.1,10.6,1200,2026-12-18T08:00:00+00:00\n",
         encoding="utf-8",
     )
     try:
