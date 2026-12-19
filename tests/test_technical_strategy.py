@@ -416,6 +416,11 @@ def test_strategy_backtest_connects_signals_to_realized_execution_data(monkeypat
         "load_execution_market_data",
         lambda *args, **kwargs: market_data,
     )
+    monkeypatch.setattr(
+        strategy,
+        "_load_point_in_time_exit_bars",
+        lambda *args, **kwargs: {},
+    )
     backtest_config = BacktestConfig(
         initial_cash=Decimal("10000"),
         execution_costs=ExecutionCostConfig(
