@@ -1,12 +1,13 @@
-"""Deterministic event-driven backtest runner over an explicit order schedule.
+""""Deterministic A-share backtest runner with next-session strategy callbacks.
 
-The engine consumes precomputed orders and daily execution bars. It does not
-generate trading signals or claim that daily OHLCV proves opening-auction fills.
+The engine executes orders at the next open session. Optional close callbacks
+allow strategies to inspect the completed session and create orders for the
+following session without same-close execution or look-ahead.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -18,6 +19,7 @@ from agu.execution import (
     ExecutionStatus,
     OrderRequest,
     PortfolioLedger,
+    PositionLot,
 )
 
 
@@ -46,6 +48,24 @@ class BacktestTrade:
     signal_date: date
     execution_date: date
     result: ExecutionResult
+
+
+@dataclass(frozen=True, slots=True)
+class BacktestSessionState:
+    """Read-only strategy view after a session has closed and NAV is marked."""
+
+    trade_date: date
+    next_session: date
+    cash: Decimal
+    positions: tuple[PositionLot, ...]
+    marks: Mapping[str, Decimal]
+    bars: Mapping[str, DailyExecutionBar]
+    session_trades: tuple[BacktestTrade, ...]
+
+
+SessionCloseCallback = Callable[
+    [BacktestSessionState], Sequence[OrderRequest]
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,13 +126,18 @@ def run_backtest(
     bars_by_date: Mapping[date, Mapping[str, DailyExecutionBar]],
     config: BacktestConfig,
     input_limitations: Sequence[str] = (),
+    on_session_close: SessionCloseCallback | None = None,
 ) -> BacktestResult:
-    """Run next-session open orders with T+1, costs, conservative fills, and daily NAV.
+    """Run next-session open orders with T+1, costs, and daily NAV.
 
-    Every order must be signalled on an open session and execute on the next
-    open session. Missing marks carry forward the last traded close and are
-    counted as stale; positions without any known close make that day's NAV
-    unavailable rather than being valued at zero.
+    Static orders and callback-generated orders must execute on the next open
+    session. The callback runs after that session's close mark and receives a
+    snapshot of cash, lots, marks, bars, and fills from that session. It may
+    only create orders for the following session. It is not called on the final
+    session because no later execution session exists.
+
+    Missing marks carry forward the last traded close and are counted as stale;
+    positions without any known close make that day's NAV unavailable.
     """
     ordered_sessions = tuple(sessions)
     if not ordered_sessions:
@@ -144,6 +169,7 @@ def run_backtest(
 
     for trade_date in ordered_sessions:
         day_bars = bars_by_date.get(trade_date, {})
+        session_trade_start = len(trades)
         for item in orders_by_date.get(trade_date, []):
             bar = day_bars.get(item.order.instrument_id)
             result = ledger.apply_order(
@@ -194,6 +220,36 @@ def run_backtest(
             )
         )
 
+        if on_session_close is not None and trade_date in next_session:
+            state = BacktestSessionState(
+                trade_date=trade_date,
+                next_session=next_session[trade_date],
+                cash=ledger.cash,
+                positions=tuple(ledger.lots),
+                marks=dict(last_close),
+                bars=dict(day_bars),
+                session_trades=tuple(trades[session_trade_start:]),
+            )
+            generated = tuple(on_session_close(state))
+            existing_keys = {
+                (item.order.instrument_id, item.order.side)
+                for item in orders_by_date.get(state.next_session, [])
+            }
+            for order in generated:
+                if order.trade_date != state.next_session:
+                    raise ValueError(
+                        "session-close callback orders must target the next open session"
+                    )
+                key = (order.instrument_id, order.side)
+                if key in existing_keys:
+                    raise ValueError(
+                        "duplicate instrument-side order for the next open session"
+                    )
+                existing_keys.add(key)
+                orders_by_date.setdefault(state.next_session, []).append(
+                    BacktestOrder(signal_date=trade_date, order=order)
+                )
+
     filled = sum(
         trade.result.status == ExecutionStatus.FILLED for trade in trades
     )
@@ -234,32 +290,35 @@ def run_backtest(
             snapshot.unpriced_position_count for snapshot in equity_curve
         ),
     )
+    assumptions = [
+        "Orders execute at the next open session; session-close callbacks cannot trade at the same close.",
+        (
+            "Signal generation and provider source/ingestion provenance are not "
+            "validated by this engine; callers must supply point-in-time inputs."
+        ),
+        (
+            "Opening fills use configured slippage and daily OHLCV assumptions; "
+            "queue priority and partial fills are not modelled."
+        ),
+        (
+            "One-word limit sessions, open-at-limit orders, suspensions, missing "
+            "bars, and unknown limit rules are not assumed filled."
+        ),
+        "T+1 is enforced from acquisition-date position lots.",
+        "Missing daily marks carry forward the last traded close and are counted as stale.",
+        "Positions without any known close make that day's NAV unavailable.",
+        (
+            "Corporate actions, dividends, financing costs, and taxes not included "
+            "in ExecutionCostConfig are not modelled."
+        ),
+    ]
+    if on_session_close is not None:
+        assumptions.append(
+            "The strategy callback sees completed session data and may schedule only next-session orders."
+        )
     return BacktestResult(
         trades=tuple(trades),
         equity_curve=tuple(equity_curve),
         metrics=metrics,
-        assumptions=(
-            "Orders are supplied by a strategy and execute at the next open session.",
-            (
-                "Signal generation and provider source/ingestion provenance are not "
-                "validated by this engine; callers must supply point-in-time orders "
-                "and execution inputs."
-            ),
-            (
-                "Opening fills use configured slippage and daily OHLCV assumptions; "
-                "queue priority and partial fills are not modelled."
-            ),
-            (
-                "One-word limit sessions, open-at-limit orders, suspensions, missing "
-                "bars, and unknown limit rules are not assumed filled."
-            ),
-            "T+1 is enforced from acquisition-date position lots.",
-            "Missing daily marks carry forward the last traded close and are counted as stale.",
-            "Positions without any known close make that day's NAV unavailable.",
-            (
-                "Corporate actions, dividends, financing costs, and taxes not included "
-                "in ExecutionCostConfig are not modelled."
-            ),
-            *input_limitations,
-        ),
+        assumptions=(*assumptions, *input_limitations),
     )
