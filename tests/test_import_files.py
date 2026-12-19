@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import duckdb
@@ -92,7 +93,7 @@ def test_parquet_reader_fetches_bounded_batches_and_normalizes_types(tmp_path: P
     assert rows[0].trade_date == date(2026, 12, 17)
     assert rows[0].volume == 1000
     assert rows[0].source_asof == datetime(2026, 12, 17, 8, tzinfo=UTC)
-    assert rows[1].close == 10.6
+    assert rows[1].close == Decimal("10.60")
 
 
 def test_file_import_ingests_csv_atomically_in_configured_batches(tmp_path: Path):
@@ -122,5 +123,36 @@ def test_file_import_ingests_csv_atomically_in_configured_batches(tmp_path: Path
         assert connection.execute(
             "SELECT status, row_count FROM data_batches WHERE batch_id = 'csv-import'"
         ).fetchone() == ("succeeded", 2)
+    finally:
+        connection.close()
+
+
+def test_file_import_rolls_back_all_chunks_when_a_later_row_is_invalid(tmp_path: Path):
+    settings = Settings(tmp_path / "data", "INFO", 1, "512MB", 1, 1)
+    connection = initialize_database(settings)
+    path = tmp_path / "invalid-bars.csv"
+    path.write_text(
+        "instrument_id,trade_date,open,high,low,close,volume,source_asof\\n"
+        "600000.SH,2026-12-17,10,10.5,9.8,10.2,1000,2026-12-17T08:00:00+00:00\\n"
+        "600000.SH,2026-12-18,10.2,10.3,10.1,10.6,1200,2026-12-18T08:00:00+00:00\\n",
+        encoding="utf-8",
+    )
+    try:
+        with pytest.raises(ValueError, match="high must be"):
+            ingest_daily_bars_file(
+                connection,
+                path,
+                source="local-csv",
+                batch_id="invalid-csv-import",
+                batch_size=1,
+            )
+        assert connection.execute("SELECT COUNT(*) FROM daily_bars").fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT COUNT(*) FROM daily_bar_versions"
+        ).fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT status, row_count FROM data_batches "
+            "WHERE batch_id = 'invalid-csv-import'"
+        ).fetchone() == ("failed", 0)
     finally:
         connection.close()
