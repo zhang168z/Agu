@@ -51,6 +51,7 @@ class TechnicalMomentumConfig:
     trailing_stop_fraction: Decimal = Decimal("0.15")
     max_holding_sessions: int = 60
     trend_exit_sessions: int = 20
+    rebalance_every_screens: int = 4
 
     def __post_init__(self) -> None:
         if not 1 <= self.max_positions <= 50:
@@ -79,6 +80,8 @@ class TechnicalMomentumConfig:
             raise ValueError("max_holding_sessions must be between 1 and 250")
         if not 5 <= self.trend_exit_sessions <= 60:
             raise ValueError("trend_exit_sessions must be between 5 and 60")
+        if not 1 <= self.rebalance_every_screens <= 20:
+            raise ValueError("rebalance_every_screens must be between 1 and 20")
         normalized_exchanges = tuple(
             exchange.strip().upper() for exchange in self.exchanges
         )
@@ -570,6 +573,14 @@ def _build_exit_callback(
     session_index = {session: index for index, session in enumerate(sessions)}
     high_water: dict[str, Decimal] = {}
     pending_exits: set[str] = set()
+    pending_target_quantities: dict[str, int] = {}
+    pending_target_prices: dict[str, Decimal] = {}
+    screen_dates = tuple(sorted(entry_candidates_by_date or {}))
+    screen_ordinals = {screen_date: index for index, screen_date in enumerate(screen_dates)}
+    candidate_prices_by_date = {
+        screen_date: {item.instrument_id: item.reference_close for item in candidates}
+        for screen_date, candidates in (entry_candidates_by_date or {}).items()
+    }
 
     def callback(state):
         lots_by_id: dict[str, list] = defaultdict(list)
@@ -580,6 +591,7 @@ def _build_exit_callback(
                 pending_exits.discard(instrument_id)
 
         orders = []
+        risk_exit_ids: set[str] = set()
         for instrument_id, lots in lots_by_id.items():
             point_in_time_bar = point_in_time_bars_by_date.get(
                 state.trade_date, {}
@@ -631,6 +643,7 @@ def _build_exit_callback(
 
             if instrument_id not in pending_exits:
                 continue
+            risk_exit_ids.add(instrument_id)
             sellable = sum(
                 lot.quantity for lot in lots
                 if lot.acquired_date < state.next_session
@@ -645,9 +658,133 @@ def _build_exit_callback(
                         lot_size=config.lot_size,
                     )
                 )
+        screen_ordinal = screen_ordinals.get(state.trade_date)
+        is_rebalance_screen = (
+            screen_ordinal is not None
+            and screen_ordinal > 0
+            and screen_ordinal % config.rebalance_every_screens == 0
+            and state.trade_date != first_signal_date
+        )
+        if is_rebalance_screen:
+            candidates = sorted(
+                entry_candidates_by_date.get(state.trade_date, ()),
+                key=lambda item: (-item.score, item.instrument_id),
+            )
+            marked_value = Decimal("0")
+            fully_marked = True
+            for instrument_id, lots in lots_by_id.items():
+                mark = state.marks.get(instrument_id)
+                if mark is None:
+                    fully_marked = False
+                    break
+                marked_value += mark * sum(lot.quantity for lot in lots)
+            if fully_marked and candidates:
+                equity = state.cash + marked_value
+                target_value = (
+                    equity * (Decimal("1") - config.cash_buffer_fraction)
+                    / Decimal(len(candidates))
+                )
+                pending_target_quantities = {
+                    instrument_id: 0 for instrument_id in lots_by_id
+                }
+                pending_target_prices = {}
+                for candidate in candidates:
+                    current_lots = lots_by_id.get(candidate.instrument_id, ())
+                    price = (
+                        state.marks.get(candidate.instrument_id)
+                        if current_lots
+                        else candidate.reference_close
+                    )
+                    if price is None or price <= 0:
+                        continue
+                    target_lots = (
+                        target_value / price / Decimal(config.lot_size)
+                    ).to_integral_value(rounding=ROUND_FLOOR)
+                    pending_target_quantities[candidate.instrument_id] = (
+                        int(target_lots) * config.lot_size
+                    )
+                    pending_target_prices[candidate.instrument_id] = price
+
+        marked_equity = None
+        marked_value = Decimal("0")
+        fully_marked = True
+        for instrument_id, lots in lots_by_id.items():
+            mark = state.marks.get(instrument_id)
+            if mark is None:
+                fully_marked = False
+                break
+            marked_value += mark * sum(lot.quantity for lot in lots)
+        if fully_marked:
+            marked_equity = state.cash + marked_value
+        rebalance_cash_budget = (
+            max(
+                Decimal("0"),
+                state.cash - marked_equity * config.cash_buffer_fraction,
+            )
+            if marked_equity is not None
+            else Decimal("0")
+        )
+        for instrument_id in tuple(pending_target_quantities):
+            if instrument_id in risk_exit_ids:
+                pending_target_quantities[instrument_id] = 0
+            current_quantity = sum(
+                lot.quantity for lot in lots_by_id.get(instrument_id, ())
+            )
+            target_quantity = pending_target_quantities[instrument_id]
+            difference = target_quantity - current_quantity
+            if difference == 0:
+                pending_target_quantities.pop(instrument_id, None)
+                pending_target_prices.pop(instrument_id, None)
+                continue
+            if difference < 0:
+                sellable = sum(
+                    lot.quantity
+                    for lot in lots_by_id.get(instrument_id, ())
+                    if lot.acquired_date < state.next_session
+                )
+                quantity = min(-difference, sellable)
+                if quantity < current_quantity:
+                    quantity = quantity // config.lot_size * config.lot_size
+                if quantity > 0 and instrument_id not in risk_exit_ids:
+                    orders.append(
+                        OrderRequest(
+                            instrument_id=instrument_id,
+                            trade_date=state.next_session,
+                            side=OrderSide.SELL,
+                            quantity=quantity,
+                            lot_size=config.lot_size,
+                        )
+                    )
+                continue
+            if instrument_id in risk_exit_ids or marked_equity is None:
+                continue
+            price = (
+                state.marks.get(instrument_id)
+                or pending_target_prices.get(instrument_id)
+            )
+            if price is None or price <= 0:
+                continue
+            quantity = difference // config.lot_size * config.lot_size
+            affordable = (
+                rebalance_cash_budget / price / Decimal(config.lot_size)
+            ).to_integral_value(rounding=ROUND_FLOOR)
+            quantity = min(quantity, int(affordable) * config.lot_size)
+            if quantity > 0:
+                orders.append(
+                    OrderRequest(
+                        instrument_id=instrument_id,
+                        trade_date=state.next_session,
+                        side=OrderSide.BUY,
+                        quantity=quantity,
+                        lot_size=config.lot_size,
+                    )
+                )
+                rebalance_cash_budget -= price * quantity
+
         if (
             entry_candidates_by_date
             and state.trade_date != first_signal_date
+            and not pending_target_quantities
         ):
             marked_value = Decimal("0")
             fully_marked = True
