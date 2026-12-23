@@ -8,7 +8,12 @@ from decimal import Decimal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from agu.backtest import BacktestConfig, BacktestOrder, run_backtest
+from agu.backtest import (
+    BacktestConfig,
+    BacktestExitAttribution,
+    BacktestOrder,
+    run_backtest,
+)
 from agu.backtest_data import load_execution_market_data
 from agu.config import Settings
 from agu.execution import (
@@ -85,6 +90,20 @@ class BacktestMetricsResponse(BaseModel):
     unpriced_position_days: int
 
 
+class BacktestExitAttributionResponse(BaseModel):
+    signal_reason: str | None
+    sell_order_count: int
+    filled_exit_count: int
+    unfilled_exit_count: int
+    rejected_exit_count: int
+    profitable_exit_count: int
+    losing_exit_count: int
+    total_realized_pnl: Decimal
+    total_exit_fees: Decimal
+    win_rate_pct: Decimal | None
+    average_realized_pnl: Decimal | None
+
+
 class BacktestTradeResponse(BaseModel):
     signal_date: date
     execution_date: date
@@ -121,6 +140,7 @@ class BacktestRunResponse(BaseModel):
     coverage: BacktestCoverageResponse
     metrics: BacktestMetricsResponse
     trades: list[BacktestTradeResponse]
+    exit_attribution: list[BacktestExitAttributionResponse]
     equity_curve: list[BacktestEquityResponse]
     warnings: list[str]
     assumptions: list[str]
@@ -195,6 +215,7 @@ class TechnicalMomentumBacktestResponse(BaseModel):
     coverage: BacktestCoverageResponse
     metrics: BacktestMetricsResponse
     trades: list[BacktestTradeResponse]
+    exit_attribution: list[BacktestExitAttributionResponse]
     equity_curve: list[BacktestEquityResponse]
     warnings: list[str]
     assumptions: list[str]
@@ -217,6 +238,7 @@ class WalkForwardFoldResponse(BaseModel):
     screen_count: int
     candidate_signal_count: int
     metrics: BacktestMetricsResponse
+    exit_attribution: list[BacktestExitAttributionResponse]
 
 
 class WalkForwardEquityPointResponse(BaseModel):
@@ -429,6 +451,22 @@ def build_backtests_router(settings: Settings) -> APIRouter:
             coverage=coverage,
             metrics=metrics,
             trades=trades,
+            exit_attribution=[
+                BacktestExitAttributionResponse(
+                    signal_reason=item.signal_reason,
+                    sell_order_count=item.sell_order_count,
+                    filled_exit_count=item.filled_exit_count,
+                    unfilled_exit_count=item.unfilled_exit_count,
+                    rejected_exit_count=item.rejected_exit_count,
+                    profitable_exit_count=item.profitable_exit_count,
+                    losing_exit_count=item.losing_exit_count,
+                    total_realized_pnl=item.total_realized_pnl,
+                    total_exit_fees=item.total_exit_fees,
+                    win_rate_pct=item.win_rate_pct,
+                    average_realized_pnl=item.average_realized_pnl,
+                )
+                for item in backtest.exit_attribution
+            ],
             equity_curve=equity_curve,
             warnings=list(market_data.warnings),
             assumptions=list(backtest.assumptions),
@@ -586,6 +624,22 @@ def build_backtests_router(settings: Settings) -> APIRouter:
             coverage=coverage,
             metrics=metrics,
             trades=trades,
+            exit_attribution=[
+                BacktestExitAttributionResponse(
+                    signal_reason=item.signal_reason,
+                    sell_order_count=item.sell_order_count,
+                    filled_exit_count=item.filled_exit_count,
+                    unfilled_exit_count=item.unfilled_exit_count,
+                    rejected_exit_count=item.rejected_exit_count,
+                    profitable_exit_count=item.profitable_exit_count,
+                    losing_exit_count=item.losing_exit_count,
+                    total_realized_pnl=item.total_realized_pnl,
+                    total_exit_fees=item.total_exit_fees,
+                    win_rate_pct=item.win_rate_pct,
+                    average_realized_pnl=item.average_realized_pnl,
+                )
+                for item in result.exit_attribution
+            ],
             equity_curve=equity_curve,
             warnings=list(market_data.warnings),
             assumptions=list(result.assumptions),
@@ -677,6 +731,22 @@ def build_backtests_router(settings: Settings) -> APIRouter:
                     candidate_signal_count=len(
                         item.strategy_result.signal_schedule.entry_candidates
                     ),
+                    exit_attribution=[
+                        BacktestExitAttributionResponse(
+                            signal_reason=attribution.signal_reason,
+                            sell_order_count=attribution.sell_order_count,
+                            filled_exit_count=attribution.filled_exit_count,
+                            unfilled_exit_count=attribution.unfilled_exit_count,
+                            rejected_exit_count=attribution.rejected_exit_count,
+                            profitable_exit_count=attribution.profitable_exit_count,
+                            losing_exit_count=attribution.losing_exit_count,
+                            total_realized_pnl=attribution.total_realized_pnl,
+                            total_exit_fees=attribution.total_exit_fees,
+                            win_rate_pct=attribution.win_rate_pct,
+                            average_realized_pnl=attribution.average_realized_pnl,
+                        )
+                        for attribution in item.strategy_result.result.exit_attribution
+                    ],
                     metrics=BacktestMetricsResponse(
                         order_count=metrics.order_count,
                         filled_order_count=metrics.filled_order_count,
