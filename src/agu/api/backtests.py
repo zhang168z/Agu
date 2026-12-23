@@ -31,6 +31,7 @@ class BacktestOrderInput(BaseModel):
     side: OrderSide
     quantity: int = Field(gt=0)
     lot_size: int = Field(default=100, gt=0)
+    signal_reason: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class BacktestRunRequest(BaseModel):
@@ -91,6 +92,7 @@ class BacktestTradeResponse(BaseModel):
     side: str
     status: str
     reason: str
+    signal_reason: str | None
     filled_quantity: int
     fill_price: Decimal | None
     gross_notional: Decimal
@@ -349,6 +351,7 @@ def build_backtests_router(settings: Settings) -> APIRouter:
                 side=trade.result.side.value,
                 status=trade.result.status.value,
                 reason=trade.result.reason,
+                signal_reason=trade.signal_reason,
                 filled_quantity=trade.result.filled_quantity,
                 fill_price=trade.result.fill_price,
                 gross_notional=trade.result.gross_notional,
@@ -480,6 +483,7 @@ def build_backtests_router(settings: Settings) -> APIRouter:
                         side=item.side,
                         quantity=item.quantity,
                         lot_size=item.lot_size,
+                        signal_reason=item.signal_reason,
                     ),
                 )
                 for item in request.orders
@@ -550,6 +554,7 @@ def build_backtests_router(settings: Settings) -> APIRouter:
                 side=trade.result.side.value,
                 status=trade.result.status.value,
                 reason=trade.result.reason,
+                signal_reason=trade.signal_reason,
                 filled_quantity=trade.result.filled_quantity,
                 fill_price=trade.result.fill_price,
                 gross_notional=trade.result.gross_notional,
