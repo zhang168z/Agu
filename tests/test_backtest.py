@@ -350,10 +350,10 @@ def test_oos_metrics_exclude_warmup_trades_and_use_pretest_equity_baseline():
             test_sell: {
                 "600000.SH": bar(
                     test_sell,
-                    open_price="12",
-                    high="12.2",
-                    low="11.8",
-                    close="12",
+                    open_price="11.8",
+                    high="12",
+                    low="11.7",
+                    close="11.9",
                 )
             },
         },
