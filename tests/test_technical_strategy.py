@@ -754,7 +754,12 @@ def test_exit_callback_schedules_next_session_stop_loss():
     from agu.execution import PositionLot
     from agu.technical_strategy import _build_exit_callback
 
-    sessions = (date(2026, 1, 5), date(2026, 1, 6), date(2026, 1, 7))
+    sessions = (
+        date(2026, 1, 5),
+        date(2026, 1, 6),
+        date(2026, 1, 7),
+        date(2026, 1, 8),
+    )
     callback = _build_exit_callback(
         sessions,
         TechnicalMomentumConfig(
@@ -783,6 +788,20 @@ def test_exit_callback_schedules_next_session_stop_loss():
     assert orders[0].side == OrderSide.SELL
     assert orders[0].trade_date == sessions[2]
     assert orders[0].quantity == 100
+    assert orders[0].signal_reason == "stop_loss"
+
+    retry_state = BacktestSessionState(
+        trade_date=sessions[2],
+        next_session=sessions[3],
+        cash=Decimal("0"),
+        positions=state.positions,
+        marks={"600000.SH": Decimal("10")},
+        bars={},
+        session_trades=(),
+    )
+    retry_orders = callback(retry_state)
+    assert len(retry_orders) == 1
+    assert retry_orders[0].signal_reason == "stop_loss"
 
 
 def test_strategy_config_validates_risk_exit_parameters():
