@@ -65,7 +65,13 @@ def test_event_driven_backtest_applies_next_session_orders_and_t1():
         ),
         BacktestOrder(
             buy_day,
-            OrderRequest("600000.SH", sell_day, OrderSide.SELL, 100),
+            OrderRequest(
+                "600000.SH",
+                sell_day,
+                OrderSide.SELL,
+                100,
+                signal_reason="stop_loss",
+            ),
         ),
     ]
     result = run_backtest(
@@ -112,6 +118,15 @@ def test_event_driven_backtest_applies_next_session_orders_and_t1():
     assert result.metrics.final_equity == Decimal("10086.43")
     assert result.metrics.total_return_pct == Decimal("0.864300")
     assert result.metrics.max_drawdown_pct == Decimal("0")
+    assert len(result.exit_attribution) == 1
+    attribution = result.exit_attribution[0]
+    assert attribution.signal_reason == "stop_loss"
+    assert attribution.sell_order_count == 1
+    assert attribution.filled_exit_count == 1
+    assert attribution.profitable_exit_count == 1
+    assert attribution.total_realized_pnl == Decimal("86.43")
+    assert attribution.total_exit_fees == Decimal("5.56")
+    assert attribution.win_rate_pct == Decimal("100")
     assert result.assumptions
 
 
@@ -161,7 +176,13 @@ def test_missing_order_bar_is_unfilled_and_stale_close_is_carried():
         ),
         BacktestOrder(
             buy_day,
-            OrderRequest("600000.SH", stale_day, OrderSide.SELL, 100),
+            OrderRequest(
+                "600000.SH",
+                stale_day,
+                OrderSide.SELL,
+                100,
+                signal_reason="trailing_stop",
+            ),
         ),
     ]
     result = run_backtest(
@@ -189,6 +210,10 @@ def test_missing_order_bar_is_unfilled_and_stale_close_is_carried():
     assert result.equity_curve[-1].equity == result.equity_curve[-2].equity
     assert result.metrics.unfilled_order_count == 1
     assert result.metrics.stale_position_days == 1
+    assert result.exit_attribution[0].signal_reason == "trailing_stop"
+    assert result.exit_attribution[0].unfilled_exit_count == 1
+    assert result.exit_attribution[0].filled_exit_count == 0
+    assert result.exit_attribution[0].win_rate_pct is None
 
 
 def test_orders_must_execute_on_the_next_open_session():
@@ -357,7 +382,13 @@ def test_oos_metrics_exclude_warmup_trades_and_use_pretest_equity_baseline():
         ),
         BacktestOrder(
             test_signal,
-            OrderRequest("600000.SH", test_sell, OrderSide.SELL, 100),
+            OrderRequest(
+                "600000.SH",
+                test_sell,
+                OrderSide.SELL,
+                100,
+                signal_reason="stop_loss",
+            ),
         ),
     ]
     result = run_backtest(
@@ -400,6 +431,8 @@ def test_oos_metrics_exclude_warmup_trades_and_use_pretest_equity_baseline():
     assert baseline is not None
     assert result.metrics.order_count == 1
     assert result.metrics.filled_order_count == 1
+    assert len(result.exit_attribution) == 1
+    assert result.exit_attribution[0].signal_reason == "stop_loss"
     assert result.metrics.total_fees == result.trades[1].result.total_fees
     assert result.metrics.total_return_pct == (
         result.metrics.final_equity / baseline - Decimal("1")
@@ -441,6 +474,7 @@ def test_backtest_trade_response_exposes_signal_reason():
         total_fees=Decimal("5.46"),
         cash_delta=Decimal("894.54"),
         realized_pnl=Decimal("-105.46"),
+        exit_attribution=[],
     )
 
     assert response.signal_reason == "stop_loss"
