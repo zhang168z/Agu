@@ -445,8 +445,8 @@ def test_oos_metrics_exclude_warmup_trades_and_use_pretest_equity_baseline():
     assert len(result.exit_attribution) == 1
     assert result.exit_attribution[0].signal_reason == "stop_loss"
     assert result.metrics.annualized_return_pct is not None
-    assert result.metrics.annualized_volatility_pct is None
-    assert result.metrics.sharpe_ratio is None
+    assert result.metrics.annualized_volatility_pct is not None
+    assert result.metrics.sharpe_ratio is not None
     assert result.metrics.total_fees == result.trades[1].result.total_fees
     assert result.metrics.total_return_pct == (
         result.metrics.final_equity / baseline - Decimal("1")
