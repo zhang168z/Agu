@@ -179,10 +179,10 @@ def _risk_adjusted_metrics(
             start=Decimal("0"),
         ) / Decimal(periods - 1)
         daily_volatility = variance.sqrt()
+        annualized_volatility_pct = (
+            daily_volatility * annualization_factor.sqrt() * Decimal("100")
+        )
         if daily_volatility > 0:
-            annualized_volatility_pct = (
-                daily_volatility * annualization_factor.sqrt() * Decimal("100")
-            )
             sharpe_ratio = (
                 mean_return / daily_volatility * annualization_factor.sqrt()
             )
