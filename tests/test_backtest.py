@@ -455,7 +455,10 @@ def test_oos_metrics_require_a_preceding_baseline_session():
 
 
 def test_backtest_trade_response_exposes_signal_reason():
-    from agu.api.backtests import BacktestTradeResponse
+    from agu.api.backtests import (
+        BacktestExitAttributionResponse,
+        BacktestTradeResponse,
+    )
 
     response = BacktestTradeResponse(
         signal_date=date(2026, 12, 18),
@@ -474,7 +477,20 @@ def test_backtest_trade_response_exposes_signal_reason():
         total_fees=Decimal("5.46"),
         cash_delta=Decimal("894.54"),
         realized_pnl=Decimal("-105.46"),
-        exit_attribution=[],
     )
 
     assert response.signal_reason == "stop_loss"
+    attribution = BacktestExitAttributionResponse(
+        signal_reason="stop_loss",
+        sell_order_count=1,
+        filled_exit_count=1,
+        unfilled_exit_count=0,
+        rejected_exit_count=0,
+        profitable_exit_count=1,
+        losing_exit_count=0,
+        total_realized_pnl=Decimal("86.43"),
+        total_exit_fees=Decimal("5.56"),
+        win_rate_pct=Decimal("100"),
+        average_realized_pnl=Decimal("86.43"),
+    )
+    assert attribution.win_rate_pct == Decimal("100")
