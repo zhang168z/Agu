@@ -10,7 +10,6 @@ from pydantic import BaseModel, Field
 
 from agu.backtest import (
     BacktestConfig,
-    BacktestExitAttribution,
     BacktestOrder,
     run_backtest,
 )
