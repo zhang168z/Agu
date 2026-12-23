@@ -140,6 +140,7 @@ class TechnicalMomentumBacktestRequest(BaseModel):
     trailing_stop_fraction: Decimal = Field(default=Decimal("0.15"), gt=0, lt=1)
     max_holding_sessions: int = Field(default=60, ge=1, le=250)
     trend_exit_sessions: int = Field(default=20, ge=5, le=60)
+    rebalance_every_screens: int = Field(default=4, ge=1, le=20)
     lot_size: int = Field(default=100, gt=0)
     exchanges: list[str] = Field(
         default_factory=lambda: ["SH", "SZ", "BJ"],
@@ -291,6 +292,7 @@ def build_backtests_router(settings: Settings) -> APIRouter:
                     trailing_stop_fraction=request.trailing_stop_fraction,
                     max_holding_sessions=request.max_holding_sessions,
                     trend_exit_sessions=request.trend_exit_sessions,
+                    rebalance_every_screens=request.rebalance_every_screens,
                     lot_size=request.lot_size,
                     exchanges=tuple(request.exchanges),
                 ),
@@ -639,6 +641,7 @@ def build_backtests_router(settings: Settings) -> APIRouter:
                     trailing_stop_fraction=request.trailing_stop_fraction,
                     max_holding_sessions=request.max_holding_sessions,
                     trend_exit_sessions=request.trend_exit_sessions,
+                    rebalance_every_screens=request.rebalance_every_screens,
                     lot_size=request.lot_size,
                     exchanges=tuple(request.exchanges),
                 ),
