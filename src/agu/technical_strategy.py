@@ -680,10 +680,11 @@ def _build_exit_callback(
                     equity * (Decimal("1") - config.cash_buffer_fraction)
                     / Decimal(len(candidates))
                 )
-                pending_target_quantities = {
-                    instrument_id: 0 for instrument_id in lots_by_id
-                }
-                pending_target_prices = {}
+                pending_target_quantities.clear()
+                pending_target_quantities.update(
+                    {instrument_id: 0 for instrument_id in lots_by_id}
+                )
+                pending_target_prices.clear()
                 for candidate in candidates:
                     current_lots = lots_by_id.get(candidate.instrument_id, ())
                     price = (
