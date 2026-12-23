@@ -157,7 +157,7 @@ def _risk_adjusted_metrics(
     equities = [snapshot.equity for snapshot in snapshots]
     returns = [
         current / previous - Decimal("1")
-        for previous, current in zip(equities, equities[1:], strict=True)
+        for previous, current in zip(equities[:-1], equities[1:], strict=True)
         if previous is not None and current is not None
     ]
     periods = len(returns)
