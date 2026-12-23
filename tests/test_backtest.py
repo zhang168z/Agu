@@ -419,3 +419,28 @@ def test_oos_metrics_require_a_preceding_baseline_session():
             config=config(),
             metrics_start_date=only_session,
         )
+
+
+def test_backtest_trade_response_exposes_signal_reason():
+    from agu.api.backtests import BacktestTradeResponse
+
+    response = BacktestTradeResponse(
+        signal_date=date(2026, 12, 18),
+        execution_date=date(2026, 12, 21),
+        instrument_id="600000.SH",
+        side="sell",
+        status="filled",
+        reason="open_price_with_configured_slippage",
+        signal_reason="stop_loss",
+        filled_quantity=100,
+        fill_price=Decimal("9.00"),
+        gross_notional=Decimal("900"),
+        commission=Decimal("5"),
+        stamp_tax=Decimal("0.45"),
+        transfer_fee=Decimal("0.01"),
+        total_fees=Decimal("5.46"),
+        cash_delta=Decimal("894.54"),
+        realized_pnl=Decimal("-105.46"),
+    )
+
+    assert response.signal_reason == "stop_loss"
