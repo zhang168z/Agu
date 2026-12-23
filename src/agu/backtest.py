@@ -91,6 +91,10 @@ class BacktestMetrics:
     final_equity: Decimal | None
     total_return_pct: Decimal | None
     max_drawdown_pct: Decimal | None
+    annualized_return_pct: Decimal | None
+    annualized_volatility_pct: Decimal | None
+    sharpe_ratio: Decimal | None
+    calmar_ratio: Decimal | None
     stale_position_days: int
     unpriced_position_days: int
 
@@ -135,6 +139,66 @@ def _max_drawdown_pct(
         drawdown = (snapshot.equity / peak - Decimal("1")) * Decimal("100")
         max_drawdown = max(max_drawdown, -drawdown)
     return max_drawdown if observations else None
+
+
+def _risk_adjusted_metrics(
+    snapshots: Sequence[DailyEquitySnapshot],
+) -> tuple[Decimal | None, Decimal | None, Decimal | None, Decimal | None]:
+    """Return annualized return, volatility, Sharpe, and Calmar when NAV is reliable."""
+    if len(snapshots) < 2 or any(
+        snapshot.equity is None
+        or snapshot.equity <= 0
+        or snapshot.stale_position_count
+        or snapshot.unpriced_position_count
+        for snapshot in snapshots
+    ):
+        return None, None, None, None
+
+    equities = [snapshot.equity for snapshot in snapshots]
+    returns = [
+        current / previous - Decimal("1")
+        for previous, current in zip(equities, equities[1:], strict=True)
+        if previous is not None and current is not None
+    ]
+    periods = len(returns)
+    if not periods:
+        return None, None, None, None
+
+    annualization_factor = Decimal("252")
+    ratio = equities[-1] / equities[0]
+    annualized_return_pct = (
+        ((ratio.ln() * annualization_factor / Decimal(periods)).exp() - Decimal("1"))
+        * Decimal("100")
+    )
+    annualized_volatility_pct: Decimal | None = None
+    sharpe_ratio: Decimal | None = None
+    if periods >= 2:
+        mean_return = sum(returns, start=Decimal("0")) / Decimal(periods)
+        variance = sum(
+            ((value - mean_return) ** 2 for value in returns),
+            start=Decimal("0"),
+        ) / Decimal(periods - 1)
+        daily_volatility = variance.sqrt()
+        if daily_volatility > 0:
+            annualized_volatility_pct = (
+                daily_volatility * annualization_factor.sqrt() * Decimal("100")
+            )
+            sharpe_ratio = (
+                mean_return / daily_volatility * annualization_factor.sqrt()
+            )
+
+    drawdown = _max_drawdown_pct(snapshots)
+    calmar_ratio = (
+        annualized_return_pct / drawdown
+        if drawdown is not None and drawdown > 0
+        else None
+    )
+    return (
+        annualized_return_pct,
+        annualized_volatility_pct,
+        sharpe_ratio,
+        calmar_ratio,
+    )
 
 
 def run_backtest(
@@ -311,6 +375,13 @@ def run_backtest(
         if final_equity is None or baseline_equity is None or baseline_equity <= 0
         else (final_equity / baseline_equity - Decimal("1")) * Decimal("100")
     )
+    (
+        annualized_return_pct,
+        annualized_volatility_pct,
+        sharpe_ratio,
+        calmar_ratio,
+    ) = _risk_adjusted_metrics(metric_snapshots)
+    max_drawdown_pct = _max_drawdown_pct(metric_snapshots)
     metrics = BacktestMetrics(
         order_count=len(metric_trades),
         filled_order_count=filled,
@@ -324,7 +395,11 @@ def run_backtest(
         total_fees=total_fees,
         final_equity=final_equity,
         total_return_pct=total_return,
-        max_drawdown_pct=_max_drawdown_pct(metric_snapshots),
+        max_drawdown_pct=max_drawdown_pct,
+        annualized_return_pct=annualized_return_pct,
+        annualized_volatility_pct=annualized_volatility_pct,
+        sharpe_ratio=sharpe_ratio,
+        calmar_ratio=calmar_ratio,
         stale_position_days=sum(
             snapshot.stale_position_count for snapshot in metric_snapshots[1:]
         ),
@@ -421,6 +496,10 @@ def run_backtest(
             "in ExecutionCostConfig are not modelled."
         ),
     ]
+    assumptions.append(
+        "Annualized risk metrics use 252 trading sessions and a zero risk-free rate; "
+        "they are withheld when NAV is stale or unavailable."
+    )
     if metrics_start_date is not None:
         assumptions.append(
             "Performance metrics are measured only from the requested out-of-sample "
