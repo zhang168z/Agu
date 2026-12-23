@@ -48,6 +48,7 @@ class BacktestTrade:
     signal_date: date
     execution_date: date
     result: ExecutionResult
+    signal_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,6 +191,7 @@ def run_backtest(
                     signal_date=item.signal_date,
                     execution_date=trade_date,
                     result=result,
+                    signal_reason=item.order.signal_reason,
                 )
             )
 
