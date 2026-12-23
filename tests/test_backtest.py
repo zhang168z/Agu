@@ -127,6 +127,13 @@ def test_event_driven_backtest_applies_next_session_orders_and_t1():
     assert attribution.total_realized_pnl == Decimal("86.43")
     assert attribution.total_exit_fees == Decimal("5.56")
     assert attribution.win_rate_pct == Decimal("100")
+    assert result.metrics.annualized_return_pct is not None
+    assert result.metrics.annualized_return_pct > 0
+    assert result.metrics.annualized_volatility_pct is not None
+    assert result.metrics.annualized_volatility_pct > 0
+    assert result.metrics.sharpe_ratio is not None
+    assert result.metrics.sharpe_ratio > 0
+    assert result.metrics.calmar_ratio is None
     assert result.assumptions
 
 
@@ -210,6 +217,10 @@ def test_missing_order_bar_is_unfilled_and_stale_close_is_carried():
     assert result.equity_curve[-1].equity == result.equity_curve[-2].equity
     assert result.metrics.unfilled_order_count == 1
     assert result.metrics.stale_position_days == 1
+    assert result.metrics.annualized_return_pct is None
+    assert result.metrics.annualized_volatility_pct is None
+    assert result.metrics.sharpe_ratio is None
+    assert result.metrics.calmar_ratio is None
     assert result.exit_attribution[0].signal_reason == "trailing_stop"
     assert result.exit_attribution[0].unfilled_exit_count == 1
     assert result.exit_attribution[0].filled_exit_count == 0
@@ -433,6 +444,9 @@ def test_oos_metrics_exclude_warmup_trades_and_use_pretest_equity_baseline():
     assert result.metrics.filled_order_count == 1
     assert len(result.exit_attribution) == 1
     assert result.exit_attribution[0].signal_reason == "stop_loss"
+    assert result.metrics.annualized_return_pct is not None
+    assert result.metrics.annualized_volatility_pct is None
+    assert result.metrics.sharpe_ratio is None
     assert result.metrics.total_fees == result.trades[1].result.total_fees
     assert result.metrics.total_return_pct == (
         result.metrics.final_equity / baseline - Decimal("1")
