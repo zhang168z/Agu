@@ -910,3 +910,93 @@ def test_dynamic_candidate_queue_refills_vacant_slot_on_next_session():
     assert orders[0].side == OrderSide.BUY
     assert orders[0].trade_date == sessions[3]
     assert orders[0].quantity == 100
+
+
+def test_periodic_rebalance_sells_overweight_and_buys_underweight_then_retries():
+    from agu.backtest import BacktestSessionState
+    from agu.execution import PositionLot
+    from agu.technical_strategy import _build_exit_callback
+
+    sessions = tuple(
+        date(2026, 2, 2) + timedelta(days=index) for index in range(6)
+    )
+    candidates = {}
+    for screen_date in sessions[1:4]:
+        candidates[screen_date] = [
+            TechnicalSignalDecision(
+                signal_date=screen_date,
+                decision_asof=datetime.combine(screen_date, time(1), UTC),
+                execution_date=sessions[sessions.index(screen_date) + 1],
+                instrument_id="600000.SH",
+                score=9,
+                reasons=("top_momentum",),
+                risk_flags=(),
+                reference_close=Decimal("10"),
+                quantity=100,
+            ),
+            TechnicalSignalDecision(
+                signal_date=screen_date,
+                decision_asof=datetime.combine(screen_date, time(1), UTC),
+                execution_date=sessions[sessions.index(screen_date) + 1],
+                instrument_id="600001.SH",
+                score=8,
+                reasons=("positive_momentum",),
+                risk_flags=(),
+                reference_close=Decimal("10"),
+                quantity=100,
+            ),
+        ]
+    callback = _build_exit_callback(
+        sessions,
+        TechnicalMomentumConfig(
+            max_positions=2,
+            allocation_fraction=Decimal("0.5"),
+            cash_buffer_fraction=Decimal("0.05"),
+            rebalance_every_screens=2,
+            stop_loss_fraction=Decimal("0.5"),
+            trailing_stop_fraction=Decimal("0.5"),
+            max_holding_sessions=250,
+            trend_exit_sessions=20,
+        ),
+        {},
+        candidates,
+        first_signal_date=sessions[0],
+    )
+    state = BacktestSessionState(
+        trade_date=sessions[3],
+        next_session=sessions[4],
+        cash=Decimal("5000"),
+        positions=(
+            PositionLot("600000.SH", sessions[0], 900, Decimal("10")),
+        ),
+        marks={"600000.SH": Decimal("10")},
+        bars={},
+        session_trades=(),
+    )
+
+    orders = callback(state)
+
+    assert [(order.instrument_id, order.side, order.quantity) for order in orders] == [
+        ("600000.SH", OrderSide.SELL, 300),
+        ("600001.SH", OrderSide.BUY, 400),
+    ]
+
+    retry_state = BacktestSessionState(
+        trade_date=sessions[4],
+        next_session=sessions[5],
+        cash=Decimal("5000"),
+        positions=state.positions,
+        marks=state.marks,
+        bars={},
+        session_trades=(),
+    )
+    retry_orders = callback(retry_state)
+    assert [(order.instrument_id, order.side, order.quantity) for order in retry_orders] == [
+        ("600000.SH", OrderSide.SELL, 300),
+        ("600001.SH", OrderSide.BUY, 400),
+    ]
+
+
+def test_strategy_config_validates_rebalance_screen_interval():
+    with pytest.raises(ValueError, match="rebalance_every_screens"):
+        TechnicalMomentumConfig(rebalance_every_screens=21)
