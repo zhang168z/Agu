@@ -577,10 +577,6 @@ def _build_exit_callback(
     pending_target_prices: dict[str, Decimal] = {}
     screen_dates = tuple(sorted(entry_candidates_by_date or {}))
     screen_ordinals = {screen_date: index for index, screen_date in enumerate(screen_dates)}
-    candidate_prices_by_date = {
-        screen_date: {item.instrument_id: item.reference_close for item in candidates}
-        for screen_date, candidates in (entry_candidates_by_date or {}).items()
-    }
 
     def callback(state):
         lots_by_id: dict[str, list] = defaultdict(list)
