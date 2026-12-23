@@ -635,6 +635,7 @@ def test_technical_strategy_uses_event_time_versions_and_executes_next_session(t
                 screen_limit=10,
                 exchanges=("SH",),
                 excluded_risk_flags=(),
+                rebalance_every_screens=20,
             ),
         )
 
