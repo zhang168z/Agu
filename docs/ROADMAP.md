@@ -60,13 +60,16 @@ Breadth uses only bars with a non-null source timestamp available at the request
 - [x] Load versioned daily execution bars, prior closes, exchange calendars, classifications, and price-limit rules into the execution model with explicit coverage counters.
 - [x] Expose the explicit-order backtest runner through a local API endpoint returning trades, daily NAV, fees, drawdown, coverage warnings, and modelling assumptions.
 - [x] Bound each backtest data load to 1,000 instruments and 250 exchange sessions to prevent unbounded local-memory materialization.
-- [x] Integrate a rule-based technical momentum buy-and-hold baseline with event-date point-in-time screens, pre-open decision cutoffs, configurable weekly signal frequency, risk gates, lot sizing, and the existing event-driven execution engine.
-- [ ] Add exits/rebalancing, corporate actions, and partial/queue-aware fills.
-- [ ] Out-of-sample and walk-forward evaluation.
+- [x] Integrate a rule-based technical momentum strategy with event-date point-in-time screens, configurable signal frequency, risk gates, cash/lot sizing, and the event-driven execution engine.
+- [x] Add close-confirmed fixed/trailing stop, maximum-holding, and moving-average trend exits with persistent retry attribution.
+- [x] Add point-in-time candidate replacement and periodic equal-weight portfolio target rebalancing, preserving T+1 and cash constraints.
+- [x] Add leakage-safe fixed-parameter walk-forward out-of-sample execution and stitched OOS return/drawdown.
+- [x] Add strategy-vs-execution reason reporting, realized exit attribution, and annualized return/volatility, Sharpe, and Calmar metrics with stale-NAV suppression.
+- [ ] Add corporate-action-aware positions/returns and partial/queue-aware fills.
 - [x] Append-only strategy versions, validation evidence, and explicit manual promotion/rejection gate.
 
 
-Historical signal replay requires event-time ingestion snapshots; a backfill imported after the decision cutoff is deliberately excluded. The current strategy baseline is buy-once/hold with no exits or rebalancing. Realized OHLCV bars use the dataset cutoff; previous-close versions used for limit checks use each session's 09:00 Asia/Shanghai cutoff. Instrument-master, effective-dated classification, exchange-calendar, price-limit-rule, and previous-close references now use each execution session's 09:00 Asia/Shanghai cutoff. Realized OHLCV outcome bars remain selected at the dataset cutoff. Complete provider coverage and survivorship-free historical-universe validation remain open.
+Historical signal replay requires event-time ingestion snapshots; a backfill imported after the decision cutoff is deliberately excluded. The technical-momentum research strategy now supports close-confirmed risk exits, candidate replacement, and periodic equal-weight rebalancing. Its walk-forward evaluation uses training sessions for indicator warmup only, resets cash for each fold, and reports OOS-only metrics; it does not fit or optimize strategy parameters. Realized OHLCV bars use the dataset cutoff; previous-close versions used for limit checks use each session's 09:00 Asia/Shanghai cutoff. Instrument-master, effective-dated classification, exchange-calendar, price-limit-rule, and previous-close references now use each execution session's 09:00 Asia/Shanghai cutoff. Realized OHLCV outcome bars remain selected at the dataset cutoff. Complete provider coverage and survivorship-free historical-universe validation remain open.
 
 ## Gate 5 — Personal chart library
 - [x] Local chart image upload, metadata, preferred/rejected/neutral feedback, and private local retrieval.
