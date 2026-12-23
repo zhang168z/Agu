@@ -508,3 +508,22 @@ def test_backtest_trade_response_exposes_signal_reason():
         average_realized_pnl=Decimal("86.43"),
     )
     assert attribution.win_rate_pct == Decimal("100")
+
+
+def test_risk_metrics_report_zero_volatility_and_withhold_undefined_sharpe():
+    sessions = (
+        date(2026, 12, 18),
+        date(2026, 12, 21),
+        date(2026, 12, 22),
+    )
+    result = run_backtest(
+        [],
+        sessions=sessions,
+        bars_by_date={},
+        config=config(),
+    )
+
+    assert result.metrics.annualized_return_pct == Decimal("0")
+    assert result.metrics.annualized_volatility_pct == Decimal("0")
+    assert result.metrics.sharpe_ratio is None
+    assert result.metrics.calmar_ratio is None
