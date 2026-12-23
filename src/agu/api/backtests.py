@@ -85,6 +85,10 @@ class BacktestMetricsResponse(BaseModel):
     final_equity: Decimal | None
     total_return_pct: Decimal | None
     max_drawdown_pct: Decimal | None
+    annualized_return_pct: Decimal | None
+    annualized_volatility_pct: Decimal | None
+    sharpe_ratio: Decimal | None
+    calmar_ratio: Decimal | None
     stale_position_days: int
     unpriced_position_days: int
 
@@ -361,6 +365,10 @@ def build_backtests_router(settings: Settings) -> APIRouter:
             final_equity=backtest.metrics.final_equity,
             total_return_pct=backtest.metrics.total_return_pct,
             max_drawdown_pct=backtest.metrics.max_drawdown_pct,
+            annualized_return_pct=backtest.metrics.annualized_return_pct,
+            annualized_volatility_pct=backtest.metrics.annualized_volatility_pct,
+            sharpe_ratio=backtest.metrics.sharpe_ratio,
+            calmar_ratio=backtest.metrics.calmar_ratio,
             stale_position_days=backtest.metrics.stale_position_days,
             unpriced_position_days=backtest.metrics.unpriced_position_days,
         )
@@ -580,6 +588,10 @@ def build_backtests_router(settings: Settings) -> APIRouter:
             final_equity=result.metrics.final_equity,
             total_return_pct=result.metrics.total_return_pct,
             max_drawdown_pct=result.metrics.max_drawdown_pct,
+            annualized_return_pct=result.metrics.annualized_return_pct,
+            annualized_volatility_pct=result.metrics.annualized_volatility_pct,
+            sharpe_ratio=result.metrics.sharpe_ratio,
+            calmar_ratio=result.metrics.calmar_ratio,
             stale_position_days=result.metrics.stale_position_days,
             unpriced_position_days=result.metrics.unpriced_position_days,
         )
@@ -756,6 +768,10 @@ def build_backtests_router(settings: Settings) -> APIRouter:
                         final_equity=metrics.final_equity,
                         total_return_pct=metrics.total_return_pct,
                         max_drawdown_pct=metrics.max_drawdown_pct,
+                        annualized_return_pct=metrics.annualized_return_pct,
+                        annualized_volatility_pct=metrics.annualized_volatility_pct,
+                        sharpe_ratio=metrics.sharpe_ratio,
+                        calmar_ratio=metrics.calmar_ratio,
                         stale_position_days=metrics.stale_position_days,
                         unpriced_position_days=metrics.unpriced_position_days,
                     ),
