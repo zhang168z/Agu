@@ -435,6 +435,7 @@ def generate_technical_order_schedule(
                 side=OrderSide.BUY,
                 quantity=quantity,
                 lot_size=config.lot_size,
+                signal_reason="technical_entry",
             )
             decision = TechnicalSignalDecision(
                 signal_date=signal_date,
@@ -573,6 +574,7 @@ def _build_exit_callback(
     session_index = {session: index for index, session in enumerate(sessions)}
     high_water: dict[str, Decimal] = {}
     pending_exits: set[str] = set()
+    pending_exit_reasons: dict[str, str] = {}
     pending_target_quantities: dict[str, int] = {}
     pending_target_prices: dict[str, Decimal] = {}
     screen_dates = tuple(sorted(entry_candidates_by_date or {}))
@@ -585,6 +587,7 @@ def _build_exit_callback(
         for instrument_id in tuple(pending_exits):
             if instrument_id not in lots_by_id:
                 pending_exits.discard(instrument_id)
+                pending_exit_reasons.pop(instrument_id, None)
 
         orders = []
         risk_exit_ids: set[str] = set()
@@ -636,6 +639,12 @@ def _build_exit_callback(
                 )
                 if fixed_stop or trailing_stop or time_exit or trend_exit:
                     pending_exits.add(instrument_id)
+                    pending_exit_reasons[instrument_id] = (
+                        "stop_loss" if fixed_stop
+                        else "trailing_stop" if trailing_stop
+                        else "max_holding_period" if time_exit
+                        else "moving_average_trend"
+                    )
 
             if instrument_id not in pending_exits:
                 continue
@@ -652,6 +661,9 @@ def _build_exit_callback(
                         side=OrderSide.SELL,
                         quantity=sellable,
                         lot_size=config.lot_size,
+                        signal_reason=pending_exit_reasons.get(
+                            instrument_id, "risk_exit"
+                        ),
                     )
                 )
         screen_ordinal = screen_ordinals.get(state.trade_date)
@@ -750,6 +762,7 @@ def _build_exit_callback(
                             side=OrderSide.SELL,
                             quantity=quantity,
                             lot_size=config.lot_size,
+                            signal_reason="portfolio_rebalance",
                         )
                     )
                 continue
@@ -774,6 +787,7 @@ def _build_exit_callback(
                         side=OrderSide.BUY,
                         quantity=quantity,
                         lot_size=config.lot_size,
+                        signal_reason="portfolio_rebalance",
                     )
                 )
                 rebalance_cash_budget -= price * quantity
@@ -824,6 +838,7 @@ def _build_exit_callback(
                         side=OrderSide.BUY,
                         quantity=quantity,
                         lot_size=config.lot_size,
+                        signal_reason="portfolio_entry",
                     )
                 )
                 pending_ids.add(candidate.instrument_id)
