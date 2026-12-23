@@ -115,6 +115,41 @@ def test_event_driven_backtest_applies_next_session_orders_and_t1():
     assert result.assumptions
 
 
+def test_backtest_trade_preserves_signal_reason_separately_from_execution_reason():
+    signal_day = date(2026, 12, 18)
+    buy_day = date(2026, 12, 21)
+    order = BacktestOrder(
+        signal_day,
+        OrderRequest(
+            "600000.SH",
+            buy_day,
+            OrderSide.BUY,
+            100,
+            signal_reason="technical_entry",
+        ),
+    )
+    result = run_backtest(
+        [order],
+        sessions=[signal_day, buy_day],
+        bars_by_date={
+            buy_day: {
+                "600000.SH": bar(
+                    buy_day,
+                    open_price="10",
+                    high="10.80",
+                    low="9.80",
+                    close="10.50",
+                )
+            }
+        },
+        config=config(),
+    )
+
+    trade = result.trades[0]
+    assert trade.signal_reason == "technical_entry"
+    assert trade.result.reason == "open_price_with_configured_slippage"
+
+
 def test_missing_order_bar_is_unfilled_and_stale_close_is_carried():
     signal_day = date(2026, 12, 18)
     buy_day = date(2026, 12, 21)
