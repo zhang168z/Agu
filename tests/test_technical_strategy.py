@@ -930,6 +930,7 @@ def test_dynamic_candidate_queue_refills_vacant_slot_on_next_session():
     assert orders[0].side == OrderSide.BUY
     assert orders[0].trade_date == sessions[3]
     assert orders[0].quantity == 100
+    assert orders[0].signal_reason == "portfolio_entry"
 
 
 def test_periodic_rebalance_sells_overweight_and_buys_underweight_then_retries():
