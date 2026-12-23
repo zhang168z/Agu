@@ -53,12 +53,15 @@ class OrderRequest:
     side: OrderSide
     quantity: int
     lot_size: int = 100
+    signal_reason: str | None = None
 
     def __post_init__(self) -> None:
         if not self.instrument_id.strip():
             raise ValueError("instrument_id cannot be empty")
         if self.quantity <= 0 or self.lot_size <= 0:
             raise ValueError("quantity and lot_size must be positive")
+        if self.signal_reason is not None and not self.signal_reason.strip():
+            raise ValueError("signal_reason cannot be empty")
 
 
 @dataclass(frozen=True, slots=True)
