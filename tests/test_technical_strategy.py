@@ -982,6 +982,11 @@ def test_periodic_rebalance_sells_overweight_and_buys_underweight_then_retries()
         ("600001.SH", OrderSide.BUY, 400),
     ]
 
+    assert [order.signal_reason for order in orders] == [
+        "portfolio_rebalance",
+        "portfolio_rebalance",
+    ]
+
     retry_state = BacktestSessionState(
         trade_date=sessions[4],
         next_session=sessions[5],
