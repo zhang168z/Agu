@@ -18,6 +18,7 @@ from agu.execution import (
     ExecutionResult,
     ExecutionStatus,
     OrderRequest,
+    OrderSide,
     PortfolioLedger,
     PositionLot,
 )
@@ -95,11 +96,27 @@ class BacktestMetrics:
 
 
 @dataclass(frozen=True, slots=True)
+class BacktestExitAttribution:
+    signal_reason: str | None
+    sell_order_count: int
+    filled_exit_count: int
+    unfilled_exit_count: int
+    rejected_exit_count: int
+    profitable_exit_count: int
+    losing_exit_count: int
+    total_realized_pnl: Decimal
+    total_exit_fees: Decimal
+    win_rate_pct: Decimal | None
+    average_realized_pnl: Decimal | None
+
+
+@dataclass(frozen=True, slots=True)
 class BacktestResult:
     trades: tuple[BacktestTrade, ...]
     equity_curve: tuple[DailyEquitySnapshot, ...]
     metrics: BacktestMetrics
     assumptions: tuple[str, ...]
+    exit_attribution: tuple[BacktestExitAttribution, ...]
 
 
 def _max_drawdown_pct(
@@ -315,6 +332,70 @@ def run_backtest(
             snapshot.unpriced_position_count for snapshot in metric_snapshots[1:]
         ),
     )
+    exit_groups: dict[str | None, list[BacktestTrade]] = {}
+    for trade in metric_trades:
+        if trade.result.side == OrderSide.SELL:
+            exit_groups.setdefault(trade.signal_reason, []).append(trade)
+    exit_attribution: list[BacktestExitAttribution] = []
+    for signal_reason, group in sorted(
+        exit_groups.items(),
+        key=lambda item: (item[0] is not None, item[0] or ""),
+    ):
+        filled_exits = [
+            trade
+            for trade in group
+            if trade.result.status == ExecutionStatus.FILLED
+            and trade.result.realized_pnl is not None
+        ]
+        profitable = sum(
+            trade.result.realized_pnl > 0
+            for trade in filled_exits
+            if trade.result.realized_pnl is not None
+        )
+        losing = sum(
+            trade.result.realized_pnl < 0
+            for trade in filled_exits
+            if trade.result.realized_pnl is not None
+        )
+        realized_pnl = sum(
+            (
+                trade.result.realized_pnl
+                for trade in filled_exits
+                if trade.result.realized_pnl is not None
+            ),
+            start=Decimal("0"),
+        )
+        exit_attribution.append(
+            BacktestExitAttribution(
+                signal_reason=signal_reason,
+                sell_order_count=len(group),
+                filled_exit_count=len(filled_exits),
+                unfilled_exit_count=sum(
+                    trade.result.status == ExecutionStatus.UNFILLED for trade in group
+                ),
+                rejected_exit_count=sum(
+                    trade.result.status == ExecutionStatus.REJECTED for trade in group
+                ),
+                profitable_exit_count=profitable,
+                losing_exit_count=losing,
+                total_realized_pnl=realized_pnl,
+                total_exit_fees=sum(
+                    (trade.result.total_fees for trade in group),
+                    start=Decimal("0"),
+                ),
+                win_rate_pct=(
+                    Decimal(profitable) / Decimal(len(filled_exits)) * Decimal("100")
+                    if filled_exits
+                    else None
+                ),
+                average_realized_pnl=(
+                    realized_pnl / Decimal(len(filled_exits))
+                    if filled_exits
+                    else None
+                ),
+            )
+        )
+
     assumptions = [
         (
             "Orders execute at the next open session; callbacks cannot trade "
@@ -355,4 +436,5 @@ def run_backtest(
         equity_curve=tuple(equity_curve),
         metrics=metrics,
         assumptions=(*assumptions, *input_limitations),
+        exit_attribution=tuple(exit_attribution),
     )
