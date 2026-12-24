@@ -10,7 +10,7 @@ import duckdb
 
 from agu.config import Settings
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 
 class InsufficientDiskSpaceError(RuntimeError):
@@ -525,6 +525,62 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
             connection.execute(
                 "INSERT INTO agu_schema_migrations (version) VALUES (13)"
             )
+        if current_version < 14:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS index_daily_bar_versions (
+                    index_id VARCHAR NOT NULL,
+                    trade_date DATE NOT NULL,
+                    open DECIMAL(20, 6) NOT NULL,
+                    high DECIMAL(20, 6) NOT NULL,
+                    low DECIMAL(20, 6) NOT NULL,
+                    close DECIMAL(20, 6) NOT NULL,
+                    volume BIGINT NOT NULL,
+                    turnover DECIMAL(24, 4),
+                    source VARCHAR NOT NULL,
+                    source_asof TIMESTAMP NOT NULL,
+                    payload_hash VARCHAR NOT NULL,
+                    ingest_batch_id VARCHAR NOT NULL,
+                    ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (
+                        index_id, trade_date, source, source_asof, payload_hash
+                    ),
+                    CHECK (length(payload_hash) = 64),
+                    CHECK (high >= open AND high >= close AND high >= low),
+                    CHECK (low <= open AND low <= close AND low <= high),
+                    CHECK (volume >= 0),
+                    CHECK (turnover IS NULL OR turnover >= 0)
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO index_daily_bar_versions (
+                    index_id, trade_date, open, high, low, close, volume,
+                    turnover, source, source_asof, payload_hash, ingest_batch_id,
+                    ingested_at
+                )
+                SELECT
+                    index_id, trade_date, open, high, low, close, volume,
+                    turnover, source, source_asof,
+                    sha256(concat_ws(
+                        '|', index_id, CAST(trade_date AS VARCHAR),
+                        CAST(open AS VARCHAR), CAST(high AS VARCHAR),
+                        CAST(low AS VARCHAR), CAST(close AS VARCHAR),
+                        CAST(volume AS VARCHAR), COALESCE(CAST(turnover AS VARCHAR), ''),
+                        source, CAST(source_asof AS VARCHAR)
+                    )),
+                    'legacy-backfill-v14',
+                    ingested_at
+                FROM index_daily_bars
+                WHERE source_asof IS NOT NULL
+                ON CONFLICT DO NOTHING
+                """
+            )
+            connection.execute(
+                "INSERT INTO agu_schema_migrations (version) VALUES (14)"
+            )
+
         connection.execute("COMMIT")
     except Exception:
         connection.execute("ROLLBACK")
