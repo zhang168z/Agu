@@ -334,15 +334,7 @@ def import_price_limit_rules(
                 source,
                 rule.source_asof.astimezone(UTC).replace(tzinfo=None),
             )
-            key = (
-                values[0],
-                values[1],
-                values[2],
-                values[3],
-                values[4],
-                values[9],
-            )
-            chunk[key] = values
+            chunk[values] = values
             if len(chunk) >= batch_size:
                 connection.executemany(sql, list(chunk.values()))
                 processed += len(chunk)
@@ -370,7 +362,7 @@ def import_price_limit_rules(
                 INSERT INTO data_batches (
                     batch_id, dataset, source, status, started_at, finished_at,
                     row_count, details_json
-                ) VALUES (?, 'price_limit_rules', ?, ?, CURRENT_TIMESTAMP, 0, ?)
+                ) VALUES (?, 'price_limit_rules', ?, 'failed', ?, CURRENT_TIMESTAMP, 0, ?)
                 """,
                 [
                     batch_id,
