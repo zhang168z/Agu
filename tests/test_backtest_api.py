@@ -5,8 +5,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agu.config import Settings
-from agu.ingestion import DailyBar, ingest_daily_bars
 from agu.index_data import IndexBar, import_index_bars
+from agu.ingestion import DailyBar, ingest_daily_bars
 from agu.main import create_app
 from agu.price_limits import PriceLimitRule, persist_price_limit_rules
 from agu.reference_data import (
@@ -250,9 +250,36 @@ def test_backtest_api_compares_strategy_with_selected_index_using_initial_cash(t
         import_index_bars(
             connection,
             [
-                IndexBar("000300.SH", date(2026, 12, 17), "100", "100", "100", "100", 1000, source_asof=source_asof),
-                IndexBar("000300.SH", signal_day, "100", "101", "100", "101", 1000, source_asof=source_asof),
-                IndexBar("000300.SH", execution_day, "101", "102", "101", "102", 1000, source_asof=source_asof),
+                IndexBar(
+                    "000300.SH",
+                    date(2026, 12, 17),
+                    "100",
+                    "100",
+                    "100",
+                    "100",
+                    1000,
+                    source_asof=source_asof,
+                ),
+                IndexBar(
+                    "000300.SH",
+                    signal_day,
+                    "100",
+                    "101",
+                    "100",
+                    "101",
+                    1000,
+                    source_asof=source_asof,
+                ),
+                IndexBar(
+                    "000300.SH",
+                    execution_day,
+                    "101",
+                    "102",
+                    "101",
+                    "102",
+                    1000,
+                    source_asof=source_asof,
+                ),
             ],
             source="fixture",
             batch_id="benchmark",
