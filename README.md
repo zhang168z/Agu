@@ -103,4 +103,6 @@ The installer checks disk reserves, creates the Python environment, installs the
 
 Stop the API before using `scripts/Backup-Local.ps1` or `scripts/Restore-Local.ps1`. Both scripts protect against operating on an open DuckDB file; backups include a SHA-256 sidecar, and restores preserve the pre-restore database.
 
+After storage initialization, normalized provider CSV/Parquet daily bars can be imported with `scripts/Import-Daily-Bars.ps1`; see [the import contract](docs/DAILY_BAR_IMPORT.md). The importer is bounded, transactional, checks estimated disk growth, and requires timezone-aware source timestamps. No licensed provider is bundled.
+
 The API binds to `127.0.0.1` only. Do not expose the unauthenticated local administration endpoints to a network.
