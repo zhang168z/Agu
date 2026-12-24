@@ -188,9 +188,9 @@ def test_csv_file_ingestion_streams_in_batches_and_preserves_source_time(tmp_pat
     connection = make_connection(tmp_path)
     csv_path = tmp_path / "daily_bars.csv"
     csv_path.write_text(
-        "instrument_id,trade_date,open,high,low,close,volume,turnover,source_asof\\n"
-        "600000.SH,2026-12-16,10.00,11.00,9.80,10.50,1000,10500.00,2026-12-17T08:00:00+08:00\\n"
-        "600000.SH,2026-12-17,10.50,11.20,10.10,11.00,1200,13200.00,2026-12-18T08:00:00+08:00\\n",
+        "instrument_id,trade_date,open,high,low,close,volume,turnover,source_asof\n"
+        "600000.SH,2026-12-16,10.00,11.00,9.80,10.50,1000,10500.00,2026-12-17T08:00:00+08:00\n"
+        "600000.SH,2026-12-17,10.50,11.20,10.10,11.00,1200,13200.00,2026-12-18T08:00:00+08:00\n",
         encoding="utf-8",
     )
     try:
@@ -262,8 +262,8 @@ def test_file_ingestion_rejects_missing_source_timestamp_before_writing(tmp_path
     connection = make_connection(tmp_path)
     csv_path = tmp_path / "missing_asof.csv"
     csv_path.write_text(
-        "instrument_id,trade_date,open,high,low,close,volume\\n"
-        "600000.SH,2026-12-16,10.00,11.00,9.80,10.50,1000\\n",
+        "instrument_id,trade_date,open,high,low,close,volume\n"
+        "600000.SH,2026-12-16,10.00,11.00,9.80,10.50,1000\n",
         encoding="utf-8",
     )
     try:
@@ -284,8 +284,8 @@ def test_file_ingestion_rolls_back_timezone_naive_source_timestamp(tmp_path: Pat
     connection = make_connection(tmp_path)
     csv_path = tmp_path / "naive_asof.csv"
     csv_path.write_text(
-        "instrument_id,trade_date,open,high,low,close,volume,source_asof\\n"
-        "600000.SH,2026-12-16,10.00,11.00,9.80,10.50,1000,2026-12-17T08:00:00\\n",
+        "instrument_id,trade_date,open,high,low,close,volume,source_asof\n"
+        "600000.SH,2026-12-16,10.00,11.00,9.80,10.50,1000,2026-12-17T08:00:00\n",
         encoding="utf-8",
     )
     try:
@@ -310,8 +310,8 @@ def test_file_ingestion_rejects_null_source_timestamp(tmp_path: Path) -> None:
     connection = make_connection(tmp_path)
     csv_path = tmp_path / "null_asof.csv"
     csv_path.write_text(
-        "instrument_id,trade_date,open,high,low,close,volume,source_asof\\n"
-        "600000.SH,2026-12-16,10.00,11.00,9.80,10.50,1000,\\n",
+        "instrument_id,trade_date,open,high,low,close,volume,source_asof\n"
+        "600000.SH,2026-12-16,10.00,11.00,9.80,10.50,1000,\n",
         encoding="utf-8",
     )
     try:
