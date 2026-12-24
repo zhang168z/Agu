@@ -738,7 +738,8 @@ def load_benchmark_closes(
 ) -> dict[date, Decimal]:
     """Load immutable index versions eligible at the requested point in time."""
 
-    def eligible_query(date_predicate: str) -> str:
+    def eligible_query(date_predicate: str, *, descending: bool = False) -> str:
+        order = "DESC" if descending else "ASC"
         return f"""
             WITH eligible AS (
                 SELECT
@@ -764,7 +765,7 @@ def load_benchmark_closes(
             SELECT trade_date, close, payload_variants
             FROM eligible
             WHERE version_rank = 1
-            ORDER BY trade_date
+            ORDER BY trade_date {order}
         """
 
     normalized_id = index_id.strip()
@@ -781,7 +782,7 @@ def load_benchmark_closes(
     ).fetchall()
     if include_previous:
         previous = connection.execute(
-            eligible_query("trade_date < ?") + " LIMIT 1",
+            eligible_query("trade_date < ?", descending=True) + " LIMIT 1",
             [normalized_id, start_date, cutoff, cutoff],
         ).fetchone()
         if previous is not None:
