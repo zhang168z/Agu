@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 import duckdb
 
@@ -232,3 +233,170 @@ def import_sector_bars(connection, rows, *, source, batch_id, batch_size=2_000):
     return _import(connection, rows, source=source, batch_id=batch_id,
                    dataset="sector_daily_bars", batch_size=batch_size,
                    normalize=_bar, key_size=2, sql=sql)
+
+
+def _file_text(value: str | None, field: str) -> str:
+    if value is None or not value.strip():
+        raise ValueError(f"{field} cannot be empty")
+    return value.strip()
+
+
+def _file_date(value: str | None, field: str, *, required: bool = True) -> date | None:
+    if value is None or not value.strip():
+        if required:
+            raise ValueError(f"{field} cannot be empty")
+        return None
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError as exc:
+        raise ValueError(f"{field} must be an ISO date") from exc
+
+
+def _file_timestamp(value: str | None, field: str) -> datetime:
+    if value is None or not value.strip():
+        raise ValueError(f"{field} is required")
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError as exc:
+        raise ValueError(f"{field} must be an ISO timestamp") from exc
+    if parsed.tzinfo is None:
+        raise ValueError(f"{field} must be timezone-aware")
+    return parsed
+
+
+def import_sector_data_file(
+    connection: duckdb.DuckDBPyConnection,
+    file_path: Path | str,
+    *,
+    dataset: str,
+    source: str,
+    batch_id: str,
+    batch_size: int = 2_000,
+    temp_directory: Path | str | None = None,
+) -> int:
+    """Stream sector master, membership, or sector daily bars from CSV/Parquet."""
+    path = Path(file_path).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    if path.suffix.lower() not in {".csv", ".parquet", ".pq"}:
+        raise ValueError("file_path must reference a .csv or .parquet file")
+    if dataset not in {"sector_master", "sector_membership", "sector_daily_bars"}:
+        raise ValueError("unsupported sector dataset")
+    if not 1 <= batch_size <= 20_000:
+        raise ValueError("batch_size must be between 1 and 20000")
+
+    schemas = {
+        "sector_master": (
+            ("sector_id", "sector_name", "sector_type", "source_asof"),
+            (),
+        ),
+        "sector_membership": (
+            ("sector_id", "instrument_id", "effective_from", "source_asof"),
+            ("effective_to",),
+        ),
+        "sector_daily_bars": (
+            (
+                "sector_id",
+                "trade_date",
+                "open",
+                "high",
+                "low",
+                "close",
+                "volume",
+                "source_asof",
+            ),
+            ("turnover",),
+        ),
+    }
+    required, optional = schemas[dataset]
+    reader_config = {"memory_limit": "512MB", "threads": "2"}
+    if temp_directory is not None:
+        reader_temp = Path(temp_directory).expanduser().resolve()
+        reader_temp.mkdir(parents=True, exist_ok=True)
+        reader_config["temp_directory"] = str(reader_temp)
+    reader = duckdb.connect(":memory:", config=reader_config)
+    try:
+        reader.execute("SET TimeZone = 'UTC'")
+        reader_function = (
+            "read_csv_auto(?, header = true, sample_size = 20480, all_varchar = true)"
+            if path.suffix.lower() == ".csv"
+            else "read_parquet(?)"
+        )
+        try:
+            schema_cursor = reader.execute(
+                f"SELECT * FROM {reader_function} LIMIT 0",
+                [str(path)],
+            )
+        except duckdb.Error as exc:
+            raise ValueError("Input file could not be read as CSV or Parquet.") from exc
+        columns = {str(column[0]).casefold() for column in schema_cursor.description}
+        missing = sorted(set(required) - columns)
+        if missing:
+            raise ValueError(
+                "Input file is missing required columns: " + ", ".join(missing)
+            )
+        selected = [*required, *optional]
+        expressions = [
+            f"CAST({name} AS VARCHAR)" if name in columns else "NULL::VARCHAR"
+            for name in selected
+        ]
+        query = f"SELECT {', '.join(expressions)} FROM {reader_function}"
+        try:
+            cursor = reader.execute(query, [str(path)])
+        except duckdb.Error as exc:
+            raise ValueError(
+                "Input file could not be streamed with the expected schema."
+            ) from exc
+
+        def iter_rows():
+            while True:
+                batch = cursor.fetchmany(batch_size)
+                if not batch:
+                    break
+                for raw in batch:
+                    values = dict(zip(selected, raw, strict=True))
+                    source_asof = _file_timestamp(values["source_asof"], "source_asof")
+                    if dataset == "sector_master":
+                        yield Sector(
+                            sector_id=_file_text(values["sector_id"], "sector_id"),
+                            sector_name=_file_text(values["sector_name"], "sector_name"),
+                            sector_type=_file_text(values["sector_type"], "sector_type"),
+                            source_asof=source_asof,
+                        )
+                    elif dataset == "sector_membership":
+                        yield SectorMembership(
+                            sector_id=_file_text(values["sector_id"], "sector_id"),
+                            instrument_id=_file_text(values["instrument_id"], "instrument_id"),
+                            effective_from=_file_date(values["effective_from"], "effective_from"),
+                            effective_to=_file_date(
+                                values["effective_to"], "effective_to", required=False
+                            ),
+                            source_asof=source_asof,
+                        )
+                    else:
+                        yield SectorBar(
+                            sector_id=_file_text(values["sector_id"], "sector_id"),
+                            trade_date=_file_date(values["trade_date"], "trade_date"),
+                            open=values["open"],
+                            high=values["high"],
+                            low=values["low"],
+                            close=values["close"],
+                            volume=values["volume"],
+                            turnover=values["turnover"],
+                            source_asof=source_asof,
+                        )
+
+        importers = {
+            "sector_master": import_sectors,
+            "sector_membership": import_sector_memberships,
+            "sector_daily_bars": import_sector_bars,
+        }
+        return importers[dataset](
+            connection,
+            iter_rows(),
+            source=source,
+            batch_id=batch_id,
+            batch_size=batch_size,
+        )
+    finally:
+        reader.close()
