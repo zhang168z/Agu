@@ -9,7 +9,7 @@
 Exit criteria: a clean checkout can install dependencies, start the API, and pass tests without external market-data credentials.
 
 ## Gate 1 — Market-data foundation
-- [x] Define versioned instrument master, exchange-calendar, daily-bar, and adjustment-factor contracts.
+- [x] Define versioned instrument master, exchange-calendar, daily-bar, and adjustment-factor contracts.\n- [x] Preserve append-only adjustment-factor revisions with source/ingestion timestamps and deterministic payload hashes.
 - [x] Add bounded, transactional, idempotent imports for instrument, calendar, adjustment-factor, and daily-bar records.
 - [x] Preserve timestamped daily-bar and instrument-master source revisions in append-only version tables; keep unknown-asof rows out of point-in-time history.
 - [x] Preserve timestamped exchange-calendar revisions in an append-only version table and select sessions by query-time asof.
@@ -34,7 +34,7 @@ Gate 1 automated exit criteria are met on CI; provider licensing review and targ
 - [x] Add immutable point-in-time instrument board/status/listing-date classification imports and market-wide daily limit summary API.
 - [x] Add bounded CSV/Parquet price-limit rule import with immutable source-attributed rule versions.
 - [ ] Validate licensed exchange-rule sources and historical security-classification coverage.
-- [ ] Add immutable source-revision history for sector master, sector membership, and sector daily bars; current imports are latest-state upserts.
+- [x] Add immutable source-revision history for adjustment factors, sector master, sector membership, and sector daily bars, including legacy surviving-row backfill and dual source/ingestion-time sector rotation reads.
 - [x] Add daily market-wide limit-up/down, one-word board, touch-but-unsealed counts, and explicit known/unknown coverage.
 - [x] Add session-based board-height ladder and first-to-second-board promotion statistics with explicit unknown-streak coverage.
 - [x] Add matched-universe, point-in-time turnover expansion with explicit prior-session and turnover coverage.
