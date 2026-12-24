@@ -33,6 +33,7 @@ from agu.technical_strategy import (
     _decision_cutoff,
     generate_technical_order_schedule,
     load_a_share_sessions,
+    replay_technical_momentum_execution,
     run_technical_momentum_backtest,
 )
 
@@ -446,6 +447,23 @@ def test_strategy_backtest_connects_signals_to_realized_execution_data(monkeypat
     assert result.result.trades[0].result.fill_price == Decimal("10.00")
     assert "test signal cutoff" in result.result.assumptions
     assert "execution data fixture" in result.result.assumptions
+
+    higher_cost_config = BacktestConfig(
+        initial_cash=Decimal("10000"),
+        execution_costs=ExecutionCostConfig(
+            commission_rate=Decimal("0.01"),
+            minimum_commission=Decimal("0"),
+            stamp_tax_rate=Decimal("0"),
+            transfer_fee_rate=Decimal("0"),
+            slippage_bps=Decimal("100"),
+        ),
+    )
+    replayed = replay_technical_momentum_execution(result, higher_cost_config)
+    assert replayed.signal_schedule is result.signal_schedule
+    assert replayed.execution_data is result.execution_data
+    assert replayed.result.metrics.order_count == result.result.metrics.order_count
+    assert replayed.result.trades[0].result.fill_price == Decimal("10.10")
+    assert replayed.result.metrics.total_fees > result.result.metrics.total_fees
 
 
 def _weekdays(end, count):
