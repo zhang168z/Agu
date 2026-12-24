@@ -109,6 +109,8 @@ class FundamentalSnapshotResponse(BaseModel):
     latest_income_period: date | None
     report_age_days: int | None
     data_quality: str
+    quality_profile: str
+    quality_flags: list[str]
     revenue_ttm: Decimal | None
     revenue_yoy_pct: Decimal | None
     parent_net_profit_ttm: Decimal | None
@@ -823,6 +825,8 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 latest_income_period=result.latest_income_period,
                 report_age_days=result.report_age_days,
                 data_quality=result.data_quality,
+                quality_profile=result.quality_profile,
+                quality_flags=list(result.quality_flags),
                 revenue_ttm=result.revenue_ttm,
                 revenue_yoy_pct=result.revenue_yoy_pct,
                 parent_net_profit_ttm=result.parent_net_profit_ttm,
