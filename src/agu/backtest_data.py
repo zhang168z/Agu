@@ -734,8 +734,9 @@ def load_benchmark_closes(
     start_date: date,
     end_date: date,
     asof: datetime,
+    include_previous: bool = False,
 ) -> dict[date, Decimal]:
-    """Load only the requested index's bounded, as-of eligible daily closes."""
+    """Load the requested index's bounded, as-of eligible daily closes."""
     normalized_id = index_id.strip()
     if not normalized_id or len(normalized_id) > 32:
         raise ValueError("benchmark_index_id must contain 1 to 32 characters")
@@ -756,4 +757,20 @@ def load_benchmark_closes(
         """,
         [normalized_id, start_date, end_date, cutoff, cutoff],
     ).fetchall()
+    if include_previous:
+        previous = connection.execute(
+            """
+            SELECT trade_date, close
+            FROM index_daily_bars
+            WHERE index_id = ?
+              AND trade_date < ?
+              AND ingested_at <= ?
+              AND (source_asof IS NULL OR source_asof <= ?)
+            ORDER BY trade_date DESC
+            LIMIT 1
+            """,
+            [normalized_id, start_date, cutoff, cutoff],
+        ).fetchone()
+        if previous is not None:
+            rows.insert(0, previous)
     return {row[0]: Decimal(str(row[1])) for row in rows}
