@@ -5,9 +5,9 @@ import pytest
 
 from agu.backtest import BacktestConfig, run_backtest
 from agu.backtest_data import load_benchmark_closes, load_execution_market_data
-from agu.index_data import IndexBar, import_index_bars
 from agu.config import Settings
 from agu.execution import ExecutionCostConfig
+from agu.index_data import IndexBar, import_index_bars
 from agu.ingestion import DailyBar, ingest_daily_bars
 from agu.price_limits import LimitState, PriceLimitRule, persist_price_limit_rules
 from agu.reference_data import (
@@ -503,10 +503,46 @@ def test_benchmark_loader_is_bounded_to_asof_eligible_index_closes(tmp_path):
         import_index_bars(
             connection,
             [
-                IndexBar("000300.SH", date(2026, 12, 18), "100", "101", "99", "100.5", 1000, source_asof=source_asof),
-                IndexBar("000300.SH", date(2026, 12, 21), "100.5", "102", "100", "101.5", 1000, source_asof=source_asof),
-                IndexBar("000300.SH", date(2026, 12, 22), "101.5", "103", "101", "102.5", 1000, source_asof=datetime(2026, 12, 23, 8, tzinfo=UTC)),
-                IndexBar("000001.SH", date(2026, 12, 21), "3000", "3010", "2990", "3005", 1000, source_asof=source_asof),
+                IndexBar(
+                    "000300.SH",
+                    date(2026, 12, 18),
+                    "100",
+                    "101",
+                    "99",
+                    "100.5",
+                    1000,
+                    source_asof=source_asof,
+                ),
+                IndexBar(
+                    "000300.SH",
+                    date(2026, 12, 21),
+                    "100.5",
+                    "102",
+                    "100",
+                    "101.5",
+                    1000,
+                    source_asof=source_asof,
+                ),
+                IndexBar(
+                    "000300.SH",
+                    date(2026, 12, 22),
+                    "101.5",
+                    "103",
+                    "101",
+                    "102.5",
+                    1000,
+                    source_asof=datetime(2026, 12, 23, 8, tzinfo=UTC),
+                ),
+                IndexBar(
+                    "000001.SH",
+                    date(2026, 12, 21),
+                    "3000",
+                    "3010",
+                    "2990",
+                    "3005",
+                    1000,
+                    source_asof=source_asof,
+                ),
             ],
             source="fixture",
             batch_id="index-bars",
