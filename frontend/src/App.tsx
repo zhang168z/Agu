@@ -412,6 +412,31 @@ export default function App() {
     }],
   }), [data.sectors]);
 
+  const backtestEquityOption = useMemo<EChartsOption>(() => ({
+    tooltip: { trigger: "axis" },
+    grid: { left: 64, right: 24, top: 24, bottom: 42 },
+    xAxis: {
+      type: "category",
+      data: backtestResult?.equity_curve.map((point) => point.trade_date) ?? [],
+      axisLabel: { color: "#9aa8b8" },
+      axisLine: { lineStyle: { color: "#344354" } },
+    },
+    yAxis: {
+      type: "value",
+      axisLabel: { color: "#9aa8b8" },
+      splitLine: { lineStyle: { color: "#263544" } },
+    },
+    series: [{
+      type: "line",
+      name: "组合净值",
+      showSymbol: false,
+      connectNulls: false,
+      data: backtestResult?.equity_curve.map(
+        (point) => point.equity == null ? null : Number(point.equity),
+      ) ?? [],
+    }],
+  }), [backtestResult]);
+
   const rowCounts = data.summary?.row_counts ?? {};
   const regimeLabel = data.regime?.phase ?? "暂无数据";
   const regimeTone = regimeLabel === "hot" || regimeLabel === "strong"
@@ -614,6 +639,7 @@ export default function App() {
               <span>候选队列 {backtestResult.candidate_signal_count}</span>
               <span>数据截止 {backtestResult.data_asof}</span>
             </div>
+            <ReactECharts option={backtestEquityOption} style={{ height: 280 }} notMerge />
             <div className="metric-grid">
               <Metric label="策略总收益" value={formatPercentText(backtestResult.metrics.total_return_pct)} />
               <Metric label="年化收益" value={formatPercentText(backtestResult.metrics.annualized_return_pct)} />
@@ -669,6 +695,10 @@ export default function App() {
                 数据质量警告：{backtestResult.warnings.join(" · ")}
               </div>
             )}
+            <details className="subtle-note">
+              <summary>查看回测假设与限制</summary>
+              <ul>{backtestResult.assumptions.map((item) => <li key={item}>{item}</li>)}</ul>
+            </details>
           </>
         )}
         {costSensitivityError && <div className="error-strip">{costSensitivityError}</div>}
@@ -698,6 +728,10 @@ export default function App() {
             <div className="subtle-note">
               成本场景复用相同点时信号和行情输入，每个场景独立从初始资金回放；收益变化单位为百分点，不是预测结果。
             </div>
+            <details className="subtle-note">
+              <summary>查看成本敏感性假设</summary>
+              <ul>{costSensitivityResult.assumptions.map((item) => <li key={item}>{item}</li>)}</ul>
+            </details>
           </>
         )}
       </Panel>
