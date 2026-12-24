@@ -144,10 +144,20 @@ def test_financial_report_import_rejects_naive_source_timestamp(tmp_path: Path):
                 "period_end": "2025-12-31",
                 "period_basis": "annual",
                 "announcement_at": "2026-04-20T07:00:00+00:00",
-                "source_asof": "2026-04-20T08:00:00",
+                "source_asof": "2026-04-20T08:00:00+00:00",
                 "currency": "CNY",
                 "metrics_json": '{"revenue":"1000"}',
-            }
+            },
+            {
+                "instrument_id": "600000.SH",
+                "statement_type": "income",
+                "period_end": "2026-03-31",
+                "period_basis": "quarter",
+                "announcement_at": "2026-04-20T07:00:00+00:00",
+                "source_asof": "2026-04-20T08:00:00",
+                "currency": "CNY",
+                "metrics_json": '{"revenue":"200"}',
+            },
         ],
     )
     try:
