@@ -1153,7 +1153,10 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                          s.sector_id
                 LIMIT ?
                 """,
-                [trade_date, cutoff, cutoff, cutoff, cutoff, cutoff, cutoff, trade_date, trade_date, limit],
+                [
+                    trade_date, cutoff, cutoff, cutoff, cutoff, cutoff,
+                    cutoff, trade_date, trade_date, limit,
+                ],
             ).fetchall()
             items = [
                 SectorRotationItem(
