@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -226,6 +226,29 @@ def test_schema_v13_migration_backfills_timestamped_index_bars(tmp_path: Path) -
         )
         assert len(version[4]) == 64
         assert version[5] == "legacy-backfill-v14"
+        from agu.index_data import IndexBar, import_index_bars
+
+        import_index_bars(
+            connection,
+            [
+                IndexBar(
+                    "000300.SH",
+                    date(2026, 12, 18),
+                    "100",
+                    "101",
+                    "99",
+                    "100.5",
+                    1000,
+                    500000,
+                    datetime(2026, 12, 18, 8, tzinfo=UTC),
+                )
+            ],
+            source="legacy-provider",
+            batch_id="post-migration-same-version",
+        )
+        assert connection.execute(
+            "SELECT count(*) FROM index_daily_bar_versions"
+        ).fetchone()[0] == 1
         assert connection.execute(
             "SELECT MAX(version) FROM agu_schema_migrations"
         ).fetchone()[0] == 14
