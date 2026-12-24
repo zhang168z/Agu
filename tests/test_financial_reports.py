@@ -64,6 +64,18 @@ def test_financial_reports_obey_announcement_and_source_asof_cutoffs(tmp_path: P
         connection.execute(
             "UPDATE financial_report_versions SET ingested_at = source_asof"
         )
+        ingest_financial_reports(
+            connection,
+            [
+                _report(
+                    announcement="2026-04-20T07:00:00+00:00",
+                    source_asof="2026-04-21T08:00:00+00:00",
+                    revenue="95.00",
+                )
+            ],
+            source="provider-a",
+            batch_id="late-arrival",
+        )
         before_announcement = query_financial_reports_asof(
             connection,
             source="provider-a",
