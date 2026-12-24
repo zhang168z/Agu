@@ -351,6 +351,8 @@ export default function App() {
     setBacktestError("");
     setCostSensitivityResult(null);
     setCostSensitivityError("");
+    setWalkForwardResult(null);
+    setWalkForwardError("");
     try {
       const result = await postJson<TechnicalMomentumBacktestResult>(
         "/api/v1/backtests/technical-momentum",
@@ -366,6 +368,10 @@ export default function App() {
   };
 
   const runWalkForwardBacktest = async () => {
+    setBacktestResult(null);
+    setBacktestError("");
+    setCostSensitivityResult(null);
+    setCostSensitivityError("");
     setWalkForwardBusy(true);
     setWalkForwardError("");
     try {
@@ -393,6 +399,8 @@ export default function App() {
   const runCostSensitivity = async () => {
     setBacktestResult(null);
     setBacktestError("");
+    setWalkForwardResult(null);
+    setWalkForwardError("");
     setCostSensitivityBusy(true);
     setCostSensitivityError("");
     try {
