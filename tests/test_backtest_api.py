@@ -391,6 +391,11 @@ def test_cost_sensitivity_api_replays_same_schedule_with_alternate_costs(
             "end_date": execution_day.isoformat(),
             "data_asof": "2026-12-22T23:00:00+00:00",
             "initial_cash": "10000",
+            "commission_rate": "0",
+            "minimum_commission": "0",
+            "stamp_tax_rate": "0",
+            "transfer_fee_rate": "0",
+            "slippage_bps": "0",
             "scenarios": [
                 {
                     "name": "high-cost",
