@@ -353,3 +353,31 @@ export interface WalkForwardBacktestResult {
   stitched_max_drawdown_pct: string | null;
   assumptions: string[];
 }
+
+
+export interface FundamentalSnapshotResult {
+  instrument_id: string;
+  source: string;
+  asof: string;
+  report_count: number;
+  ambiguous_keys: number;
+  latest_income_period: string | null;
+  report_age_days: number | null;
+  data_quality: string;
+  quality_profile: string;
+  quality_flags: string[];
+  revenue_ttm: string | null;
+  revenue_yoy_pct: string | null;
+  parent_net_profit_ttm: string | null;
+  parent_net_profit_yoy_pct: string | null;
+  operating_cash_flow_ttm: string | null;
+  cashflow_to_profit_ratio: string | null;
+  total_assets: string | null;
+  total_liabilities: string | null;
+  parent_equity: string | null;
+  debt_to_asset_pct: string | null;
+  roe_pct: string | null;
+  gross_margin_pct: string | null;
+  net_margin_pct: string | null;
+  warnings: string[];
+}
