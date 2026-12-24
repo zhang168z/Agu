@@ -820,6 +820,49 @@ export default function App() {
             </details>
           </>
         )}
+        {walkForwardError && <div className="error-strip">{walkForwardError}</div>}
+        {walkForwardResult && (
+          <>
+            <h3 className="subsection-title">Walk-forward 样本外验证</h3>
+            <div className="screen-summary">
+              <span>独立 OOS 窗口 {walkForwardResult.fold_count}</span>
+              <span>数据截止 {walkForwardResult.data_asof}</span>
+              <span>训练窗口 {walkForwardTrainSessions} 日</span>
+              <span>测试窗口 {walkForwardTestSessions} 日</span>
+              <span>滚动步长 {walkForwardStepSessions} 日</span>
+            </div>
+            <div className="metric-grid">
+              <Metric label="拼接 OOS 总收益" value={formatPercentText(walkForwardResult.stitched_total_return_pct)} />
+              <Metric label="拼接 OOS 最大回撤" value={formatPercentText(walkForwardResult.stitched_max_drawdown_pct)} />
+              <Metric label="独立测试窗口" value={formatNumber(walkForwardResult.fold_count, 0)} />
+            </div>
+            <ReactECharts option={walkForwardEquityOption} style={{ height: 280 }} notMerge />
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Fold</th><th>训练区间</th><th>测试区间</th><th>OOS 收益</th><th>最大回撤</th><th>Sharpe</th><th>基准超额</th></tr>
+                </thead>
+                <tbody>
+                  {walkForwardResult.folds.map((fold) => (
+                    <tr key={fold.fold_number}>
+                      <td>{fold.fold_number}</td>
+                      <td>{fold.train_start} — {fold.train_end}</td>
+                      <td>{fold.test_start} — {fold.test_end}</td>
+                      <td>{formatPercentText(fold.metrics.total_return_pct)}</td>
+                      <td>{formatPercentText(fold.metrics.max_drawdown_pct)}</td>
+                      <td>{formatDecimalText(fold.metrics.sharpe_ratio)}</td>
+                      <td>{formatPercentText(fold.benchmark_comparison.excess_return_pct)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <details className="subtle-note">
+              <summary>查看 Walk-forward 假设与限制</summary>
+              <ul>{walkForwardResult.assumptions.map((item) => <li key={item}>{item}</li>)}</ul>
+            </details>
+          </>
+        )}
       </Panel>
 
       <Panel title="个人 K 线图形样本库" hint="图片与反馈仅保存在本地">
