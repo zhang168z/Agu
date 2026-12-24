@@ -218,9 +218,10 @@ def test_parquet_file_ingestion_supports_optional_turnover(tmp_path: Path) -> No
     connection = make_connection(tmp_path)
     parquet_path = tmp_path / "daily_bars.parquet"
     writer = duckdb.connect()
+    parquet_literal = str(parquet_path).replace("'", "''")
     try:
         writer.execute(
-            """
+            f"""
             COPY (
                 SELECT
                     '600000.SH' AS instrument_id,
@@ -231,9 +232,8 @@ def test_parquet_file_ingestion_supports_optional_turnover(tmp_path: Path) -> No
                     10.50::DECIMAL(20, 6) AS close,
                     1000::BIGINT AS volume,
                     TIMESTAMPTZ '2026-12-17 08:00:00+08:00' AS source_asof
-            ) TO ? (FORMAT PARQUET)
+            ) TO '{parquet_literal}' (FORMAT PARQUET)
             """,
-            [str(parquet_path)],
         )
         result = ingest_daily_bars_file(
             connection,
