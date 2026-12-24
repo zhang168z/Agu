@@ -304,3 +304,25 @@ def test_file_ingestion_rolls_back_timezone_naive_source_timestamp(tmp_path: Pat
         assert status == "failed"
     finally:
         connection.close()
+
+
+def test_file_ingestion_rejects_null_source_timestamp(tmp_path: Path) -> None:
+    connection = make_connection(tmp_path)
+    csv_path = tmp_path / "null_asof.csv"
+    csv_path.write_text(
+        "instrument_id,trade_date,open,high,low,close,volume,source_asof\\n"
+        "600000.SH,2026-12-16,10.00,11.00,9.80,10.50,1000,\\n",
+        encoding="utf-8",
+    )
+    try:
+        with pytest.raises(ValueError, match="source_asof must be present"):
+            ingest_daily_bars_file(
+                connection,
+                csv_path,
+                source="provider-csv",
+                batch_id="null-asof",
+                temp_directory=tmp_path / "null-reader-temp",
+            )
+        assert connection.execute("SELECT count(*) FROM daily_bars").fetchone()[0] == 0
+    finally:
+        connection.close()
