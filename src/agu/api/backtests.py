@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -10,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from agu.backtest import (
     BacktestConfig,
+    DailyEquitySnapshot,
     BacktestOrder,
     run_backtest,
 )
@@ -302,7 +304,7 @@ class WalkForwardBacktestResponse(BaseModel):
 def _build_benchmark_comparison(
     connection,
     index_id: str,
-    equity_curve,
+    equity_curve: Sequence[DailyEquitySnapshot],
     *,
     asof: datetime,
     metrics_start_date: date | None = None,
