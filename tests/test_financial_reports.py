@@ -61,6 +61,9 @@ def test_financial_reports_obey_announcement_and_source_asof_cutoffs(tmp_path: P
             source="provider-a",
             batch_id="annual-restated",
         )
+        connection.execute(
+            "UPDATE financial_report_versions SET ingested_at = source_asof"
+        )
         before_announcement = query_financial_reports_asof(
             connection,
             source="provider-a",
@@ -94,6 +97,9 @@ def test_financial_report_latest_same_timestamp_conflict_is_excluded(tmp_path: P
             [_report(revenue="100"), _report(revenue="101")],
             source="provider-a",
             batch_id="conflicting-report",
+        )
+        connection.execute(
+            "UPDATE financial_report_versions SET ingested_at = source_asof"
         )
         result = query_financial_reports_asof(
             connection,
@@ -146,6 +152,9 @@ def test_financial_report_api_exposes_point_in_time_versions(tmp_path: Path):
             [_report()],
             source="provider-a",
             batch_id="api-financial-report",
+        )
+        connection.execute(
+            "UPDATE financial_report_versions SET ingested_at = source_asof"
         )
     finally:
         connection.close()
