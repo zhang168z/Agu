@@ -84,6 +84,37 @@ function formatDecimalText(value: string | null | undefined, digits = 3): string
   return Number.isFinite(number) ? number.toFixed(digits) : "—";
 }
 
+function downloadCsv(
+  filename: string,
+  headers: string[],
+  rows: Array<Array<string | number | null | undefined>>,
+): void {
+  const encode = (value: string | number | null | undefined) => {
+    let text = value == null ? "" : String(value);
+    const numeric = typeof value === "number" || /^-?\\d+(\\.\\d+)?$/.test(text);
+    if (!numeric && /^[=+\\-@\\t\\r]/.test(text)) {
+      text = `'${text}`;
+    }
+    return `"${text.replaceAll('"', '""')}"`;
+  };
+  const csv = [
+    headers.map(encode).join(","),
+    ...rows.map((row) => row.map(encode).join(",")),
+  ].join("\\r\\n");
+  const blob = new Blob([`\\uFEFF${csv}`], {
+    type: "text/csv;charset=utf-8",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 function formatMoney(value: string | null | undefined): string {
   if (value == null) return "—";
   const number = Number(value);
