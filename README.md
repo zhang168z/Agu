@@ -91,16 +91,16 @@ Agu provides analytical research support, not personalized investment advice. Ma
 
 ## Local bootstrap (Windows PowerShell)
 
-1. Create and activate a virtual environment:
-   `py -3.13 -m venv .venv`
-   `.\.venv\Scripts\Activate.ps1`
-2. Install the application and development tools:
-   `python -m pip install --upgrade pip`
-   `python -m pip install -e ".[dev]"`
-3. Copy `.env.example` to `.env`. Before initializing storage, set `AGU_DATA_DIR` to the chosen data volume after checking the physical-disk layout.
-4. Build the local dashboard from `frontend/` with `npm install` and `npm run build`.
-5. Start the API bound to loopback only:
-   `uvicorn agu.main:app --host 127.0.0.1 --port 8000`
-6. Open `http://127.0.0.1:8000/` for the dashboard. Review `GET /api/v1/system/storage/plan`. Only after the displayed path and free-space reserve are correct, call `POST /api/v1/system/storage/initialize`.
+For the scripted Windows 10 setup, use [the deployment guide](docs/WINDOWS_DEPLOYMENT.md):
 
-The API does not create the database at startup. Keep it bound to `127.0.0.1`; do not expose the unauthenticated local administration endpoints to a network.
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass -Force
+.\scripts\Install-Local.ps1 -DataDirectory "D:\AguData"
+.\scripts\Start-Local.ps1
+```
+
+The installer checks disk reserves, creates the Python environment, installs the application, builds the dashboard, and configures one worker / two DuckDB threads / a 3 GB memory limit. It does **not** initialize the database or import market data. In a second PowerShell window, run `scripts/Check-Local.ps1`, review the storage plan, then run `scripts/Initialize-Storage.ps1` and type `INITIALIZE` to create the empty schema.
+
+Stop the API before using `scripts/Backup-Local.ps1` or `scripts/Restore-Local.ps1`. Both scripts protect against operating on an open DuckDB file; backups include a SHA-256 sidecar, and restores preserve the pre-restore database.
+
+The API binds to `127.0.0.1` only. Do not expose the unauthenticated local administration endpoints to a network.
