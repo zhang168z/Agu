@@ -66,7 +66,7 @@ def test_database_initializes_core_contracts_and_is_idempotent(tmp_path: Path) -
         initialize_schema(connection)
         assert connection.execute(
             "SELECT COUNT(*) FROM agu_schema_migrations"
-        ).fetchone()[0] == 13
+        ).fetchone()[0] == 14
     finally:
         connection.close()
 
@@ -92,7 +92,7 @@ def test_read_only_connection_does_not_create_temp_directories(tmp_path: Path) -
 
     connection = open_database(settings, read_only=True)
     try:
-        assert connection.execute("SELECT COUNT(*) FROM agu_schema_migrations").fetchone()[0] == 13
+        assert connection.execute("SELECT COUNT(*) FROM agu_schema_migrations").fetchone()[0] == 14
         assert not temp_dir.exists()
     finally:
         connection.close()
