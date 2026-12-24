@@ -776,10 +776,22 @@ def build_backtests_router(settings: Settings) -> APIRouter:
             baseline=baseline,
             scenarios=scenario_results,
             assumptions=[
-                "All scenarios reuse the same point-in-time signal schedule, execution bars, and risk-exit observations; only execution-cost assumptions change.",
-                "Each scenario is replayed independently from the same initial cash and portfolio state.",
-                "Scenario deltas are measured against the base cost configuration; delta_total_return_pct is in percentage points.",
-                "This is an execution-cost sensitivity analysis, not a parameter optimization or a forecast.",
+                (
+                    "All scenarios reuse the same point-in-time signal schedule, execution "
+                    "bars, and risk-exit observations; only execution-cost assumptions change."
+                ),
+                (
+                    "Each scenario is replayed independently from the same initial cash "
+                    "and portfolio state."
+                ),
+                (
+                    "Scenario deltas are measured against the base cost configuration; "
+                    "delta_total_return_pct is in percentage points."
+                ),
+                (
+                    "This is an execution-cost sensitivity analysis, not a parameter "
+                    "optimization or a forecast."
+                ),
             ],
         )
 
