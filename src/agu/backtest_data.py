@@ -737,6 +737,36 @@ def load_benchmark_closes(
     include_previous: bool = False,
 ) -> dict[date, Decimal]:
     """Load immutable index versions eligible at the requested point in time."""
+
+    def eligible_query(date_predicate: str) -> str:
+        return f"""
+            WITH eligible AS (
+                SELECT
+                    trade_date,
+                    close,
+                    source_asof,
+                    ingested_at,
+                    source,
+                    payload_hash,
+                    COUNT(DISTINCT payload_hash) OVER (
+                        PARTITION BY trade_date, source_asof
+                    ) AS payload_variants,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY trade_date
+                        ORDER BY source_asof DESC, ingested_at DESC, source, payload_hash
+                    ) AS version_rank
+                FROM index_daily_bar_versions
+                WHERE index_id = ?
+                  AND {date_predicate}
+                  AND source_asof <= ?
+                  AND ingested_at <= ?
+            )
+            SELECT trade_date, close, payload_variants
+            FROM eligible
+            WHERE version_rank = 1
+            ORDER BY trade_date
+        """
+
     normalized_id = index_id.strip()
     if not normalized_id or len(normalized_id) > 32:
         raise ValueError("benchmark_index_id must contain 1 to 32 characters")
@@ -746,58 +776,16 @@ def load_benchmark_closes(
         raise ValueError("benchmark data_asof must be timezone-aware")
     cutoff = asof.astimezone(UTC).replace(tzinfo=None)
     rows = connection.execute(
-        """
-        WITH eligible AS (
-            SELECT
-                trade_date,
-                close,
-                source_asof,
-                ingested_at,
-                source,
-                payload_hash,
-                COUNT(DISTINCT payload_hash) OVER (
-                    PARTITION BY trade_date, source_asof
-                ) AS payload_variants,
-                ROW_NUMBER() OVER (
-                    PARTITION BY trade_date
-                    ORDER BY source_asof DESC, ingested_at DESC, source, payload_hash
-                ) AS version_rank
-            FROM index_daily_bar_versions
-            WHERE index_id = ?
-              AND trade_date <= ?
-              AND source_asof <= ?
-              AND ingested_at <= ?
-        ),
-        previous_row AS (
-            SELECT trade_date, close, payload_variants
-            FROM eligible
-            WHERE ? AND version_rank = 1 AND trade_date < ?
-            ORDER BY trade_date DESC
-            LIMIT 1
-        ),
-        selected_rows AS (
-            SELECT trade_date, close, payload_variants
-            FROM eligible
-            WHERE version_rank = 1 AND trade_date BETWEEN ? AND ?
-            UNION ALL
-            SELECT trade_date, close, payload_variants
-            FROM previous_row
-        )
-        SELECT trade_date, close, payload_variants
-        FROM selected_rows
-        ORDER BY trade_date
-        """,
-        [
-            normalized_id,
-            end_date,
-            cutoff,
-            cutoff,
-            include_previous,
-            start_date,
-            start_date,
-            end_date,
-        ],
+        eligible_query("trade_date BETWEEN ? AND ?"),
+        [normalized_id, start_date, end_date, cutoff, cutoff],
     ).fetchall()
+    if include_previous:
+        previous = connection.execute(
+            eligible_query("trade_date < ?") + " LIMIT 1",
+            [normalized_id, start_date, cutoff, cutoff],
+        ).fetchone()
+        if previous is not None:
+            rows.insert(0, previous)
     return {
         row[0]: Decimal(str(row[1]))
         for row in rows
