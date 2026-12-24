@@ -4,7 +4,8 @@ from decimal import Decimal
 import pytest
 
 from agu.backtest import BacktestConfig, run_backtest
-from agu.backtest_data import load_execution_market_data
+from agu.backtest_data import load_benchmark_closes, load_execution_market_data
+from agu.index_data import IndexBar, import_index_bars
 from agu.config import Settings
 from agu.execution import ExecutionCostConfig
 from agu.ingestion import DailyBar, ingest_daily_bars
@@ -489,5 +490,38 @@ def test_execution_data_rejects_more_than_250_sessions_before_bar_loading(tmp_pa
                 end_date=sessions[-1],
                 asof=datetime(2027, 1, 1, tzinfo=UTC),
             )
+    finally:
+        connection.close()
+
+
+def test_benchmark_loader_is_bounded_to_asof_eligible_index_closes(tmp_path):
+    settings = Settings(tmp_path / "market", "INFO", 1, "512MB", 1, 1)
+    connection = initialize_database(settings)
+    asof = datetime(2026, 12, 22, 23, tzinfo=UTC)
+    source_asof = datetime(2026, 12, 21, 8, tzinfo=UTC)
+    try:
+        import_index_bars(
+            connection,
+            [
+                IndexBar("000300.SH", date(2026, 12, 18), "100", "101", "99", "100.5", 1000, source_asof=source_asof),
+                IndexBar("000300.SH", date(2026, 12, 21), "100.5", "102", "100", "101.5", 1000, source_asof=source_asof),
+                IndexBar("000300.SH", date(2026, 12, 22), "101.5", "103", "101", "102.5", 1000, source_asof=datetime(2026, 12, 23, 8, tzinfo=UTC)),
+                IndexBar("000001.SH", date(2026, 12, 21), "3000", "3010", "2990", "3005", 1000, source_asof=source_asof),
+            ],
+            source="fixture",
+            batch_id="index-bars",
+        )
+        connection.execute("UPDATE index_daily_bars SET ingested_at = source_asof")
+        closes = load_benchmark_closes(
+            connection,
+            "000300.SH",
+            start_date=date(2026, 12, 18),
+            end_date=date(2026, 12, 22),
+            asof=asof,
+        )
+        assert closes == {
+            date(2026, 12, 18): Decimal("100.5"),
+            date(2026, 12, 21): Decimal("101.5"),
+        }
     finally:
         connection.close()
