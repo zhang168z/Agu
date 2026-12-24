@@ -584,7 +584,9 @@ def import_reference_data_file(
                             symbol=_file_text(values["symbol"], "symbol"),
                             exchange=_file_text(values["exchange"], "exchange"),
                             name=_file_text(values["name"], "name"),
-                            instrument_type=_file_text(values["instrument_type"], "instrument_type"),
+                            instrument_type=_file_text(
+                                values["instrument_type"], "instrument_type"
+                            ),
                             status=_file_text(values["status"], "status"),
                             source_asof=_file_timestamp(values["source_asof"], "source_asof"),
                             list_date=_file_date(values["list_date"], "list_date"),
@@ -612,8 +614,12 @@ def import_reference_data_file(
                             instrument_id=_file_text(values["instrument_id"], "instrument_id"),
                             exchange=_file_text(values["exchange"], "exchange"),
                             board=_file_text(values["board"], "board"),
-                            security_status=_file_text(values["security_status"], "security_status"),
-                            effective_from=_required_file_date(values["effective_from"], "effective_from"),
+                            security_status=_file_text(
+                                values["security_status"], "security_status"
+                            ),
+                            effective_from=_required_file_date(
+                                values["effective_from"], "effective_from"
+                            ),
                             source_asof=_file_timestamp(values["source_asof"], "source_asof"),
                             listing_date=_file_date(values["listing_date"], "listing_date"),
                             effective_to=_file_date(values["effective_to"], "effective_to"),
