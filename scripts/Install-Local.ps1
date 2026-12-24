@@ -86,7 +86,11 @@ foreach ($Name in $Settings.Keys) {
         [void]$EnvLines.Add("$Name=$($Settings[$Name])")
     }
 }
-Set-Content -Path $EnvFile -Value $EnvLines -Encoding UTF8
+[System.IO.File]::WriteAllLines(
+    $EnvFile,
+    $EnvLines,
+    [System.Text.UTF8Encoding]::new($false)
+)
 New-Item -ItemType Directory -Force -Path $ResolvedDataDirectory | Out-Null
 
 Push-Location $RepoRoot
