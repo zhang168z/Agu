@@ -17,6 +17,8 @@ import {
   type ChartSample,
   type ChartSampleList,
   type SimilarPatternResult,
+  type TechnicalMomentumBacktestResult,
+  type CostSensitivityResult,
 } from "./api";
 
 interface DashboardData {
@@ -61,6 +63,24 @@ function formatNumber(value: number | null | undefined, digits = 1): string {
     maximumFractionDigits: digits,
     minimumFractionDigits: digits,
   });
+}
+
+function monthsBefore(dateValue: string, months: number): string {
+  const value = new Date(`${dateValue}T12:00:00`);
+  value.setMonth(value.getMonth() - months);
+  return value.toISOString().slice(0, 10);
+}
+
+function formatPercentText(value: string | null | undefined): string {
+  if (value == null) return "—";
+  const number = Number(value);
+  return Number.isFinite(number) ? `${number.toFixed(2)}%` : "—";
+}
+
+function formatDecimalText(value: string | null | undefined, digits = 3): string {
+  if (value == null) return "—";
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toFixed(digits) : "—";
 }
 
 function formatMoney(value: string | null | undefined): string {
@@ -131,6 +151,16 @@ export default function App() {
   const [sampleMessage, setSampleMessage] = useState("");
   const [patternResults, setPatternResults] = useState<Record<string, SimilarPatternResult>>({});
   const [patternBusyId, setPatternBusyId] = useState<string | null>(null);
+  const [backtestStartDate, setBacktestStartDate] = useState(() => monthsBefore(shanghaiToday(), 12));
+  const [backtestEndDate, setBacktestEndDate] = useState(shanghaiToday);
+  const [backtestInitialCash, setBacktestInitialCash] = useState("1000000");
+  const [backtestIndexId, setBacktestIndexId] = useState("000300.SH");
+  const [backtestBusy, setBacktestBusy] = useState(false);
+  const [backtestResult, setBacktestResult] = useState<TechnicalMomentumBacktestResult | null>(null);
+  const [backtestError, setBacktestError] = useState("");
+  const [costSensitivityBusy, setCostSensitivityBusy] = useState(false);
+  const [costSensitivityResult, setCostSensitivityResult] = useState<CostSensitivityResult | null>(null);
+  const [costSensitivityError, setCostSensitivityError] = useState("");
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -279,6 +309,82 @@ export default function App() {
       setSampleMessage(error instanceof Error ? error.message : "相似形态检索失败。");
     } finally {
       setPatternBusyId(null);
+    }
+  };
+
+  const buildBacktestRequest = () => ({
+    start_date: backtestStartDate,
+    end_date: backtestEndDate,
+    data_asof: `${backtestEndDate}T23:00:00+08:00`,
+    initial_cash: backtestInitialCash,
+    benchmark_index_id: backtestIndexId,
+    max_positions: 10,
+    allocation_fraction: "0.10",
+    cash_buffer_fraction: "0.05",
+    minimum_score: 4,
+    signal_frequency_sessions: 5,
+    lookback_sessions: 120,
+    screen_limit: 200,
+    stop_loss_fraction: "0.08",
+    trailing_stop_fraction: "0.15",
+    max_holding_sessions: 60,
+    trend_exit_sessions: 20,
+    rebalance_every_screens: 4,
+    lot_size: 100,
+    exchanges: ["SH", "SZ", "BJ"],
+    commission_rate: "0.0003",
+    minimum_commission: "5",
+    stamp_tax_rate: "0.0005",
+    transfer_fee_rate: "0.00001",
+    slippage_bps: "10",
+  });
+
+  const runTechnicalBacktest = async () => {
+    setBacktestBusy(true);
+    setBacktestError("");
+    setCostSensitivityResult(null);
+    setCostSensitivityError("");
+    try {
+      const result = await postJson<TechnicalMomentumBacktestResult>(
+        "/api/v1/backtests/technical-momentum",
+        buildBacktestRequest(),
+      );
+      setBacktestResult(result);
+    } catch (error) {
+      setBacktestResult(null);
+      setBacktestError(error instanceof Error ? error.message : "回测失败。");
+    } finally {
+      setBacktestBusy(false);
+    }
+  };
+
+  const runCostSensitivity = async () => {
+    setCostSensitivityBusy(true);
+    setCostSensitivityError("");
+    try {
+      const result = await postJson<CostSensitivityResult>(
+        "/api/v1/backtests/technical-momentum/cost-sensitivity",
+        {
+          ...buildBacktestRequest(),
+          scenarios: [
+            { name: "滑点 20bp", slippage_bps: "20" },
+            { name: "佣金翻倍", commission_rate: "0.0006" },
+            {
+              name: "压力成本",
+              commission_rate: "0.0006",
+              slippage_bps: "30",
+            },
+          ],
+        },
+      );
+      setCostSensitivityResult(result);
+    } catch (error) {
+      setCostSensitivityResult(null);
+      setCostSensitivityError(
+        error instanceof Error ? error.message : "成本敏感性分析失败。",
+      );
+    } finally {
+      setCostSensitivityBusy(false);
     }
   };
 
