@@ -397,7 +397,7 @@ def import_price_limit_rules(
                     json.dumps({"error": str(exc)[:1000]}, ensure_ascii=False),
                 ],
             )
-        except Exception:
+        except duckdb.ConstraintException:
             pass
         raise
 
