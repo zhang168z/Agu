@@ -49,7 +49,8 @@ Breadth uses only bars with a non-null source timestamp available at the request
 - [x] Integrate the event-date resolver into execution-aware technical backtesting.
 - [ ] Validate complete historical provider coverage and survivorship-free universe coverage before claiming unbiased results.
 - [x] Add point-in-time TTM revenue/profit/cash-flow and core balance-sheet ratio snapshot.
-- [ ] Add fundamentals quality, valuation multiples, peer normalization, and volume/price pattern filters.
+- [x] Add point-in-time fundamental quality risk flags for negative profit/equity, high leverage, weak cash conversion, material revenue/profit contraction, and stale reports.
+- [ ] Add point-in-time valuation multiples, sector/peer normalization, and volume/price pattern filters.
 - [ ] Candidate dossier with evidence links and freshness.
 - [ ] AI-assisted synthesis behind an optional provider adapter.
 
