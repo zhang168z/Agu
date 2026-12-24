@@ -324,13 +324,13 @@ def ingest_daily_bars_file(
             else "read_parquet(?)"
         )
         try:
-            schema = reader.execute(
-                f"DESCRIBE SELECT * FROM {reader_function}",
+            schema_cursor = reader.execute(
+                f"SELECT * FROM {reader_function} LIMIT 0",
                 [str(path)],
-            ).fetchall()
+            )
         except duckdb.Error as exc:
             raise ValueError("Input file could not be read as CSV or Parquet.") from exc
-        columns = {str(row[0]).casefold() for row in schema}
+        columns = {str(column[0]).casefold() for column in schema_cursor.description}
         required = {
             "instrument_id",
             "trade_date",
