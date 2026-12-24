@@ -52,6 +52,12 @@ def test_point_in_time_query_selects_latest_source_version_at_cutoff(tmp_path: P
         connection.execute(
             "UPDATE daily_bar_versions SET ingested_at = source_asof"
         )
+        ingest_daily_bars(
+            connection,
+            [_bar("10.80", "2026-12-17T09:00:00+00:00")],
+            source="provider-a",
+            batch_id="late-arrival",
+        )
         early = query_daily_bars_asof(
             connection,
             source="provider-a",
