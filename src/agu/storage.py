@@ -594,7 +594,6 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                     instrument_id VARCHAR NOT NULL, trade_date DATE NOT NULL,
                     adj_factor DECIMAL(24, 12) NOT NULL, source VARCHAR NOT NULL,
                     source_asof TIMESTAMP NOT NULL, payload_hash VARCHAR NOT NULL,
-                    ingest_batch_id VARCHAR NOT NULL,
                     ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (instrument_id, trade_date, source, source_asof, payload_hash),
                     CHECK (adj_factor > 0), CHECK (length(payload_hash) = 64)
@@ -643,8 +642,9 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                 INSERT INTO adjustment_factor_versions
                 SELECT instrument_id, trade_date, adj_factor, source, source_asof,
                        sha256(concat_ws('|', instrument_id,
-                           strftime(trade_date, '%Y-%m-%d'), CAST(adj_factor AS VARCHAR))),
-                       'legacy-backfill-v15', ingested_at
+                           strftime(trade_date, '%Y-%m-%d'),
+                           printf('%.12f', adj_factor))),
+                       ingested_at
                 FROM adjustment_factors WHERE source_asof IS NOT NULL
                 ON CONFLICT DO NOTHING
             """)
