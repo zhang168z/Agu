@@ -3,11 +3,11 @@
 from __future__ import annotations  # noqa: I001
 
 import dataclasses
-from collections.abc import Iterable
 import datetime as dt
 import decimal as dec
 import hashlib
 import json
+from collections.abc import Iterable
 from pathlib import Path
 
 import duckdb
