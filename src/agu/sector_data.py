@@ -264,7 +264,9 @@ def import_sectors(connection, rows, *, source, batch_id, batch_size=2_000):
     """
     return _import(connection, rows, source=source, batch_id=batch_id,
                    dataset="sector_master", batch_size=batch_size,
-                   normalize=_sector, key_size=1, sql=sql,\n                   version_sql=_SECTOR_VERSION_SQL, version_builder=_sector_version)
+                   normalize=_sector, key_size=1, sql=sql,
+                   version_sql=_SECTOR_VERSION_SQL,
+                   version_builder=_sector_version)
 
 
 def import_sector_memberships(connection, rows, *, source, batch_id, batch_size=5_000):
@@ -281,7 +283,9 @@ def import_sector_memberships(connection, rows, *, source, batch_id, batch_size=
     """
     return _import(connection, rows, source=source, batch_id=batch_id,
                    dataset="sector_membership", batch_size=batch_size,
-                   normalize=_membership, key_size=3, sql=sql,\n                   version_sql=_MEMBERSHIP_VERSION_SQL, version_builder=_membership_version)
+                   normalize=_membership, key_size=3, sql=sql,
+                   version_sql=_MEMBERSHIP_VERSION_SQL,
+                   version_builder=_membership_version)
 
 
 def import_sector_bars(connection, rows, *, source, batch_id, batch_size=2_000):
@@ -300,7 +304,9 @@ def import_sector_bars(connection, rows, *, source, batch_id, batch_size=2_000):
     """
     return _import(connection, rows, source=source, batch_id=batch_id,
                    dataset="sector_daily_bars", batch_size=batch_size,
-                   normalize=_bar, key_size=2, sql=sql,\n                   version_sql=_SECTOR_BAR_VERSION_SQL, version_builder=_bar_version)
+                   normalize=_bar, key_size=2, sql=sql,
+                   version_sql=_SECTOR_BAR_VERSION_SQL,
+                   version_builder=_bar_version)
 
 
 def _file_text(value: str | None, field: str) -> str:
