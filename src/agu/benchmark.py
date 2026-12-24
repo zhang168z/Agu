@@ -63,7 +63,9 @@ def compare_to_benchmark(
                 tracking_error_pct=None,
                 information_ratio=None,
                 available=False,
-                unavailable_reason="A prior benchmark close for the initial-capital baseline is missing.",
+                unavailable_reason=(
+                    "A prior benchmark close for the initial-capital baseline is missing."
+                ),
             )
         baseline_date = max(prior_dates)
         snapshots.insert(
