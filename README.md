@@ -91,7 +91,7 @@ Agu provides analytical research support, not personalized investment advice. Ma
 
 ## Local bootstrap (Windows PowerShell)
 
-For the scripted Windows 10 setup, use [the deployment guide](docs/WINDOWS_DEPLOYMENT.md):
+For the scripted Windows 10 setup, use [the deployment guide](docs/WINDOWS_DEPLOYMENT.md) and, when handing the task to WorkBuddy, the [one-pass deployment runbook](docs/WORKBUDDY_DEPLOYMENT.md):
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass -Force
