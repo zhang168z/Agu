@@ -11,8 +11,8 @@ from pydantic import BaseModel, Field
 
 from agu.backtest import (
     BacktestConfig,
-    DailyEquitySnapshot,
     BacktestOrder,
+    DailyEquitySnapshot,
     run_backtest,
 )
 from agu.backtest_data import (
