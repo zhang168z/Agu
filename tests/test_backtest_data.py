@@ -629,3 +629,55 @@ def test_benchmark_loader_keeps_historical_source_revisions(tmp_path):
         ).fetchone()[0] == 2
     finally:
         connection.close()
+
+
+def test_benchmark_loader_fails_closed_on_same_timestamp_payload_conflicts(tmp_path):
+    settings = Settings(tmp_path / "market", "INFO", 1, "512MB", 1, 1)
+    connection = initialize_database(settings)
+    trade_date = date(2026, 12, 18)
+    source_asof = datetime(2026, 12, 18, 8, tzinfo=UTC)
+    try:
+        import_index_bars(
+            connection,
+            [
+                IndexBar(
+                    "000300.SH",
+                    trade_date,
+                    "100",
+                    "101",
+                    "99",
+                    "100",
+                    1000,
+                    source_asof=source_asof,
+                ),
+                IndexBar(
+                    "000300.SH",
+                    trade_date,
+                    "100",
+                    "102",
+                    "99",
+                    "101",
+                    1100,
+                    source_asof=source_asof,
+                ),
+            ],
+            source="provider",
+            batch_id="index-conflict",
+        )
+        connection.execute(
+            "UPDATE index_daily_bar_versions SET ingested_at = source_asof"
+        )
+        closes = load_benchmark_closes(
+            connection,
+            "000300.SH",
+            start_date=trade_date,
+            end_date=trade_date,
+            asof=datetime(2026, 12, 19, 23, tzinfo=UTC),
+        )
+
+        assert closes == {}
+        assert connection.execute(
+            "SELECT count(*) FROM index_daily_bar_versions"
+        ).fetchone()[0] == 2
+    finally:
+        connection.close()
