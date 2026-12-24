@@ -10,7 +10,7 @@ import duckdb
 
 from agu.config import Settings
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 
 class InsufficientDiskSpaceError(RuntimeError):
@@ -586,6 +586,102 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
             connection.execute(
                 "INSERT INTO agu_schema_migrations (version) VALUES (14)"
             )
+
+
+        if current_version < 15:
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS adjustment_factor_versions (
+                    instrument_id VARCHAR NOT NULL, trade_date DATE NOT NULL,
+                    adj_factor DECIMAL(24, 12) NOT NULL, source VARCHAR NOT NULL,
+                    source_asof TIMESTAMP NOT NULL, payload_hash VARCHAR NOT NULL,
+                    ingest_batch_id VARCHAR NOT NULL,
+                    ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (instrument_id, trade_date, source, source_asof, payload_hash),
+                    CHECK (adj_factor > 0), CHECK (length(payload_hash) = 64)
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS sector_master_versions (
+                    sector_id VARCHAR NOT NULL, sector_name VARCHAR NOT NULL,
+                    sector_type VARCHAR NOT NULL, source VARCHAR NOT NULL,
+                    source_asof TIMESTAMP NOT NULL, payload_hash VARCHAR NOT NULL,
+                    ingest_batch_id VARCHAR NOT NULL,
+                    ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (sector_id, source, source_asof, payload_hash),
+                    CHECK (length(payload_hash) = 64)
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS sector_membership_versions (
+                    sector_id VARCHAR NOT NULL, instrument_id VARCHAR NOT NULL,
+                    effective_from DATE NOT NULL, effective_to DATE,
+                    source VARCHAR NOT NULL, source_asof TIMESTAMP NOT NULL,
+                    payload_hash VARCHAR NOT NULL, ingest_batch_id VARCHAR NOT NULL,
+                    ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (sector_id, instrument_id, effective_from, source, source_asof, payload_hash),
+                    CHECK (effective_to IS NULL OR effective_to >= effective_from),
+                    CHECK (length(payload_hash) = 64)
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS sector_daily_bar_versions (
+                    sector_id VARCHAR NOT NULL, trade_date DATE NOT NULL,
+                    open DECIMAL(20, 6) NOT NULL, high DECIMAL(20, 6) NOT NULL,
+                    low DECIMAL(20, 6) NOT NULL, close DECIMAL(20, 6) NOT NULL,
+                    volume BIGINT NOT NULL, turnover DECIMAL(24, 4),
+                    source VARCHAR NOT NULL, source_asof TIMESTAMP NOT NULL,
+                    payload_hash VARCHAR NOT NULL, ingest_batch_id VARCHAR NOT NULL,
+                    ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (sector_id, trade_date, source, source_asof, payload_hash),
+                    CHECK (high >= open AND high >= close AND high >= low),
+                    CHECK (low <= open AND low <= close AND low <= high),
+                    CHECK (volume >= 0), CHECK (turnover IS NULL OR turnover >= 0),
+                    CHECK (length(payload_hash) = 64)
+                )
+            """)
+            connection.execute("""
+                INSERT INTO adjustment_factor_versions
+                SELECT instrument_id, trade_date, adj_factor, source, source_asof,
+                       sha256(concat_ws('|', instrument_id,
+                           strftime(trade_date, '%Y-%m-%d'), CAST(adj_factor AS VARCHAR))),
+                       'legacy-backfill-v15', ingested_at
+                FROM adjustment_factors WHERE source_asof IS NOT NULL
+                ON CONFLICT DO NOTHING
+            """)
+            connection.execute("""
+                INSERT INTO sector_master_versions
+                SELECT sector_id, sector_name, sector_type, source, source_asof,
+                       sha256(concat_ws('|', sector_id, sector_name, sector_type)),
+                       'legacy-backfill-v15', ingested_at
+                FROM sector_master WHERE source_asof IS NOT NULL
+                ON CONFLICT DO NOTHING
+            """)
+            connection.execute("""
+                INSERT INTO sector_membership_versions
+                SELECT sector_id, instrument_id, effective_from, effective_to,
+                       source, source_asof,
+                       sha256(concat_ws('|', sector_id, instrument_id,
+                           strftime(effective_from, '%Y-%m-%d'),
+                           COALESCE(strftime(effective_to, '%Y-%m-%d'), ''))),
+                       'legacy-backfill-v15', ingested_at
+                FROM sector_membership WHERE source_asof IS NOT NULL
+                ON CONFLICT DO NOTHING
+            """)
+            connection.execute("""
+                INSERT INTO sector_daily_bar_versions
+                SELECT sector_id, trade_date, open, high, low, close, volume,
+                       turnover, source, source_asof,
+                       sha256(concat_ws('|', sector_id,
+                           strftime(trade_date, '%Y-%m-%d'),
+                           printf('%.6f', open), printf('%.6f', high),
+                           printf('%.6f', low), printf('%.6f', close),
+                           CAST(volume AS VARCHAR),
+                           COALESCE(printf('%.4f', turnover), ''))),
+                       'legacy-backfill-v15', ingested_at
+                FROM sector_daily_bars WHERE source_asof IS NOT NULL
+                ON CONFLICT DO NOTHING
+            """)
+            connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (15)")
 
         connection.execute("COMMIT")
     except Exception:
