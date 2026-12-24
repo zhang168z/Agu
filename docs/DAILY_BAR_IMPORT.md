@@ -10,7 +10,7 @@ Required columns:
 - `trade_date`: ISO date `YYYY-MM-DD`.
 - `open`, `high`, `low`, `close`: positive prices.
 - `volume`: non-negative integer.
-- `source_asof`: timezone-aware ISO-8601 timestamp, e.g. `2026-12-18T16:00:00+08:00`.
+- `source_asof`: timezone-aware (CSV timestamp text is preserved for strict validation) ISO-8601 timestamp, e.g. `2026-12-18T16:00:00+08:00`.
 
 Optional column:
 
