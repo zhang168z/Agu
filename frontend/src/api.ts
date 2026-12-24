@@ -259,6 +259,25 @@ export interface BacktestExitAttribution {
   average_realized_pnl: string | null;
 }
 
+export interface BacktestTrade {
+  signal_date: string;
+  execution_date: string;
+  instrument_id: string;
+  side: string;
+  status: string;
+  reason: string;
+  signal_reason: string | null;
+  filled_quantity: number;
+  fill_price: string | null;
+  gross_notional: string;
+  commission: string;
+  stamp_tax: string;
+  transfer_fee: string;
+  total_fees: string;
+  cash_delta: string;
+  realized_pnl: string | null;
+}
+
 export interface TechnicalMomentumBacktestResult {
   strategy_name: string;
   data_asof: string;
@@ -272,6 +291,7 @@ export interface TechnicalMomentumBacktestResult {
   metrics: BacktestMetrics;
   benchmark_comparison: BacktestBenchmarkComparison;
   exit_attribution: BacktestExitAttribution[];
+  trades: BacktestTrade[];
   equity_curve: Array<{
     trade_date: string;
     cash: string;
