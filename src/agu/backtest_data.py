@@ -736,7 +736,7 @@ def load_benchmark_closes(
     asof: datetime,
     include_previous: bool = False,
 ) -> dict[date, Decimal]:
-    """Load the requested index's bounded, as-of eligible daily closes."""
+    """Load immutable index versions eligible at the requested point in time."""
     normalized_id = index_id.strip()
     if not normalized_id or len(normalized_id) > 32:
         raise ValueError("benchmark_index_id must contain 1 to 32 characters")
@@ -747,30 +747,60 @@ def load_benchmark_closes(
     cutoff = asof.astimezone(UTC).replace(tzinfo=None)
     rows = connection.execute(
         """
-        SELECT trade_date, close
-        FROM index_daily_bars
-        WHERE index_id = ?
-          AND trade_date BETWEEN ? AND ?
-          AND ingested_at <= ?
-          AND (source_asof IS NULL OR source_asof <= ?)
-        ORDER BY trade_date
-        """,
-        [normalized_id, start_date, end_date, cutoff, cutoff],
-    ).fetchall()
-    if include_previous:
-        previous = connection.execute(
-            """
-            SELECT trade_date, close
-            FROM index_daily_bars
+        WITH eligible AS (
+            SELECT
+                trade_date,
+                close,
+                source_asof,
+                ingested_at,
+                source,
+                payload_hash,
+                COUNT(DISTINCT payload_hash) OVER (
+                    PARTITION BY trade_date, source_asof
+                ) AS payload_variants,
+                ROW_NUMBER() OVER (
+                    PARTITION BY trade_date
+                    ORDER BY source_asof DESC, ingested_at DESC, source, payload_hash
+                ) AS version_rank
+            FROM index_daily_bar_versions
             WHERE index_id = ?
-              AND trade_date < ?
+              AND trade_date <= ?
+              AND source_asof <= ?
               AND ingested_at <= ?
-              AND (source_asof IS NULL OR source_asof <= ?)
+        ),
+        previous_row AS (
+            SELECT trade_date, close, payload_variants
+            FROM eligible
+            WHERE version_rank = 1 AND trade_date < ?
             ORDER BY trade_date DESC
             LIMIT 1
-            """,
-            [normalized_id, start_date, cutoff, cutoff],
-        ).fetchone()
-        if previous is not None:
-            rows.insert(0, previous)
-    return {row[0]: Decimal(str(row[1])) for row in rows}
+        ),
+        selected_rows AS (
+            SELECT trade_date, close, payload_variants
+            FROM eligible
+            WHERE version_rank = 1 AND trade_date BETWEEN ? AND ?
+            UNION ALL
+            SELECT trade_date, close, payload_variants
+            FROM previous_row
+            WHERE ?
+        )
+        SELECT trade_date, close, payload_variants
+        FROM selected_rows
+        ORDER BY trade_date
+        """,
+        [
+            normalized_id,
+            end_date,
+            cutoff,
+            cutoff,
+            start_date,
+            start_date,
+            end_date,
+            include_previous,
+        ],
+    ).fetchall()
+    return {
+        row[0]: Decimal(str(row[1]))
+        for row in rows
+        if row[2] == 1
+    }
