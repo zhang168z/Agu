@@ -65,6 +65,7 @@ def main() -> int:
                 "batch_size": result.batch_size,
                 "input_bytes": input_path.stat().st_size,
                 "estimated_growth_bytes": estimated_growth,
+                "required_free_bytes": required_free,
                 "free_bytes_before_import": free_bytes,
             },
             ensure_ascii=False,
