@@ -31,7 +31,13 @@ if (-not (Test-Path $PythonPath)) {
     throw "Project virtual environment is missing. Run scripts/Install-Local.ps1."
 }
 $ImportScript = Join-Path $PSScriptRoot "import_daily_bars.py"
-& $PythonPath $ImportScript --file $ResolvedFile --source $Source --batch-id $BatchId --batch-size $BatchSize
-if ($LASTEXITCODE -ne 0) {
-    throw "Daily-bar file import failed. Check the reported validation or batch error."
+Push-Location $RepoRoot
+try {
+    & $PythonPath $ImportScript --file $ResolvedFile --source $Source --batch-id $BatchId --batch-size $BatchSize
+    if ($LASTEXITCODE -ne 0) {
+        throw "Daily-bar file import failed. Check the reported validation or batch error."
+    }
+}
+finally {
+    Pop-Location
 }
