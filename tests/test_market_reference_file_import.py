@@ -1,5 +1,5 @@
 import csv
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -7,7 +7,10 @@ import duckdb
 import pytest
 
 from agu.config import Settings
-from agu.price_limits import import_price_limit_rules_file
+from agu.price_limits import (
+    import_price_limit_rules_file,
+    load_price_limit_rules,
+)
 from agu.sector_data import import_sector_data_file
 from agu.storage import initialize_database
 
@@ -205,6 +208,28 @@ def test_price_limit_rule_csv_import_and_asof_read(tmp_path: Path):
         ).fetchall()
         assert count == 1
         assert rows == [(Decimal("0.100000"), "rule-provider")]
+        cutoff = datetime(2026, 12, 19, tzinfo=UTC)
+        assert load_price_limit_rules(
+            connection,
+            exchange="SZ",
+            board="MAIN",
+            security_status="ACTIVE",
+            trade_date=date(2026, 12, 18),
+            asof=cutoff,
+        ) == []
+        connection.execute(
+            "UPDATE price_limit_rules SET ingested_at = source_asof"
+        )
+        eligible = load_price_limit_rules(
+            connection,
+            exchange="SZ",
+            board="MAIN",
+            security_status="ACTIVE",
+            trade_date=date(2026, 12, 18),
+            asof=cutoff,
+        )
+        assert len(eligible) == 1
+        assert eligible[0].limit_pct == Decimal("0.100000")
         assert connection.execute(
             "SELECT status FROM data_batches WHERE batch_id='price-rules-1'"
         ).fetchone()[0] == "succeeded"
