@@ -362,17 +362,15 @@ def _adjustment_version_values(values, source):
     source_asof = values[3]
     if source_asof is None:
         return None
-    payload_hash = hashlib.sha256(
-        json.dumps([str(value) for value in values], separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    payload = [values[0], values[1].isoformat(), format(values[2], ".12f")]
+    payload_hash = hashlib.sha256("|".join(payload).encode("utf-8")).hexdigest()
     return (*values[:3], source, source_asof, payload_hash)
 
 
 _ADJUSTMENT_VERSION_SQL = """
     INSERT INTO adjustment_factor_versions (
-        instrument_id, trade_date, adj_factor, source, source_asof,
-        payload_hash, ingest_batch_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        instrument_id, trade_date, adj_factor, source, source_asof, payload_hash
+    ) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT DO NOTHING
 """
 
