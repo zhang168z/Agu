@@ -1,9 +1,9 @@
-from __future__ import annotations
+from __future__ import annotations  # noqa: I001
 
 import argparse
 import json
-from pathlib import Path
 import shutil
+from pathlib import Path
 
 from agu.config import Settings
 from agu.reference_data import import_reference_data_file
