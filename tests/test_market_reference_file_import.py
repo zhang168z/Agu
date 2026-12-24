@@ -254,3 +254,50 @@ def test_price_limit_rule_import_rejects_naive_source_timestamp(tmp_path: Path):
         ).fetchone()[0] == "failed"
     finally:
         connection.close()
+
+
+def test_price_limit_import_rolls_back_same_source_timestamp_conflict(tmp_path: Path):
+    connection = _connection(tmp_path)
+    path = tmp_path / "price-limit-rules-conflict.csv"
+    fields = [
+        "exchange",
+        "board",
+        "security_status",
+        "effective_from",
+        "limit_pct",
+        "no_limit_first_sessions",
+        "tick_size",
+        "source_asof",
+    ]
+    rows = []
+    for limit_pct in ("0.10", "0.20"):
+        rows.append(
+            {
+                "exchange": "SZ",
+                "board": "MAIN",
+                "security_status": "ACTIVE",
+                "effective_from": "2026-01-01",
+                "limit_pct": limit_pct,
+                "no_limit_first_sessions": "5",
+                "tick_size": "0.01",
+                "source_asof": "2026-12-18T08:00:00+08:00",
+            }
+        )
+    _write_csv(path, fields, rows)
+    try:
+        with pytest.raises(ValueError, match="conflicting price-limit payload"):
+            import_price_limit_rules_file(
+                connection,
+                path,
+                source="rule-provider",
+                batch_id="price-rules-conflict",
+                batch_size=1,
+            )
+        assert connection.execute(
+            "SELECT count(*) FROM price_limit_rules"
+        ).fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT status FROM data_batches WHERE batch_id='price-rules-conflict'"
+        ).fetchone()[0] == "failed"
+    finally:
+        connection.close()
