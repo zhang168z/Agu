@@ -19,6 +19,7 @@ import {
   type SimilarPatternResult,
   type TechnicalMomentumBacktestResult,
   type CostSensitivityResult,
+  type WalkForwardBacktestResult,
 } from "./api";
 
 interface DashboardData {
@@ -161,6 +162,12 @@ export default function App() {
   const [costSensitivityBusy, setCostSensitivityBusy] = useState(false);
   const [costSensitivityResult, setCostSensitivityResult] = useState<CostSensitivityResult | null>(null);
   const [costSensitivityError, setCostSensitivityError] = useState("");
+  const [walkForwardTrainSessions, setWalkForwardTrainSessions] = useState("120");
+  const [walkForwardTestSessions, setWalkForwardTestSessions] = useState("20");
+  const [walkForwardStepSessions, setWalkForwardStepSessions] = useState("20");
+  const [walkForwardBusy, setWalkForwardBusy] = useState(false);
+  const [walkForwardResult, setWalkForwardResult] = useState<WalkForwardBacktestResult | null>(null);
+  const [walkForwardError, setWalkForwardError] = useState("");
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -358,6 +365,31 @@ export default function App() {
     }
   };
 
+  const runWalkForwardBacktest = async () => {
+    setWalkForwardBusy(true);
+    setWalkForwardError("");
+    try {
+      const result = await postJson<WalkForwardBacktestResult>(
+        "/api/v1/backtests/technical-momentum/walk-forward",
+        {
+          ...buildBacktestRequest(),
+          train_sessions: Number(walkForwardTrainSessions),
+          test_sessions: Number(walkForwardTestSessions),
+          step_sessions: Number(walkForwardStepSessions),
+          expanding: true,
+        },
+      );
+      setWalkForwardResult(result);
+    } catch (error) {
+      setWalkForwardResult(null);
+      setWalkForwardError(
+        error instanceof Error ? error.message : "Walk-forward 回测失败。",
+      );
+    } finally {
+      setWalkForwardBusy(false);
+    }
+  };
+
   const runCostSensitivity = async () => {
     setBacktestResult(null);
     setBacktestError("");
@@ -436,6 +468,31 @@ export default function App() {
       ) ?? [],
     }],
   }), [backtestResult]);
+
+  const walkForwardEquityOption = useMemo<EChartsOption>(() => ({
+    tooltip: { trigger: "axis" },
+    grid: { left: 64, right: 24, top: 24, bottom: 42 },
+    xAxis: {
+      type: "category",
+      data: walkForwardResult?.stitched_equity_curve.map((point) => point.trade_date) ?? [],
+      axisLabel: { color: "#9aa8b8" },
+      axisLine: { lineStyle: { color: "#344354" } },
+    },
+    yAxis: {
+      type: "value",
+      axisLabel: { color: "#9aa8b8" },
+      splitLine: { lineStyle: { color: "#263544" } },
+    },
+    series: [{
+      type: "line",
+      name: "拼接 OOS 净值指数",
+      showSymbol: false,
+      connectNulls: false,
+      data: walkForwardResult?.stitched_equity_curve.map(
+        (point) => point.equity_index == null ? null : Number(point.equity_index),
+      ) ?? [],
+    }],
+  }), [walkForwardResult]);
 
   const rowCounts = data.summary?.row_counts ?? {};
   const regimeLabel = data.regime?.phase ?? "暂无数据";
