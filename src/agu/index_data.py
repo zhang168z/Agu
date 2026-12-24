@@ -294,6 +294,8 @@ def import_index_bars_file(
                 if not batch:
                     break
                 for row in batch:
+                    if row[8] is None:
+                        raise ValueError("source_asof must be present and timezone-aware")
                     yield IndexBar(
                         index_id=row[0],
                         trade_date=row[1],
