@@ -15,7 +15,7 @@ on:
       - ".env.example"
       - ".gitignore"
   pull_request:
-    branches: [main, feat/point-in-time-execution-references, fix/historical-universe-status-gates, feat/technical-strategy-lifecycle, feat/walk-forward-validation, feat/technical-trend-exits, feat/dynamic-portfolio-lifecycle, feat/walk-forward-oos-evaluation, feat/portfolio-target-rebalancing, feat/exit-reason-attribution, feat/backtest-exit-attribution]
+    branches: [main, feat/point-in-time-execution-references, fix/historical-universe-status-gates, feat/technical-strategy-lifecycle, feat/walk-forward-validation, feat/technical-trend-exits, feat/dynamic-portfolio-lifecycle, feat/walk-forward-oos-evaluation, feat/portfolio-target-rebalancing, feat/exit-reason-attribution, feat/backtest-exit-attribution, feat/backtest-benchmark-attribution]
     paths:
       - "src/**"
       - "tests/**"
