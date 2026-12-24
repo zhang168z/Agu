@@ -208,6 +208,9 @@ def test_fundamental_analysis_api_returns_asof_snapshot(tmp_path: Path):
             source="provider-a",
             batch_id="fundamental-api",
         )
+        connection.execute(
+            "UPDATE financial_report_versions SET ingested_at = source_asof"
+        )
     finally:
         connection.close()
 
