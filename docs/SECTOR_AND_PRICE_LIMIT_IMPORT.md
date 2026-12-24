@@ -18,7 +18,9 @@ timezone offsets. CSV is read as raw text before parsing, so naive timestamps
 cannot be silently assigned UTC. For price-limit rules, `limit_pct` may be
 blank for no-limit rules; the import `-Source` value is recorded as the rule's
 source. A price-limit rule requires a positive tick size and a valid effective
-date interval.
+date interval. Conflicting payloads for the same exchange/board/status/effective
+date/source/source_asof key fail the entire batch instead of silently keeping
+one version.
 
 ## Windows import
 
