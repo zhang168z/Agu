@@ -20,6 +20,7 @@ import {
   type TechnicalMomentumBacktestResult,
   type CostSensitivityResult,
   type WalkForwardBacktestResult,
+  type FundamentalSnapshotResult,
 } from "./api";
 
 interface DashboardData {
@@ -124,6 +125,32 @@ function formatMoney(value: string | null | undefined): string {
   return number.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
 }
 
+function fundamentalFlagLabel(flag: string): string {
+  const labels: Record<string, string> = {
+    non_positive_ttm_parent_profit: "TTM 归母净利润非正",
+    non_positive_parent_equity: "归母权益非正",
+    high_debt_to_asset_ratio: "资产负债率高于 70%",
+    negative_operating_cash_flow_with_positive_profit: "盈利但经营现金流为负",
+    weak_operating_cash_flow_conversion: "经营现金流/净利润低于 0.5",
+    material_revenue_contraction: "TTM 营收同比下降超过 10%",
+    material_profit_contraction: "TTM 归母净利润同比下降超过 10%",
+    stale_financial_reports: "财报期距查询时点超过 180 天",
+  };
+  return labels[flag] ?? flag;
+}
+
+function fundamentalProfileLabel(profile: string): string {
+  const labels: Record<string, string> = {
+    insufficient_data: "数据不足",
+    stale_data: "报告过期",
+    limited_data: "数据不完整",
+    no_rule_flags: "未触发规则风险项",
+    watch: "存在关注项",
+    multiple_flags: "多项风险提示",
+  };
+  return labels[profile] ?? profile;
+}
+
 function Metric({
   label,
   value,
@@ -183,6 +210,11 @@ export default function App() {
   const [sampleMessage, setSampleMessage] = useState("");
   const [patternResults, setPatternResults] = useState<Record<string, SimilarPatternResult>>({});
   const [patternBusyId, setPatternBusyId] = useState<string | null>(null);
+  const [fundamentalInstrumentId, setFundamentalInstrumentId] = useState("");
+  const [fundamentalSource, setFundamentalSource] = useState("");
+  const [fundamentalBusy, setFundamentalBusy] = useState(false);
+  const [fundamentalResult, setFundamentalResult] = useState<FundamentalSnapshotResult | null>(null);
+  const [fundamentalError, setFundamentalError] = useState("");
   const [backtestStartDate, setBacktestStartDate] = useState(() => monthsBefore(shanghaiToday(), 12));
   const [backtestEndDate, setBacktestEndDate] = useState(shanghaiToday);
   const [backtestInitialCash, setBacktestInitialCash] = useState("1000000");
