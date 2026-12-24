@@ -446,6 +446,19 @@ def _file_date(value: str | None, field: str) -> date | None:
         raise ValueError(f"{field} must be an ISO date") from exc
 
 
+def _required_file_date(value: str | None, field: str) -> date:
+    parsed = _file_date(value, field)
+    if parsed is None:
+        raise ValueError(f"{field} cannot be empty")
+    return parsed
+
+
+def _file_text(value: str | None, field: str) -> str:
+    if value is None or not value.strip():
+        raise ValueError(f"{field} cannot be empty")
+    return value.strip()
+
+
 def _file_timestamp(value: str | None, field: str) -> datetime | None:
     if value is None or not value.strip():
         return None
@@ -455,7 +468,9 @@ def _file_timestamp(value: str | None, field: str) -> datetime | None:
         raise ValueError(f"{field} must be an ISO timestamp") from exc
 
 
-def _file_bool(value: str, field: str) -> bool:
+def _file_bool(value: str | None, field: str) -> bool:
+    if value is None:
+        raise ValueError(f"{field} cannot be empty")
     normalized = value.strip().casefold()
     if normalized in {"true", "1", "yes", "y"}:
         return True
@@ -565,20 +580,20 @@ def import_reference_data_file(
                     values = dict(zip(selected, raw, strict=True))
                     if dataset == "instrument_master":
                         yield Instrument(
-                            instrument_id=values["instrument_id"],
-                            symbol=values["symbol"],
-                            exchange=values["exchange"],
-                            name=values["name"],
-                            instrument_type=values["instrument_type"],
-                            status=values["status"],
+                            instrument_id=_file_text(values["instrument_id"], "instrument_id"),
+                            symbol=_file_text(values["symbol"], "symbol"),
+                            exchange=_file_text(values["exchange"], "exchange"),
+                            name=_file_text(values["name"], "name"),
+                            instrument_type=_file_text(values["instrument_type"], "instrument_type"),
+                            status=_file_text(values["status"], "status"),
                             source_asof=_file_timestamp(values["source_asof"], "source_asof"),
                             list_date=_file_date(values["list_date"], "list_date"),
                             delist_date=_file_date(values["delist_date"], "delist_date"),
                         )
                     elif dataset == "trade_calendar":
                         yield TradingSession(
-                            exchange=values["exchange"],
-                            trade_date=_file_date(values["trade_date"], "trade_date"),
+                            exchange=_file_text(values["exchange"], "exchange"),
+                            trade_date=_required_file_date(values["trade_date"], "trade_date"),
                             is_open=_file_bool(values["is_open"], "is_open"),
                             previous_trade_date=_file_date(
                                 values["previous_trade_date"], "previous_trade_date"
@@ -587,18 +602,18 @@ def import_reference_data_file(
                         )
                     elif dataset == "adjustment_factors":
                         yield AdjustmentFactor(
-                            instrument_id=values["instrument_id"],
-                            trade_date=_file_date(values["trade_date"], "trade_date"),
+                            instrument_id=_file_text(values["instrument_id"], "instrument_id"),
+                            trade_date=_required_file_date(values["trade_date"], "trade_date"),
                             adj_factor=values["adj_factor"],
                             source_asof=_file_timestamp(values["source_asof"], "source_asof"),
                         )
                     else:
                         yield InstrumentClassification(
-                            instrument_id=values["instrument_id"],
-                            exchange=values["exchange"],
-                            board=values["board"],
-                            security_status=values["security_status"],
-                            effective_from=_file_date(values["effective_from"], "effective_from"),
+                            instrument_id=_file_text(values["instrument_id"], "instrument_id"),
+                            exchange=_file_text(values["exchange"], "exchange"),
+                            board=_file_text(values["board"], "board"),
+                            security_status=_file_text(values["security_status"], "security_status"),
+                            effective_from=_required_file_date(values["effective_from"], "effective_from"),
                             source_asof=_file_timestamp(values["source_asof"], "source_asof"),
                             listing_date=_file_date(values["listing_date"], "listing_date"),
                             effective_to=_file_date(values["effective_to"], "effective_to"),
