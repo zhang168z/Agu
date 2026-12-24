@@ -9,7 +9,8 @@
 Exit criteria: a clean checkout can install dependencies, start the API, and pass tests without external market-data credentials.
 
 ## Gate 1 — Market-data foundation
-- [x] Define versioned instrument master, exchange-calendar, daily-bar, and adjustment-factor contracts.\n- [x] Preserve append-only adjustment-factor revisions with source/ingestion timestamps and deterministic payload hashes.
+- [x] Define versioned instrument master, exchange-calendar, daily-bar, and adjustment-factor contracts.
+- [x] Preserve append-only adjustment-factor revisions with source/ingestion timestamps and deterministic payload hashes.\n- [x] Preserve append-only adjustment-factor revisions with source/ingestion timestamps and deterministic payload hashes.
 - [x] Add bounded, transactional, idempotent imports for instrument, calendar, adjustment-factor, and daily-bar records.
 - [x] Preserve timestamped daily-bar and instrument-master source revisions in append-only version tables; keep unknown-asof rows out of point-in-time history.
 - [x] Preserve timestamped exchange-calendar revisions in an append-only version table and select sessions by query-time asof.
