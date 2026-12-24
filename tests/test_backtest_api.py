@@ -309,7 +309,7 @@ def test_cost_sensitivity_api_replays_same_schedule_with_alternate_costs(
 ):
     from types import SimpleNamespace
 
-    from agu.backtest import BacktestConfig, run_backtest
+    from agu.backtest import BacktestConfig, BacktestOrder, run_backtest
     from agu.execution import DailyExecutionBar, ExecutionCostConfig, OrderRequest, OrderSide
     from agu.price_limits import LimitState
     from agu.technical_strategy import (
