@@ -34,7 +34,7 @@ The batch ID must be unique. A failed batch is recorded; use a new batch ID for 
 
 ## Resource and transaction behavior
 
-- CSV is read with DuckDB schema sampling; Parquet uses column projection.
+- CSV is read as raw text before timestamp parsing, preventing DuckDB from silently assigning UTC to timezone-naive values; Parquet uses column projection.
 - Only the required columns are selected and cast to strings before row conversion, preserving decimal precision.
 - Rows are fetched in bounded batches; default batch size is 5,000, configurable from 1 to 50,000.
 - The reader connection is capped at 512 MB and two threads.
