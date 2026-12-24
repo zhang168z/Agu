@@ -174,7 +174,7 @@ def test_schema_v2_database_migrates_to_v14(tmp_path: Path) -> None:
         initialize_schema(connection)
         assert connection.execute(
             "SELECT MAX(version) FROM agu_schema_migrations"
-        ).fetchone()[0] == 13
+        ).fetchone()[0] == 14
         assert connection.execute(
             """SELECT COUNT(*) FROM information_schema.tables
                WHERE table_name IN (
@@ -183,9 +183,9 @@ def test_schema_v2_database_migrates_to_v14(tmp_path: Path) -> None:
                    'chart_samples', 'daily_bar_versions',
                    'financial_report_versions', 'market_review_versions',
                    'strategy_versions', 'strategy_version_events', 'instrument_master_versions',
-                   'trade_calendar_versions'
+                   'trade_calendar_versions', 'index_daily_bar_versions'
                )"""
-        ).fetchone()[0] == 14
+        ).fetchone()[0] == 15
     finally:
         connection.close()
 
