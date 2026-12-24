@@ -669,7 +669,7 @@ export default function App() {
           </label>
           <button
             type="button"
-            disabled={backtestBusy || costSensitivityBusy}
+            disabled={backtestBusy || costSensitivityBusy || walkForwardBusy}
             onClick={() => void runTechnicalBacktest()}
           >
             {backtestBusy ? "回测执行中…" : "运行技术策略回测"}
@@ -677,10 +677,39 @@ export default function App() {
           <button
             type="button"
             className="secondary-button"
-            disabled={backtestBusy || costSensitivityBusy}
+            disabled={backtestBusy || costSensitivityBusy || walkForwardBusy}
             onClick={() => void runCostSensitivity()}
           >
             {costSensitivityBusy ? "场景回放中…" : "运行成本敏感性分析"}
+          </button>
+          <label>训练窗口（交易日）
+            <input
+              inputMode="numeric"
+              value={walkForwardTrainSessions}
+              onChange={(event) => setWalkForwardTrainSessions(event.target.value)}
+            />
+          </label>
+          <label>测试窗口（交易日）
+            <input
+              inputMode="numeric"
+              value={walkForwardTestSessions}
+              onChange={(event) => setWalkForwardTestSessions(event.target.value)}
+            />
+          </label>
+          <label>滚动步长（交易日）
+            <input
+              inputMode="numeric"
+              value={walkForwardStepSessions}
+              onChange={(event) => setWalkForwardStepSessions(event.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={backtestBusy || costSensitivityBusy || walkForwardBusy}
+            onClick={() => void runWalkForwardBacktest()}
+          >
+            {walkForwardBusy ? "OOS 窗口执行中…" : "运行 Walk-forward OOS"}
           </button>
         </div>
         <div className="subtle-note">
