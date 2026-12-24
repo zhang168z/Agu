@@ -548,6 +548,9 @@ def test_benchmark_loader_is_bounded_to_asof_eligible_index_closes(tmp_path):
             batch_id="index-bars",
         )
         connection.execute("UPDATE index_daily_bars SET ingested_at = source_asof")
+        connection.execute(
+            "UPDATE index_daily_bar_versions SET ingested_at = source_asof"
+        )
         closes = load_benchmark_closes(
             connection,
             "000300.SH",
