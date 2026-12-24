@@ -69,7 +69,7 @@ After storage is initialized, stop Agu and import a provider-exported CSV or Par
   -BatchSize 5000
 ```
 
-The file must contain canonical instrument IDs, OHLCV, trade dates, and timezone-aware `source_asof` timestamps. `turnover` is optional. The importer estimates required disk growth before writing, reads in bounded batches, and commits the complete file as one transaction. See [the file-import contract](DAILY_BAR_IMPORT.md) for the exact schema and timestamp rules. No provider is bundled; obtain data under the selected source's terms.
+The daily-bar file must contain canonical instrument IDs, OHLCV, trade dates, and timezone-aware `source_asof` timestamps. `turnover` is optional. For benchmark index data, use `scripts/Import-Index-Bars.ps1` with `index_id` instead of `instrument_id`. Both importers estimate required disk growth, read bounded batches, and commit each file as one transaction. See the [daily-bar](DAILY_BAR_IMPORT.md) and [index-bar](INDEX_BAR_IMPORT.md) contracts. No provider is bundled; obtain data under the selected source's terms.
 
 ## Backup
 
