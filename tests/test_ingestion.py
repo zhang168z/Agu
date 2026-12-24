@@ -200,6 +200,7 @@ def test_csv_file_ingestion_streams_in_batches_and_preserves_source_time(tmp_pat
             source="provider-csv",
             batch_id="csv-batch-1",
             batch_size=1,
+            temp_directory=tmp_path / "csv-reader-temp",
         )
 
         assert result.rows_processed == 2
@@ -241,6 +242,7 @@ def test_parquet_file_ingestion_supports_optional_turnover(tmp_path: Path) -> No
             source="provider-parquet",
             batch_id="parquet-batch-1",
             batch_size=1,
+            temp_directory=tmp_path / "parquet-reader-temp",
         )
 
         assert result.rows_processed == 1
