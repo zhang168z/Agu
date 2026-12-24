@@ -302,6 +302,7 @@ def ingest_daily_bars_file(
     source: str,
     batch_id: str,
     batch_size: int = 5_000,
+    temp_directory: Path | str | None = None,
 ) -> IngestionResult:
     """Stream a CSV/Parquet file into the existing transactional daily-bar importer."""
     path = Path(file_path).expanduser().resolve()
@@ -312,10 +313,12 @@ def ingest_daily_bars_file(
     if batch_size < 1 or batch_size > 50_000:
         raise ValueError("batch_size must be between 1 and 50000")
 
-    reader = duckdb.connect(
-        ":memory:",
-        config={"memory_limit": "512MB", "threads": "2"},
-    )
+    reader_config = {"memory_limit": "512MB", "threads": "2"}
+    if temp_directory is not None:
+        reader_temp = Path(temp_directory).expanduser().resolve()
+        reader_temp.mkdir(parents=True, exist_ok=True)
+        reader_config["temp_directory"] = str(reader_temp)
+    reader = duckdb.connect(":memory:", config=reader_config)
     try:
         reader.execute("SET TimeZone = 'UTC'")
         reader_function = (
