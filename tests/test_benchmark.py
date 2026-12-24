@@ -93,3 +93,25 @@ def test_benchmark_comparison_uses_only_oos_period_and_pretest_baseline():
     assert result.observation_count == 2
     assert result.benchmark_total_return_pct == Decimal("10.2500")
     assert result.excess_return_pct == Decimal("0.0000")
+
+
+def test_benchmark_comparison_uses_initial_cash_and_prior_index_close():
+    days = [date(2026, 12, 18), date(2026, 12, 21)]
+    curve = [snapshot(days[0], "110"), snapshot(days[1], "121")]
+    closes = {
+        date(2026, 12, 17): Decimal("200"),
+        days[0]: Decimal("210"),
+        days[1]: Decimal("220.5"),
+    }
+
+    result = compare_to_benchmark(
+        curve,
+        closes,
+        index_id="000300.SH",
+        initial_equity=Decimal("100"),
+    )
+
+    assert result.available is True
+    assert result.observation_count == 2
+    assert result.benchmark_total_return_pct == Decimal("10.2500")
+    assert result.excess_return_pct == Decimal("10.7500")
