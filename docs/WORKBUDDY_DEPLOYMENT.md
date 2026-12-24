@@ -15,7 +15,7 @@ WorkBuddy should perform one consolidated deployment pass and return a single ev
 6. Start the service with `scripts\Start-Local.ps1`, then run `scripts\Check-Local.ps1` in another PowerShell window.
 7. Verify the health endpoint, dashboard, resolved DuckDB path, schema/storage plan, free-space reserve, and loopback-only binding.
 8. Stop before database initialization. Present the exact database path and storage plan to the user. Initialize only after explicit user approval by running `scripts\Initialize-Storage.ps1` and typing `INITIALIZE`.
-9. Do not import any market data until the data-source/provider choice, licensing, coverage, update cadence, and storage budget are separately approved.
+9. Do not import market data until the provider/source, licensing, coverage, update cadence, and storage budget are approved. After approval, validate the CSV/Parquet headers and timezone-aware `source_asof` values, then use `scripts/Import-Daily-Bars.ps1` and `scripts/Import-Index-Bars.ps1`; both scripts estimate disk growth and require the API to be stopped.
 
 ## Required evidence in the final report
 
