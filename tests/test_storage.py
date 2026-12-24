@@ -6,6 +6,7 @@ import duckdb
 import pytest
 
 from agu.config import Settings
+from agu.index_data import IndexBar, import_index_bars
 from agu.storage import (
     InsufficientDiskSpaceError,
     initialize_database,
@@ -226,8 +227,6 @@ def test_schema_v13_migration_backfills_timestamped_index_bars(tmp_path: Path) -
         )
         assert len(version[4]) == 64
         assert version[5] == "legacy-backfill-v14"
-        from agu.index_data import IndexBar, import_index_bars
-
         import_index_bars(
             connection,
             [
