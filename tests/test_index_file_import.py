@@ -110,6 +110,7 @@ def test_index_file_import_rejects_timezone_naive_source_asof(tmp_path: Path):
     file_path = tmp_path / "index-naive.csv"
     file_path.write_text(
         "index_id,trade_date,open,high,low,close,volume,source_asof\n"
+        "000300.SH,2026-12-17,100,101,99,100,1000,2026-12-17T08:00:00+08:00\n"
         "000300.SH,2026-12-18,100,101,99,100,1000,2026-12-18T08:00:00\n",
         encoding="utf-8",
     )
