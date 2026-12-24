@@ -187,6 +187,9 @@ def test_backtest_api_runs_versioned_explicit_order_schedule(tmp_path):
     assert payload["warnings"] == []
     assert payload["metrics"]["order_count"] == 1
     assert payload["metrics"]["filled_order_count"] == 1
+    assert payload["benchmark_comparison"]["index_id"] == "000300.SH"
+    assert payload["benchmark_comparison"]["available"] is False
+    assert "missing" in payload["benchmark_comparison"]["unavailable_reason"]
     assert payload["trades"][0]["status"] == "filled"
     assert payload["trades"][0]["instrument_id"] == "600000.SH"
     assert Decimal(payload["equity_curve"][-1]["equity"]) == Decimal("10012.99")
