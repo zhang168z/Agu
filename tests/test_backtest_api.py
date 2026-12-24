@@ -301,3 +301,111 @@ def test_backtest_api_compares_strategy_with_selected_index_using_initial_cash(t
     assert comparison["observation_count"] == 2
     assert Decimal(comparison["benchmark_total_return_pct"]) == Decimal("2.00")
     assert Decimal(comparison["excess_return_pct"]) == Decimal("-1.870100")
+
+
+def test_cost_sensitivity_api_replays_same_schedule_with_alternate_costs(
+    tmp_path,
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from agu.backtest import BacktestConfig, run_backtest
+    from agu.execution import DailyExecutionBar, ExecutionCostConfig, OrderRequest, OrderSide
+    from agu.price_limits import LimitState
+    from agu.technical_strategy import (
+        TechnicalMomentumConfig,
+        TechnicalSignalSchedule,
+        TechnicalStrategyBacktest,
+    )
+
+    settings = Settings(tmp_path / "market", "INFO", 1, "512MB", 1, 1)
+    connection = initialize_database(settings)
+    connection.close()
+    signal_day = date(2026, 12, 18)
+    execution_day = date(2026, 12, 21)
+    sessions = (signal_day, execution_day)
+    order = BacktestOrder(
+        signal_day,
+        OrderRequest("600000.SH", execution_day, OrderSide.BUY, 100),
+    )
+    schedule = TechnicalSignalSchedule(
+        orders=(order,),
+        decisions=(),
+        audits=(),
+        limitations=(),
+    )
+    execution_bar = DailyExecutionBar(
+        instrument_id="600000.SH",
+        trade_date=execution_day,
+        open_price=Decimal("10"),
+        high=Decimal("10.5"),
+        low=Decimal("9.8"),
+        close=Decimal("10.2"),
+        volume=100_000,
+        tick_size=Decimal("0.01"),
+        limit_state=LimitState.NO_LIMIT,
+    )
+    execution_data = SimpleNamespace(
+        sessions=sessions,
+        bars_by_date={signal_day: {}, execution_day: {"600000.SH": execution_bar}},
+        limitations=(),
+        warnings=(),
+    )
+    strategy_config = TechnicalMomentumConfig(exchanges=("SH",))
+    base_costs = ExecutionCostConfig(
+        commission_rate=Decimal("0"),
+        minimum_commission=Decimal("0"),
+        stamp_tax_rate=Decimal("0"),
+        transfer_fee_rate=Decimal("0"),
+        slippage_bps=Decimal("0"),
+    )
+    base_config = BacktestConfig(
+        initial_cash=Decimal("10000"),
+        execution_costs=base_costs,
+    )
+    base_result = run_backtest(
+        schedule.orders,
+        sessions=sessions,
+        bars_by_date=execution_data.bars_by_date,
+        config=base_config,
+    )
+    template = TechnicalStrategyBacktest(
+        strategy_name="technical_momentum_with_risk_exits",
+        strategy_config=strategy_config,
+        signal_schedule=schedule,
+        execution_data=execution_data,
+        result=base_result,
+        point_in_time_exit_bars={},
+        first_signal_date=None,
+    )
+    monkeypatch.setattr(
+        "agu.api.backtests.run_technical_momentum_backtest",
+        lambda *args, **kwargs: template,
+    )
+    client = TestClient(create_app(settings))
+
+    response = client.post(
+        "/api/v1/backtests/technical-momentum/cost-sensitivity",
+        json={
+            "start_date": signal_day.isoformat(),
+            "end_date": execution_day.isoformat(),
+            "data_asof": "2026-12-22T23:00:00+00:00",
+            "initial_cash": "10000",
+            "scenarios": [
+                {
+                    "name": "high-cost",
+                    "commission_rate": "0.01",
+                    "slippage_bps": "100",
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["baseline"]["name"] == "base"
+    assert payload["scenarios"][0]["name"] == "high-cost"
+    assert Decimal(payload["scenarios"][0]["metrics"]["total_fees"]) > Decimal(
+        payload["baseline"]["metrics"]["total_fees"]
+    )
+    assert Decimal(payload["scenarios"][0]["delta_total_return_pct"]) < 0
