@@ -725,3 +725,35 @@ def load_execution_market_data(
         missing_master_session_count=missing_master_session_count,
         ambiguous_master_session_count=ambiguous_master_session_count,
     )
+
+
+def load_benchmark_closes(
+    connection,
+    index_id: str,
+    *,
+    start_date: date,
+    end_date: date,
+    asof: datetime,
+) -> dict[date, Decimal]:
+    """Load only the requested index's bounded, as-of eligible daily closes."""
+    normalized_id = index_id.strip()
+    if not normalized_id or len(normalized_id) > 32:
+        raise ValueError("benchmark_index_id must contain 1 to 32 characters")
+    if start_date > end_date:
+        raise ValueError("benchmark start_date must not be after end_date")
+    if asof.tzinfo is None:
+        raise ValueError("benchmark data_asof must be timezone-aware")
+    cutoff = asof.astimezone(UTC).replace(tzinfo=None)
+    rows = connection.execute(
+        """
+        SELECT trade_date, close
+        FROM index_daily_bars
+        WHERE index_id = ?
+          AND trade_date BETWEEN ? AND ?
+          AND ingested_at <= ?
+          AND (source_asof IS NULL OR source_asof <= ?)
+        ORDER BY trade_date
+        """,
+        [normalized_id, start_date, end_date, cutoff, cutoff],
+    ).fetchall()
+    return {row[0]: Decimal(str(row[1])) for row in rows}
