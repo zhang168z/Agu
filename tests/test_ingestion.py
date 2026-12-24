@@ -285,6 +285,7 @@ def test_file_ingestion_rolls_back_timezone_naive_source_timestamp(tmp_path: Pat
     csv_path = tmp_path / "naive_asof.csv"
     csv_path.write_text(
         "instrument_id,trade_date,open,high,low,close,volume,source_asof\n"
+        "600000.SH,2026-12-15,10.00,11.00,9.80,10.50,1000,2026-12-16T08:00:00+08:00\n"
         "600000.SH,2026-12-16,10.00,11.00,9.80,10.50,1000,2026-12-17T08:00:00\n",
         encoding="utf-8",
     )
