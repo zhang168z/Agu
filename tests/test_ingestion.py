@@ -278,3 +278,29 @@ def test_file_ingestion_rejects_missing_source_timestamp_before_writing(tmp_path
         assert connection.execute("SELECT count(*) FROM data_batches").fetchone()[0] == 0
     finally:
         connection.close()
+
+
+def test_file_ingestion_rolls_back_timezone_naive_source_timestamp(tmp_path: Path) -> None:
+    connection = make_connection(tmp_path)
+    csv_path = tmp_path / "naive_asof.csv"
+    csv_path.write_text(
+        "instrument_id,trade_date,open,high,low,close,volume,source_asof\\n"
+        "600000.SH,2026-12-16,10.00,11.00,9.80,10.50,1000,2026-12-17T08:00:00\\n",
+        encoding="utf-8",
+    )
+    try:
+        with pytest.raises(ValueError, match="timezone-aware"):
+            ingest_daily_bars_file(
+                connection,
+                csv_path,
+                source="provider-csv",
+                batch_id="naive-asof",
+                temp_directory=tmp_path / "naive-reader-temp",
+            )
+        assert connection.execute("SELECT count(*) FROM daily_bars").fetchone()[0] == 0
+        status = connection.execute(
+            "SELECT status FROM data_batches WHERE batch_id='naive-asof'"
+        ).fetchone()[0]
+        assert status == "failed"
+    finally:
+        connection.close()
