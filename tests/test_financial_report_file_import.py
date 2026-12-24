@@ -60,7 +60,9 @@ def test_csv_financial_report_import_streams_with_batch_size_one(tmp_path: Path)
                 "announcement_at": "2026-04-20T07:00:00+00:00",
                 "source_asof": "2026-04-20T08:00:00+00:00",
                 "currency": "CNY",
-                "metrics_json": '{"total_assets":"500","total_liabilities":"300","parent_equity":"200"}',
+                "metrics_json": (
+                    '{"total_assets":"500","total_liabilities":"300","parent_equity":"200"}'
+                ),
             },
         ],
     )
