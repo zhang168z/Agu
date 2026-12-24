@@ -550,6 +550,156 @@ export default function App() {
         </div>
       </Panel>
 
+      <Panel
+        title="技术策略回测与基准比较"
+        hint="点时信号 · T+1 执行 · 风险退出 · 不连接券商"
+      >
+        <div className="sample-upload">
+          <label>回测开始日
+            <input
+              type="date"
+              value={backtestStartDate}
+              onChange={(event) => setBacktestStartDate(event.target.value)}
+            />
+          </label>
+          <label>回测结束日
+            <input
+              type="date"
+              value={backtestEndDate}
+              onChange={(event) => setBacktestEndDate(event.target.value)}
+            />
+          </label>
+          <label>初始资金（元）
+            <input
+              inputMode="decimal"
+              value={backtestInitialCash}
+              onChange={(event) => setBacktestInitialCash(event.target.value)}
+            />
+          </label>
+          <label>基准指数代码
+            <input
+              value={backtestIndexId}
+              onChange={(event) => setBacktestIndexId(event.target.value.toUpperCase())}
+              placeholder="000300.SH"
+            />
+          </label>
+          <button
+            type="button"
+            disabled={backtestBusy || costSensitivityBusy}
+            onClick={() => void runTechnicalBacktest()}
+          >
+            {backtestBusy ? "回测执行中…" : "运行技术策略回测"}
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={backtestBusy || costSensitivityBusy}
+            onClick={() => void runCostSensitivity()}
+          >
+            {costSensitivityBusy ? "场景回放中…" : "运行成本敏感性分析"}
+          </button>
+        </div>
+        <div className="subtle-note">
+          默认参数：120 日指标预热、每 5 个交易日筛选、最多 10 只持仓、8% 固定止损、15% 移动止损、60 日最长持有、每 4 次候选筛选再平衡。回测使用当前配置的历史数据，不代表实盘成交。
+        </div>
+        {backtestError && <div className="error-strip">{backtestError}</div>}
+        {backtestResult && (
+          <>
+            <div className="screen-summary">
+              <span>交易日 {backtestResult.session_count}</span>
+              <span>候选筛选 {backtestResult.screen_count}</span>
+              <span>入选信号 {backtestResult.selected_signal_count}</span>
+              <span>候选队列 {backtestResult.candidate_signal_count}</span>
+              <span>数据截止 {backtestResult.data_asof}</span>
+            </div>
+            <div className="metric-grid">
+              <Metric label="策略总收益" value={formatPercentText(backtestResult.metrics.total_return_pct)} />
+              <Metric label="年化收益" value={formatPercentText(backtestResult.metrics.annualized_return_pct)} />
+              <Metric label="最大回撤" value={formatPercentText(backtestResult.metrics.max_drawdown_pct)} />
+              <Metric label="Sharpe" value={formatDecimalText(backtestResult.metrics.sharpe_ratio)} />
+              <Metric label="成交订单" value={formatNumber(backtestResult.metrics.filled_order_count, 0)} detail={"总订单 " + backtestResult.metrics.order_count} />
+              <Metric label="总交易费用" value={formatMoney(backtestResult.metrics.total_fees)} />
+              <Metric label="最终净值" value={formatMoney(backtestResult.metrics.final_equity)} />
+              <Metric label="成交率" value={formatPercentText(backtestResult.metrics.fill_rate_pct)} />
+            </div>
+            <h3 className="subsection-title">相对基准表现 · {backtestResult.benchmark_comparison.index_id}</h3>
+            {backtestResult.benchmark_comparison.available ? (
+              <div className="metric-grid">
+                <Metric label="基准总收益" value={formatPercentText(backtestResult.benchmark_comparison.benchmark_total_return_pct)} />
+                <Metric label="超额收益" value={formatPercentText(backtestResult.benchmark_comparison.excess_return_pct)} />
+                <Metric label="Beta" value={formatDecimalText(backtestResult.benchmark_comparison.beta)} />
+                <Metric label="跟踪误差" value={formatPercentText(backtestResult.benchmark_comparison.tracking_error_pct)} />
+                <Metric label="信息比率" value={formatDecimalText(backtestResult.benchmark_comparison.information_ratio)} />
+                <Metric label="有效日收益数" value={formatNumber(backtestResult.benchmark_comparison.observation_count, 0)} />
+              </div>
+            ) : (
+              <div className="subtle-note risk-text">
+                基准比较暂不可用：{backtestResult.benchmark_comparison.unavailable_reason ?? "指数历史数据不足。"}
+              </div>
+            )}
+            {backtestResult.exit_attribution.length > 0 && (
+              <>
+                <h3 className="subsection-title">退出原因与已实现盈亏</h3>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr><th>退出原因</th><th>卖出尝试</th><th>成交退出</th><th>未成交</th><th>盈利次数</th><th>胜率</th><th>已实现盈亏</th></tr>
+                    </thead>
+                    <tbody>
+                      {backtestResult.exit_attribution.map((item) => (
+                        <tr key={item.signal_reason ?? "unattributed"}>
+                          <td>{item.signal_reason ?? "未标注"}</td>
+                          <td>{item.sell_order_count}</td>
+                          <td>{item.filled_exit_count}</td>
+                          <td>{item.unfilled_exit_count}</td>
+                          <td>{item.profitable_exit_count}</td>
+                          <td>{formatPercentText(item.win_rate_pct)}</td>
+                          <td>{formatMoney(item.total_realized_pnl)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+            {backtestResult.warnings.length > 0 && (
+              <div className="subtle-note risk-text">
+                数据质量警告：{backtestResult.warnings.join(" · ")}
+              </div>
+            )}
+          </>
+        )}
+        {costSensitivityError && <div className="error-strip">{costSensitivityError}</div>}
+        {costSensitivityResult && (
+          <>
+            <h3 className="subsection-title">交易成本敏感性 · 相对基础成本配置</h3>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>场景</th><th>佣金率</th><th>滑点（bp）</th><th>总费用</th><th>总收益</th><th>收益变化</th><th>费用变化</th></tr>
+                </thead>
+                <tbody>
+                  {[costSensitivityResult.baseline, ...costSensitivityResult.scenarios].map((item) => (
+                    <tr key={item.name}>
+                      <td>{item.name === "base" ? "基础配置" : item.name}</td>
+                      <td>{formatDecimalText(item.commission_rate, 5)}</td>
+                      <td>{formatDecimalText(item.slippage_bps, 1)}</td>
+                      <td>{formatMoney(item.metrics.total_fees)}</td>
+                      <td>{formatPercentText(item.metrics.total_return_pct)}</td>
+                      <td>{formatPercentText(item.delta_total_return_pct)}</td>
+                      <td>{formatMoney(item.delta_total_fees)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="subtle-note">
+              成本场景复用相同点时信号和行情输入，每个场景独立从初始资金回放；收益变化单位为百分点，不是预测结果。
+            </div>
+          </>
+        )}
+      </Panel>
+
       <Panel title="个人 K 线图形样本库" hint="图片与反馈仅保存在本地">
         <form className="sample-upload" onSubmit={(event) => { void uploadSample(event); }}>
           <label className="file-picker">
