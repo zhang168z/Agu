@@ -230,6 +230,8 @@ def _calendar_values(row: TradingSession) -> tuple[object, ...]:
 def _adjustment_values(row: AdjustmentFactor) -> tuple[object, ...]:
     if not row.instrument_id.strip():
         raise ValueError("instrument_id cannot be empty")
+    if row.source_asof is not None and row.source_asof.tzinfo is None:
+        raise ValueError("adjustment source_asof must be timezone-aware")
     return (
         row.instrument_id.strip(),
         row.trade_date,
