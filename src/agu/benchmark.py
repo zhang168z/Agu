@@ -30,9 +30,53 @@ def compare_to_benchmark(
     *,
     index_id: str,
     metrics_start_date: date | None = None,
+    initial_equity: Decimal | None = None,
 ) -> BenchmarkComparison:
     """Compare strategy and index close-to-close returns on identical sessions."""
     snapshots = list(equity_curve)
+    if metrics_start_date is None and initial_equity is not None:
+        if initial_equity <= 0 or not snapshots:
+            return BenchmarkComparison(
+                index_id=index_id,
+                observation_count=0,
+                benchmark_total_return_pct=None,
+                benchmark_annualized_return_pct=None,
+                excess_return_pct=None,
+                beta=None,
+                tracking_error_pct=None,
+                information_ratio=None,
+                available=False,
+                unavailable_reason="A positive initial equity baseline is required.",
+            )
+        prior_dates = [
+            item_date for item_date in benchmark_closes
+            if item_date < snapshots[0].trade_date
+        ]
+        if not prior_dates:
+            return BenchmarkComparison(
+                index_id=index_id,
+                observation_count=0,
+                benchmark_total_return_pct=None,
+                benchmark_annualized_return_pct=None,
+                excess_return_pct=None,
+                beta=None,
+                tracking_error_pct=None,
+                information_ratio=None,
+                available=False,
+                unavailable_reason="A prior benchmark close for the initial-capital baseline is missing.",
+            )
+        baseline_date = max(prior_dates)
+        snapshots.insert(
+            0,
+            DailyEquitySnapshot(
+                trade_date=baseline_date,
+                cash=initial_equity,
+                market_value=Decimal("0"),
+                equity=initial_equity,
+                stale_position_count=0,
+                unpriced_position_count=0,
+            ),
+        )
     if metrics_start_date is not None:
         start = next(
             (i for i, item in enumerate(snapshots) if item.trade_date == metrics_start_date),
