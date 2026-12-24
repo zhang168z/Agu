@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
 from pathlib import Path
+import shutil
 
 from agu.config import Settings
 from agu.reference_data import import_reference_data_file
