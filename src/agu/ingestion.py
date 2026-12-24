@@ -322,7 +322,7 @@ def ingest_daily_bars_file(
     try:
         reader.execute("SET TimeZone = 'UTC'")
         reader_function = (
-            "read_csv_auto(?, header = true, sample_size = 20480)"
+            "read_csv_auto(?, header = true, sample_size = 20480, all_varchar = true)"
             if path.suffix.lower() == ".csv"
             else "read_parquet(?)"
         )
