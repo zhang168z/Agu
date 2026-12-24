@@ -35,6 +35,7 @@ def main() -> int:
             source=args.source,
             batch_id=args.batch_id,
             batch_size=args.batch_size,
+            temp_directory=settings.data_dir / "tmp" / "file-import",
         )
     finally:
         connection.close()
