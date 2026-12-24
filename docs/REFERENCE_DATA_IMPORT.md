@@ -17,7 +17,7 @@ Dates use ISO `YYYY-MM-DD`. Boolean calendar values accept true/false or 1/0.
 Every supplied source_asof timestamp must include an explicit timezone offset.
 For point-in-time research, include source_asof in all files; rows without a
 source timestamp cannot be used as historical source-version evidence.
-Instrument classifications require source_asof.
+Instrument classifications require source_asof. Adjustment factors currently use a latest-state table: source_asof prevents stale overwrites, but prior factor revisions are not retained in an append-only history table and therefore cannot be reconstructed at an earlier cutoff.
 
 CSV columns are initially read as text so naive timestamps cannot be silently
 interpreted as UTC. The reader uses a 512 MB memory limit, two threads, and
