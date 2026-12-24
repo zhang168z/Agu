@@ -239,3 +239,37 @@ def test_instrument_file_import_rejects_naive_timestamp_after_aware_row(tmp_path
         ).fetchone()[0] == "failed"
     finally:
         connection.close()
+
+
+def test_adjustment_factor_import_rejects_naive_source_timestamp(tmp_path: Path):
+    connection = _connection(tmp_path)
+    path = tmp_path / "adjustments-naive.csv"
+    _write_csv(
+        path,
+        ["instrument_id", "trade_date", "adj_factor", "source_asof"],
+        [
+            {
+                "instrument_id": "600000.SH",
+                "trade_date": "2026-12-18",
+                "adj_factor": "1.25",
+                "source_asof": "2026-12-18T08:00:00",
+            }
+        ],
+    )
+    try:
+        with pytest.raises(ValueError, match="timezone-aware"):
+            import_reference_data_file(
+                connection,
+                path,
+                dataset="adjustment_factors",
+                source="adjustment-provider",
+                batch_id="adjustment-naive",
+            )
+        assert connection.execute(
+            "SELECT count(*) FROM adjustment_factors"
+        ).fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT status FROM data_batches WHERE batch_id='adjustment-naive'"
+        ).fetchone()[0] == "failed"
+    finally:
+        connection.close()
