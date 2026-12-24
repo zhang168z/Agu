@@ -285,6 +285,9 @@ def test_backtest_api_compares_strategy_with_selected_index_using_initial_cash(t
             batch_id="benchmark",
         )
         connection.execute("UPDATE index_daily_bars SET ingested_at = source_asof")
+        connection.execute(
+            "UPDATE index_daily_bar_versions SET ingested_at = source_asof"
+        )
     finally:
         connection.close()
     client = TestClient(create_app(settings))
