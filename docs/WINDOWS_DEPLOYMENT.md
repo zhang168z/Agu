@@ -57,6 +57,20 @@ The script requires you to type `INITIALIZE`. This creates the empty schema only
 
 Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/). Do not expose the unauthenticated local administration API to a LAN or public network.
 
+## Import daily bars
+
+After storage is initialized, stop Agu and import a provider-exported CSV or Parquet file:
+
+```powershell
+.\scripts\Import-Daily-Bars.ps1 `
+  -FilePath "E:\MarketData\daily_bars.parquet" `
+  -Source "provider-name" `
+  -BatchId "provider-daily-20261218-v1" `
+  -BatchSize 5000
+```
+
+The file must contain canonical instrument IDs, OHLCV, trade dates, and timezone-aware `source_asof` timestamps. `turnover` is optional. The importer estimates required disk growth before writing, reads in bounded batches, and commits the complete file as one transaction. See [the file-import contract](DAILY_BAR_IMPORT.md) for the exact schema and timestamp rules. No provider is bundled; obtain data under the selected source's terms.
+
 ## Backup
 
 Stop Agu first with Ctrl+C in the server window. Then run:
