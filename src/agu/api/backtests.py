@@ -13,7 +13,11 @@ from agu.backtest import (
     BacktestOrder,
     run_backtest,
 )
-from agu.backtest_data import load_execution_market_data
+from agu.backtest_data import (
+    load_benchmark_closes,
+    load_execution_market_data,
+)
+from agu.benchmark import BenchmarkComparison, compare_to_benchmark
 from agu.config import Settings
 from agu.execution import (
     ExecutionCostConfig,
@@ -40,6 +44,7 @@ class BacktestOrderInput(BaseModel):
 
 class BacktestRunRequest(BaseModel):
     instrument_ids: list[str] = Field(min_length=1, max_length=1000)
+    benchmark_index_id: str = Field(default="000300.SH", min_length=1, max_length=32)
     start_date: date
     end_date: date
     data_asof: datetime
@@ -107,6 +112,36 @@ class BacktestExitAttributionResponse(BaseModel):
     average_realized_pnl: Decimal | None
 
 
+class BacktestBenchmarkResponse(BaseModel):
+    index_id: str
+    observation_count: int
+    benchmark_total_return_pct: Decimal | None
+    benchmark_annualized_return_pct: Decimal | None
+    excess_return_pct: Decimal | None
+    beta: Decimal | None
+    tracking_error_pct: Decimal | None
+    information_ratio: Decimal | None
+    available: bool
+    unavailable_reason: str | None
+
+
+def _benchmark_response(
+    comparison: BenchmarkComparison,
+) -> BacktestBenchmarkResponse:
+    return BacktestBenchmarkResponse(
+        index_id=comparison.index_id,
+        observation_count=comparison.observation_count,
+        benchmark_total_return_pct=comparison.benchmark_total_return_pct,
+        benchmark_annualized_return_pct=comparison.benchmark_annualized_return_pct,
+        excess_return_pct=comparison.excess_return_pct,
+        beta=comparison.beta,
+        tracking_error_pct=comparison.tracking_error_pct,
+        information_ratio=comparison.information_ratio,
+        available=comparison.available,
+        unavailable_reason=comparison.unavailable_reason,
+    )
+
+
 class BacktestTradeResponse(BaseModel):
     signal_date: date
     execution_date: date
@@ -142,6 +177,7 @@ class BacktestRunResponse(BaseModel):
     session_count: int
     coverage: BacktestCoverageResponse
     metrics: BacktestMetricsResponse
+    benchmark_comparison: BacktestBenchmarkResponse
     trades: list[BacktestTradeResponse]
     exit_attribution: list[BacktestExitAttributionResponse]
     equity_curve: list[BacktestEquityResponse]
@@ -150,6 +186,7 @@ class BacktestRunResponse(BaseModel):
 
 
 class TechnicalMomentumBacktestRequest(BaseModel):
+    benchmark_index_id: str = Field(default="000300.SH", min_length=1, max_length=32)
     start_date: date
     end_date: date
     data_asof: datetime
@@ -217,6 +254,7 @@ class TechnicalMomentumBacktestResponse(BaseModel):
     screens: list[TechnicalScreenAuditResponse]
     coverage: BacktestCoverageResponse
     metrics: BacktestMetricsResponse
+    benchmark_comparison: BacktestBenchmarkResponse
     trades: list[BacktestTradeResponse]
     exit_attribution: list[BacktestExitAttributionResponse]
     equity_curve: list[BacktestEquityResponse]
@@ -241,6 +279,7 @@ class WalkForwardFoldResponse(BaseModel):
     screen_count: int
     candidate_signal_count: int
     metrics: BacktestMetricsResponse
+    benchmark_comparison: BacktestBenchmarkResponse
     exit_attribution: list[BacktestExitAttributionResponse]
 
 
