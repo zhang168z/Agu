@@ -59,6 +59,9 @@ def test_sector_rotation_uses_point_in_time_bars_and_effective_membership(tmp_pa
             source="fixture",
             batch_id="future-sector-bar",
         )
+        assert db.execute("SELECT COUNT(*) FROM sector_master_versions").fetchone()[0] == 2
+        assert db.execute("SELECT COUNT(*) FROM sector_membership_versions").fetchone()[0] == 3
+        assert db.execute("SELECT COUNT(*) FROM sector_daily_bar_versions").fetchone()[0] == len(bars) + 1
     finally:
         db.close()
 
