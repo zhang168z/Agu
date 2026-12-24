@@ -561,3 +561,71 @@ def test_benchmark_loader_is_bounded_to_asof_eligible_index_closes(tmp_path):
         }
     finally:
         connection.close()
+
+
+def test_benchmark_loader_keeps_historical_source_revisions(tmp_path):
+    settings = Settings(tmp_path / "market", "INFO", 1, "512MB", 1, 1)
+    connection = initialize_database(settings)
+    trade_date = date(2026, 12, 18)
+    old_asof = datetime(2026, 12, 18, 8, tzinfo=UTC)
+    new_asof = datetime(2026, 12, 21, 8, tzinfo=UTC)
+    try:
+        import_index_bars(
+            connection,
+            [
+                IndexBar(
+                    "000300.SH",
+                    trade_date,
+                    "100",
+                    "101",
+                    "99",
+                    "100",
+                    1000,
+                    source_asof=old_asof,
+                )
+            ],
+            source="provider",
+            batch_id="index-old",
+        )
+        import_index_bars(
+            connection,
+            [
+                IndexBar(
+                    "000300.SH",
+                    trade_date,
+                    "100",
+                    "102",
+                    "99",
+                    "101",
+                    1100,
+                    source_asof=new_asof,
+                )
+            ],
+            source="provider",
+            batch_id="index-new",
+        )
+        connection.execute(
+            "UPDATE index_daily_bar_versions SET ingested_at = source_asof"
+        )
+        historical = load_benchmark_closes(
+            connection,
+            "000300.SH",
+            start_date=trade_date,
+            end_date=trade_date,
+            asof=datetime(2026, 12, 19, 23, tzinfo=UTC),
+        )
+        current = load_benchmark_closes(
+            connection,
+            "000300.SH",
+            start_date=trade_date,
+            end_date=trade_date,
+            asof=datetime(2026, 12, 22, 23, tzinfo=UTC),
+        )
+
+        assert historical == {trade_date: Decimal("100.000000")}
+        assert current == {trade_date: Decimal("101.000000")}
+        assert connection.execute(
+            "SELECT count(*) FROM index_daily_bar_versions"
+        ).fetchone()[0] == 2
+    finally:
+        connection.close()
