@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -69,12 +70,47 @@ def _normalize(row: IndexBar, source: str):
     if str(volume) != str(row.volume).strip() or volume < 0:
         raise ValueError("volume must be a non-negative integer")
     source_asof = row.source_asof
-    if source_asof is not None and source_asof.tzinfo is not None:
+    if source_asof is not None:
+        if source_asof.tzinfo is None:
+            raise ValueError("source_asof must be timezone-aware")
         source_asof = source_asof.astimezone(UTC).replace(tzinfo=None)
     return (
         index_id, trade_date, open_price, high_price, low_price, close_price,
         volume, turnover, source, source_asof,
     )
+
+
+def _index_bar_version(
+    normalized: tuple,
+    batch_id: str,
+) -> tuple | None:
+    source_asof = normalized[9]
+    if source_asof is None:
+        return None
+    payload = [
+        normalized[0],
+        normalized[1].isoformat(),
+        *(format(value.normalize(), "f") for value in normalized[2:6]),
+        normalized[6],
+        None if normalized[7] is None else format(normalized[7].normalize(), "f"),
+        normalized[8],
+        source_asof.isoformat(),
+    ]
+    payload_hash = hashlib.sha256(
+        json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    return (*normalized, payload_hash, batch_id)
+
+
+_INSERT_INDEX_BAR_VERSION = """
+INSERT INTO index_daily_bar_versions (
+    index_id, trade_date, open, high, low, close, volume, turnover,
+    source, source_asof, payload_hash, ingest_batch_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (
+    index_id, trade_date, source, source_asof, payload_hash
+) DO NOTHING
+"""
 
 
 def import_index_bars(
@@ -106,6 +142,7 @@ def import_index_bars(
             [batch_id, source, started],
         )
         chunk = {}
+        version_chunk = {}
         sql = """
             INSERT INTO index_daily_bars
             (index_id,trade_date,open,high,low,close,volume,turnover,source,source_asof)
@@ -122,13 +159,34 @@ def import_index_bars(
         for item in rows:
             values = _normalize(item, source)
             chunk[(values[0], values[1])] = values
+            versioned = _index_bar_version(values, batch_id)
+            if versioned is not None:
+                version_key = (
+                    versioned[0],
+                    versioned[1],
+                    versioned[8],
+                    versioned[9],
+                    versioned[10],
+                )
+                version_chunk[version_key] = versioned
             if len(chunk) >= batch_size:
                 connection.executemany(sql, list(chunk.values()))
                 processed += len(chunk)
                 chunk.clear()
+            if len(version_chunk) >= batch_size:
+                connection.executemany(
+                    _INSERT_INDEX_BAR_VERSION,
+                    list(version_chunk.values()),
+                )
+                version_chunk.clear()
         if chunk:
             connection.executemany(sql, list(chunk.values()))
             processed += len(chunk)
+        if version_chunk:
+            connection.executemany(
+                _INSERT_INDEX_BAR_VERSION,
+                list(version_chunk.values()),
+            )
         if not processed:
             raise ValueError("index-bar batch is empty")
         connection.execute(
