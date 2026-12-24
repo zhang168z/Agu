@@ -22,15 +22,15 @@ def test_benchmark_comparison_reports_excess_beta_and_tracking_error():
     closes = {
         days[0]: Decimal("100"),
         days[1]: Decimal("105"),
-        days[2]: Decimal("110.25"),
+        days[2]: Decimal("111.3"),
     }
 
     result = compare_to_benchmark(curve, closes, index_id="000300.SH")
 
     assert result.available is True
     assert result.observation_count == 2
-    assert result.benchmark_total_return_pct == Decimal("10.2500")
-    assert result.excess_return_pct == Decimal("-5.2500")
+    assert result.benchmark_total_return_pct == Decimal("11.3000")
+    assert result.excess_return_pct == Decimal("-6.3000")
     assert result.beta is not None
     assert result.beta < 0
     assert result.tracking_error_pct is not None
