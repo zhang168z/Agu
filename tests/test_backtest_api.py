@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from agu.config import Settings
 from agu.ingestion import DailyBar, ingest_daily_bars
+from agu.index_data import IndexBar, import_index_bars
 from agu.main import create_app
 from agu.price_limits import PriceLimitRule, persist_price_limit_rules
 from agu.reference_data import (
@@ -238,3 +239,38 @@ def test_backtest_api_excludes_inactive_status_and_reports_coverage(tmp_path, st
     assert "inactive_status:2" in payload["warnings"]
     assert payload["metrics"]["filled_order_count"] == 0
     assert payload["metrics"]["unfilled_order_count"] == 1
+
+
+def test_backtest_api_compares_strategy_with_selected_index_using_initial_cash(tmp_path):
+    settings = Settings(tmp_path / "market", "INFO", 1, "512MB", 1, 1)
+    signal_day, execution_day = _seed_backtest_database(settings)
+    connection = initialize_database(settings)
+    source_asof = datetime(2026, 12, 17, 8, tzinfo=UTC)
+    try:
+        import_index_bars(
+            connection,
+            [
+                IndexBar("000300.SH", date(2026, 12, 17), "100", "100", "100", "100", 1000, source_asof=source_asof),
+                IndexBar("000300.SH", signal_day, "100", "101", "100", "101", 1000, source_asof=source_asof),
+                IndexBar("000300.SH", execution_day, "101", "102", "101", "102", 1000, source_asof=source_asof),
+            ],
+            source="fixture",
+            batch_id="benchmark",
+        )
+        connection.execute("UPDATE index_daily_bars SET ingested_at = source_asof")
+    finally:
+        connection.close()
+    client = TestClient(create_app(settings))
+
+    response = client.post(
+        "/api/v1/backtests/run",
+        json=_request_body(signal_day, execution_day),
+    )
+
+    assert response.status_code == 200
+    comparison = response.json()["benchmark_comparison"]
+    assert comparison["index_id"] == "000300.SH"
+    assert comparison["available"] is True
+    assert comparison["observation_count"] == 2
+    assert Decimal(comparison["benchmark_total_return_pct"]) == Decimal("2.00")
+    assert Decimal(comparison["excess_return_pct"]) == Decimal("-1.870100")
