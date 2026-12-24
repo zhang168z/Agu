@@ -304,3 +304,32 @@ export interface CostSensitivityResult {
   scenarios: CostSensitivityScenario[];
   assumptions: string[];
 }
+
+
+export interface WalkForwardFold {
+  fold_number: number;
+  train_start: string;
+  train_end: string;
+  test_start: string;
+  test_end: string;
+  session_count: number;
+  screen_count: number;
+  candidate_signal_count: number;
+  metrics: BacktestMetrics;
+  benchmark_comparison: BacktestBenchmarkComparison;
+  exit_attribution: BacktestExitAttribution[];
+}
+
+export interface WalkForwardBacktestResult {
+  data_asof: string;
+  fold_count: number;
+  folds: WalkForwardFold[];
+  stitched_equity_curve: Array<{
+    trade_date: string;
+    fold_number: number;
+    equity_index: string | null;
+  }>;
+  stitched_total_return_pct: string | null;
+  stitched_max_drawdown_pct: string | null;
+  assumptions: string[];
+}
