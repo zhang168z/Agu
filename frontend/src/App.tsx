@@ -409,6 +409,34 @@ export default function App() {
     slippage_bps: "10",
   });
 
+  const runFundamentalAnalysis = async () => {
+    if (!fundamentalInstrumentId.trim() || !fundamentalSource.trim()) {
+      setFundamentalError("请输入证券代码和导入时使用的数据源标识。");
+      setFundamentalResult(null);
+      return;
+    }
+    setFundamentalBusy(true);
+    setFundamentalError("");
+    const query = new URLSearchParams({
+      source: fundamentalSource.trim(),
+      instrument_id: fundamentalInstrumentId.trim(),
+      asof: `${tradeDate}T${asofTime}:00+08:00`,
+    });
+    try {
+      const result = await getJson<FundamentalSnapshotResult>(
+        `/api/v1/market-data/fundamentals/analysis/asof?${query.toString()}`,
+      );
+      setFundamentalResult(result);
+    } catch (error) {
+      setFundamentalResult(null);
+      setFundamentalError(
+        error instanceof Error ? error.message : "基本面分析失败。",
+      );
+    } finally {
+      setFundamentalBusy(false);
+    }
+  };
+
   const runTechnicalBacktest = async () => {
     setBacktestBusy(true);
     setBacktestError("");
