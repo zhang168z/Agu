@@ -334,7 +334,33 @@ def import_price_limit_rules(
                 source,
                 rule.source_asof.astimezone(UTC).replace(tzinfo=None),
             )
-            chunk[values] = values
+            key = (
+                values[0],
+                values[1],
+                values[2],
+                values[3],
+                values[8],
+                values[9],
+            )
+            payload = values[4:8]
+            existing = connection.execute(
+                """
+                SELECT effective_to, limit_pct, no_limit_first_sessions, tick_size
+                FROM price_limit_rules
+                WHERE exchange = ? AND board = ? AND security_status = ?
+                  AND effective_from = ? AND source = ? AND source_asof = ?
+                """,
+                list(key),
+            ).fetchone()
+            if existing is not None and tuple(existing) != payload:
+                raise ValueError(
+                    "conflicting price-limit payload for the same source timestamp"
+                )
+            if key in chunk and chunk[key] != values:
+                raise ValueError(
+                    "conflicting price-limit payloads in the same source timestamp"
+                )
+            chunk[key] = values
             if len(chunk) >= batch_size:
                 connection.executemany(sql, list(chunk.values()))
                 processed += len(chunk)
