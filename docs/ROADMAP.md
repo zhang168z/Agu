@@ -32,7 +32,9 @@ Gate 1 automated exit criteria are met on CI; provider licensing review and targ
 - [x] Add effective-dated sector membership, sector daily bars, and point-in-time 5/20-session sector rotation ranking.
 - [x] Define point-in-time price-limit rule contracts, immutable rule-version storage, daily-OHLC limit states, and session-based limit-up streak calculation.
 - [x] Add immutable point-in-time instrument board/status/listing-date classification imports and market-wide daily limit summary API.
-- [ ] Add licensed exchange rule ingestion and validate historical security classification coverage.
+- [x] Add bounded CSV/Parquet price-limit rule import with immutable source-attributed rule versions.
+- [ ] Validate licensed exchange-rule sources and historical security-classification coverage.
+- [ ] Add immutable source-revision history for sector master, sector membership, and sector daily bars; current imports are latest-state upserts.
 - [x] Add daily market-wide limit-up/down, one-word board, touch-but-unsealed counts, and explicit known/unknown coverage.
 - [x] Add session-based board-height ladder and first-to-second-board promotion statistics with explicit unknown-streak coverage.
 - [x] Add matched-universe, point-in-time turnover expansion with explicit prior-session and turnover coverage.
