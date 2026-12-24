@@ -15,6 +15,7 @@ Exit criteria: a clean checkout can install dependencies, start the API, and pas
 - [x] Preserve timestamped exchange-calendar revisions in an append-only version table and select sessions by query-time asof.
 - [x] Add source-specific as-of daily-bar reads that exclude conflicting latest source timestamps instead of guessing.
 - [x] Add append-only financial-report versions with announcement/provider-availability cutoffs and conflict-aware as-of reads.
+- [x] Add bounded CSV/Parquet financial-report imports with timezone validation, atomic rollback, and Windows CLI wrappers.
 - [x] Add provider-scoped durable checkpoints and point-in-time source snapshot protection for instrument/adjustment data.
 - [x] Add deterministic daily-bar quality report and compressed Parquet date-range archive/query helpers.
 - [x] Add synthetic fixtures for reference imports, checkpoint isolation, quality checks, and Parquet round-trip.
