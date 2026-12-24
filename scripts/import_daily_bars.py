@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 from pathlib import Path
 
 from agu.config import Settings
@@ -26,6 +27,19 @@ def main() -> int:
             f"Database does not exist: {database_path}. "
             "Run scripts/Initialize-Storage.ps1 first."
         )
+    input_path = args.file.expanduser().resolve()
+    if not input_path.is_file():
+        raise SystemExit(f"Input file does not exist: {input_path}")
+    multiplier = 5 if input_path.suffix.lower() in {".parquet", ".pq"} else 3
+    estimated_growth = max(input_path.stat().st_size * multiplier, 1024**3)
+    required_free = settings.min_free_disk_gb * 1024**3 + estimated_growth
+    free_bytes = shutil.disk_usage(settings.data_dir).free
+    if free_bytes < required_free:
+        raise SystemExit(
+            "Insufficient disk reserve for import: "
+            f"free={free_bytes} bytes, estimated_required={required_free} bytes "
+            f"(reserve={settings.min_free_disk_gb} GB plus {multiplier}x input-size estimate)."
+        )
 
     connection = open_database(settings)
     try:
@@ -49,6 +63,9 @@ def main() -> int:
                 "batch_id": result.batch_id,
                 "rows_processed": result.rows_processed,
                 "batch_size": result.batch_size,
+                "input_bytes": input_path.stat().st_size,
+                "estimated_growth_bytes": estimated_growth,
+                "free_bytes_before_import": free_bytes,
             },
             ensure_ascii=False,
         )
