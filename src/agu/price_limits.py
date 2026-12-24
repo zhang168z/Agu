@@ -261,9 +261,10 @@ def load_price_limit_rules(
           AND effective_from <= ?
           AND (effective_to IS NULL OR effective_to >= ?)
           AND source_asof <= ?
+          AND ingested_at <= ?
         ORDER BY source_asof
         """,
-        [exchange, board, security_status, trade_date, trade_date, cutoff],
+        [exchange, board, security_status, trade_date, trade_date, cutoff, cutoff],
     ).fetchall()
     return [
         PriceLimitRule(
