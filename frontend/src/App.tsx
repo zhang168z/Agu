@@ -764,6 +764,77 @@ export default function App() {
               <span>候选队列 {backtestResult.candidate_signal_count}</span>
               <span>数据截止 {backtestResult.data_asof}</span>
             </div>
+            <div className="screen-summary">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => downloadCsv(
+                  `agu_equity_${backtestResult.start_date}_${backtestResult.end_date}.csv`,
+                  ["交易日", "现金", "持仓市值", "组合净值", "陈旧持仓数", "未定价持仓数"],
+                  backtestResult.equity_curve.map((point) => [
+                    point.trade_date,
+                    point.cash,
+                    point.market_value,
+                    point.equity,
+                    point.stale_position_count,
+                    point.unpriced_position_count,
+                  ]),
+                )}
+              >
+                导出净值曲线 CSV
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => downloadCsv(
+                  `agu_trades_${backtestResult.start_date}_${backtestResult.end_date}.csv`,
+                  ["信号日", "执行日", "证券代码", "方向", "状态", "执行原因", "信号原因", "成交数量", "成交价格", "成交金额", "佣金", "印花税", "过户费", "总费用", "现金变化", "已实现盈亏"],
+                  backtestResult.trades.map((trade) => [
+                    trade.signal_date,
+                    trade.execution_date,
+                    trade.instrument_id,
+                    trade.side,
+                    trade.status,
+                    trade.reason,
+                    trade.signal_reason,
+                    trade.filled_quantity,
+                    trade.fill_price,
+                    trade.gross_notional,
+                    trade.commission,
+                    trade.stamp_tax,
+                    trade.transfer_fee,
+                    trade.total_fees,
+                    trade.cash_delta,
+                    trade.realized_pnl,
+                  ]),
+                )}
+              >
+                导出成交明细 CSV
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => downloadCsv(
+                  `agu_exit_attribution_${backtestResult.start_date}_${backtestResult.end_date}.csv`,
+                  ["退出信号", "卖出尝试", "成交退出", "未成交", "拒绝", "盈利次数", "亏损次数", "已实现盈亏", "卖出费用", "胜率", "平均盈亏"],
+                  backtestResult.exit_attribution.map((item) => [
+                    item.signal_reason,
+                    item.sell_order_count,
+                    item.filled_exit_count,
+                    item.unfilled_exit_count,
+                    item.rejected_exit_count,
+                    item.profitable_exit_count,
+                    item.losing_exit_count,
+                    item.total_realized_pnl,
+                    item.total_exit_fees,
+                    item.win_rate_pct,
+                    item.average_realized_pnl,
+                  ]),
+                )}
+              >
+                导出退出归因 CSV
+              </button>
+            </div>
             <ReactECharts option={backtestEquityOption} style={{ height: 280 }} notMerge />
             <div className="metric-grid">
               <Metric label="策略总收益" value={formatPercentText(backtestResult.metrics.total_return_pct)} />
@@ -850,6 +921,30 @@ export default function App() {
                 </tbody>
               </table>
             </div>
+            <div className="screen-summary">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => downloadCsv(
+                  `agu_cost_sensitivity_${costSensitivityResult.start_date}_${costSensitivityResult.end_date}.csv`,
+                  ["场景", "佣金率", "最低佣金", "印花税率", "过户费率", "滑点 bp", "总费用", "总收益", "收益变化百分点", "费用变化"],
+                  [costSensitivityResult.baseline, ...costSensitivityResult.scenarios].map((item) => [
+                    item.name,
+                    item.commission_rate,
+                    item.minimum_commission,
+                    item.stamp_tax_rate,
+                    item.transfer_fee_rate,
+                    item.slippage_bps,
+                    item.metrics.total_fees,
+                    item.metrics.total_return_pct,
+                    item.delta_total_return_pct,
+                    item.delta_total_fees,
+                  ]),
+                )}
+              >
+                导出成本场景 CSV
+              </button>
+            </div>
             <div className="subtle-note">
               成本场景复用相同点时信号和行情输入，每个场景独立从初始资金回放；收益变化单位为百分点，不是预测结果。
             </div>
@@ -876,6 +971,33 @@ export default function App() {
               <Metric label="独立测试窗口" value={formatNumber(walkForwardResult.fold_count, 0)} />
             </div>
             <ReactECharts option={walkForwardEquityOption} style={{ height: 280 }} notMerge />
+            <div className="screen-summary">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => downloadCsv(
+                  `agu_walk_forward_${backtestStartDate}_${backtestEndDate}.csv`,
+                  ["Fold", "训练开始", "训练结束", "测试开始", "测试结束", "交易日数", "筛选次数", "候选信号", "OOS 收益", "最大回撤", "Sharpe", "基准指数", "基准超额"],
+                  walkForwardResult.folds.map((fold) => [
+                    fold.fold_number,
+                    fold.train_start,
+                    fold.train_end,
+                    fold.test_start,
+                    fold.test_end,
+                    fold.session_count,
+                    fold.screen_count,
+                    fold.candidate_signal_count,
+                    fold.metrics.total_return_pct,
+                    fold.metrics.max_drawdown_pct,
+                    fold.metrics.sharpe_ratio,
+                    fold.benchmark_comparison.index_id,
+                    fold.benchmark_comparison.excess_return_pct,
+                  ]),
+                )}
+              >
+                导出 OOS 窗口 CSV
+              </button>
+            </div>
             <div className="table-wrap">
               <table>
                 <thead>
