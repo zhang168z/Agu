@@ -6,7 +6,7 @@ confirmed after each close; later screens refill vacant slots on the next open.
 from __future__ import annotations  # noqa: I001
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from decimal import Decimal, ROUND_FLOOR
 
@@ -136,6 +136,8 @@ class TechnicalStrategyBacktest:
     signal_schedule: TechnicalSignalSchedule
     execution_data: ExecutionMarketData
     result: BacktestResult
+    point_in_time_exit_bars: dict[date, dict[str, tuple[Decimal, Decimal]]]
+    first_signal_date: date | None
 
 
 def load_a_share_sessions(
@@ -848,6 +850,75 @@ def _build_exit_callback(
     return callback
 
 
+def _execute_technical_schedule(
+    schedule: TechnicalSignalSchedule,
+    execution_data: ExecutionMarketData,
+    point_in_time_exit_bars: dict[date, dict[str, tuple[Decimal, Decimal]]],
+    *,
+    backtest_config: BacktestConfig,
+    strategy_config: TechnicalMomentumConfig,
+    first_signal_date: date | None,
+    metrics_start_date: date | None = None,
+) -> BacktestResult:
+    sessions = execution_data.sessions
+    entry_candidates_by_date: dict[date, list[TechnicalSignalDecision]] = {}
+    for candidate in schedule.entry_candidates:
+        entry_candidates_by_date.setdefault(candidate.signal_date, []).append(
+            candidate
+        )
+    return run_backtest(
+        schedule.orders,
+        sessions=sessions,
+        bars_by_date=execution_data.bars_by_date,
+        config=backtest_config,
+        input_limitations=(
+            *execution_data.limitations,
+            *execution_data.warnings,
+            *schedule.limitations,
+            (
+                "Risk exits use close-confirmed fixed stop-loss, trailing stop, or "
+                "maximum holding sessions, or a close below the configured "
+                "simple moving average and execute no earlier than the next open."
+            ),
+            (
+                "Unfilled or T+1-blocked exit orders remain pending and are retried "
+                "on later sessions."
+            ),
+            (
+                "Stop, trailing, and moving-average exit observations use daily bars "
+                "available by the next-session 09:00 Asia/Shanghai cutoff."
+            ),
+        ),
+        on_session_close=_build_exit_callback(
+            sessions,
+            strategy_config,
+            point_in_time_exit_bars,
+            entry_candidates_by_date,
+            first_signal_date,
+        ),
+        metrics_start_date=metrics_start_date,
+    )
+
+
+def replay_technical_momentum_execution(
+    template: TechnicalStrategyBacktest,
+    backtest_config: BacktestConfig,
+    *,
+    metrics_start_date: date | None = None,
+) -> TechnicalStrategyBacktest:
+    """Replay the same point-in-time signals and market data with different costs."""
+    result = _execute_technical_schedule(
+        template.signal_schedule,
+        template.execution_data,
+        template.point_in_time_exit_bars,
+        backtest_config=backtest_config,
+        strategy_config=template.strategy_config,
+        first_signal_date=template.first_signal_date,
+        metrics_start_date=metrics_start_date,
+    )
+    return replace(template, result=result)
+
+
 def run_technical_momentum_backtest(
     connection,
     *,
@@ -910,11 +981,6 @@ def run_technical_momentum_backtest(
     point_in_time_exit_bars = _load_point_in_time_exit_bars(
         connection, instrument_ids, sessions
     )
-    entry_candidates_by_date: dict[date, list[TechnicalSignalDecision]] = {}
-    for candidate in entry_candidates:
-        entry_candidates_by_date.setdefault(candidate.signal_date, []).append(
-            candidate
-        )
     signal_start_index = (
         0 if signal_start_date is None else sessions.index(signal_start_date)
     )
@@ -926,36 +992,13 @@ def run_technical_momentum_backtest(
         if first_signal_index < len(sessions) - 1
         else None
     )
-    result = run_backtest(
-        schedule.orders,
-        sessions=sessions,
-        bars_by_date=execution_data.bars_by_date,
-        config=backtest_config,
-        input_limitations=(
-            *execution_data.limitations,
-            *execution_data.warnings,
-            *schedule.limitations,
-            (
-                "Risk exits use close-confirmed fixed stop-loss, trailing stop, or "
-                "maximum holding sessions, or a close below the configured "
-                "simple moving average and execute no earlier than the next open."
-            ),
-            (
-                "Unfilled or T+1-blocked exit orders remain pending and are retried "
-                "on later sessions."
-            ),
-            (
-                "Stop, trailing, and moving-average exit observations use daily bars "
-                "available by the next-session 09:00 Asia/Shanghai cutoff."
-            ),
-        ),
-        on_session_close=_build_exit_callback(
-            sessions,
-            strategy_config,
-            point_in_time_exit_bars,
-            entry_candidates_by_date,
-            first_signal_date,
-        ),
+    result = _execute_technical_schedule(
+        schedule,
+        execution_data,
+        point_in_time_exit_bars,
+        backtest_config=backtest_config,
+        strategy_config=strategy_config,
+        first_signal_date=first_signal_date,
         metrics_start_date=metrics_start_date,
     )
     return TechnicalStrategyBacktest(
@@ -964,4 +1007,6 @@ def run_technical_momentum_backtest(
         signal_schedule=schedule,
         execution_data=execution_data,
         result=result,
+        point_in_time_exit_bars=point_in_time_exit_bars,
+        first_signal_date=first_signal_date,
     )
