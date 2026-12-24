@@ -771,7 +771,7 @@ def load_benchmark_closes(
         previous_row AS (
             SELECT trade_date, close, payload_variants
             FROM eligible
-            WHERE version_rank = 1 AND trade_date < ?
+            WHERE ? AND version_rank = 1 AND trade_date < ?
             ORDER BY trade_date DESC
             LIMIT 1
         ),
@@ -782,7 +782,6 @@ def load_benchmark_closes(
             UNION ALL
             SELECT trade_date, close, payload_variants
             FROM previous_row
-            WHERE ?
         )
         SELECT trade_date, close, payload_variants
         FROM selected_rows
@@ -793,10 +792,10 @@ def load_benchmark_closes(
             end_date,
             cutoff,
             cutoff,
+            include_previous,
             start_date,
             start_date,
             end_date,
-            include_previous,
         ],
     ).fetchall()
     return {
