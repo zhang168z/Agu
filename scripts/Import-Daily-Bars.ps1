@@ -14,20 +14,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-$DatabasePath = Join-Path (Join-Path $RepoRoot ".") "data\agu.duckdb"
-$EnvFile = Join-Path $RepoRoot ".env"
-if (-not (Test-Path $EnvFile)) {
-    throw "Missing .env. Run scripts/Install-Local.ps1 first."
-}
-$DataLine = Get-Content $EnvFile | Where-Object { $_ -match "^\s*AGU_DATA_DIR\s*=" } | Select-Object -First 1
-if (-not $DataLine) {
-    throw "AGU_DATA_DIR is not configured in .env."
-}
-$DataDirectory = ($DataLine -split "=", 2)[1].Trim().Trim('"').Trim("'")
-if (-not [IO.Path]::IsPathRooted($DataDirectory)) {
-    $DataDirectory = Join-Path $RepoRoot $DataDirectory
-}
-$DatabasePath = Join-Path ([IO.Path]::GetFullPath($DataDirectory)) "agu.duckdb"
+. (Join-Path $PSScriptRoot "Local-Config.ps1")
+$Config = Get-AguLocalConfig -RepoRoot $RepoRoot
+$DatabasePath = $Config.DatabasePath
 if (-not (Test-Path $DatabasePath)) {
     throw "Database not found: $DatabasePath. Initialize storage before importing."
 }
