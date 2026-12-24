@@ -29,6 +29,7 @@ from agu.execution import (
 from agu.storage import open_database
 from agu.technical_strategy import (
     TechnicalMomentumConfig,
+    replay_technical_momentum_execution,
     run_technical_momentum_backtest,
 )
 from agu.walk_forward import run_technical_momentum_walk_forward
@@ -261,6 +262,40 @@ class TechnicalMomentumBacktestResponse(BaseModel):
     exit_attribution: list[BacktestExitAttributionResponse]
     equity_curve: list[BacktestEquityResponse]
     warnings: list[str]
+    assumptions: list[str]
+
+
+class CostSensitivityScenarioInput(BaseModel):
+    name: str = Field(min_length=1, max_length=32)
+    commission_rate: Decimal | None = Field(default=None, ge=0)
+    minimum_commission: Decimal | None = Field(default=None, ge=0)
+    stamp_tax_rate: Decimal | None = Field(default=None, ge=0)
+    transfer_fee_rate: Decimal | None = Field(default=None, ge=0)
+    slippage_bps: Decimal | None = Field(default=None, ge=0)
+
+
+class CostSensitivityBacktestRequest(TechnicalMomentumBacktestRequest):
+    scenarios: list[CostSensitivityScenarioInput] = Field(min_length=1, max_length=5)
+
+
+class CostSensitivityScenarioResponse(BaseModel):
+    name: str
+    commission_rate: Decimal
+    minimum_commission: Decimal
+    stamp_tax_rate: Decimal
+    transfer_fee_rate: Decimal
+    slippage_bps: Decimal
+    metrics: BacktestMetricsResponse
+    delta_total_return_pct: Decimal | None
+    delta_total_fees: Decimal
+
+
+class CostSensitivityBacktestResponse(BaseModel):
+    data_asof: datetime
+    start_date: date
+    end_date: date
+    baseline: CostSensitivityScenarioResponse
+    scenarios: list[CostSensitivityScenarioResponse]
     assumptions: list[str]
 
 
