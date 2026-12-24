@@ -98,3 +98,40 @@ def test_sector_membership_rejects_invalid_effective_range(tmp_path: Path):
         ).fetchone()[0] == "failed"
     finally:
         db.close()
+
+
+
+def test_sector_rotation_excludes_late_ingested_historical_rows(tmp_path: Path):
+    settings = Settings(tmp_path / "data", "INFO", 1, "512MB", 1, 1)
+    db = initialize_database(settings)
+    try:
+        source_asof = datetime.now(UTC) - timedelta(days=2)
+        import_sectors(
+            db,
+            [Sector("LATE", "迟到行业", "industry", source_asof)],
+            source="fixture",
+            batch_id="late-sector",
+        )
+        import_sector_memberships(
+            db,
+            [SectorMembership("LATE", "600000.SH", date(2026, 1, 1), None, source_asof)],
+            source="fixture",
+            batch_id="late-membership",
+        )
+        import_sector_bars(
+            db,
+            [SectorBar("LATE", date(2026, 12, 20), 10, 11, 9, 10, 100,
+                       "1000", source_asof)],
+            source="fixture",
+            batch_id="late-sector-bars",
+        )
+    finally:
+        db.close()
+
+    cutoff = datetime.now(UTC) - timedelta(minutes=1)
+    response = TestClient(create_app(settings)).get(
+        "/api/v1/market-data/sectors/rotation",
+        params={"trade_date": "2026-12-20", "asof": cutoff.isoformat()},
+    )
+    assert response.status_code == 200
+    assert response.json()["items"] == []
