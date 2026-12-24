@@ -34,8 +34,9 @@ instrument_id,statement_type,period_end,period_basis,announcement_at,source_asof
 ```
 
 Do not convert a date-only or timezone-naive value into a made-up timestamp.
-The provider's actual announcement time and data-availability time must be
-preserved. Revisions should be separate rows with their actual source timestamp;
+CSV columns are initially read as text so DuckDB cannot silently attach a timezone
+to naive values. The provider's actual announcement time and data-availability
+time must be preserved. Revisions should be separate rows with their actual source timestamp;
 Agu retains them as immutable versions.
 
 ## Windows import
