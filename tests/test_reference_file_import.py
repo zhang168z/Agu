@@ -1,5 +1,6 @@
 import csv
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import duckdb
@@ -143,7 +144,7 @@ def test_parquet_adjustment_factor_import(tmp_path: Path):
         ).fetchone()
 
         assert result.rows_processed == 1
-        assert str(row[0]) == "1.25000000"
+        assert Decimal(str(row[0])) == Decimal("1.25")
     finally:
         writer.close()
         connection.close()
