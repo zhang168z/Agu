@@ -51,11 +51,20 @@ def _timestamp(value: datetime | None) -> datetime | None:
     return value.astimezone(UTC).replace(tzinfo=None)
 
 
-def _version_payload(values: tuple) -> str:
-    return hashlib.sha256(
-        json.dumps([str(value) for value in values], separators=(",", ":"),
-                   ensure_ascii=False).encode("utf-8")
-    ).hexdigest()
+def _version_payload(values: tuple, *, bar: bool = False) -> str:
+    if bar:
+        payload = [
+            str(values[0]), values[1].isoformat(),
+            *(format(value, ".6f") for value in values[2:6]),
+            str(values[6]),
+            "" if values[7] is None else format(values[7], ".4f"),
+        ]
+    else:
+        payload = [
+            value.isoformat() if isinstance(value, (date, datetime)) else str(value)
+            for value in values
+        ]
+    return hashlib.sha256("|".join(payload).encode("utf-8")).hexdigest()
 
 
 def _decimal(value, field: str, *, optional: bool = False):
@@ -219,7 +228,7 @@ def _membership_version(values, source, batch_id):
 def _bar_version(values, source, batch_id):
     if values[8] is None:
         return None
-    return (*values[:8], source, values[8], _version_payload(values[:8]), batch_id)
+    return (*values[:8], source, values[8], _version_payload(values[:8], bar=True), batch_id)
 
 
 _SECTOR_VERSION_SQL = """
