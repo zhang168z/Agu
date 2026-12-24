@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import StrEnum
+from pathlib import Path
+
+import duckdb
 
 
 class LimitState(StrEnum):
@@ -275,3 +280,280 @@ def load_price_limit_rules(
         )
         for row in rows
     ]
+
+
+def import_price_limit_rules(
+    connection,
+    rules: Iterable[PriceLimitRule],
+    *,
+    source: str,
+    batch_id: str,
+    batch_size: int = 1_000,
+) -> int:
+    """Append price-limit rules in a bounded, atomic, batch-audited import."""
+    source, batch_id = source.strip(), batch_id.strip()
+    if not source or not batch_id:
+        raise ValueError("source and batch_id cannot be empty")
+    if not 1 <= batch_size <= 10_000:
+        raise ValueError("batch_size must be between 1 and 10000")
+    started = datetime.now(UTC).replace(tzinfo=None)
+    processed = 0
+    connection.execute("BEGIN TRANSACTION")
+    try:
+        if connection.execute(
+            "SELECT 1 FROM data_batches WHERE batch_id = ?", [batch_id]
+        ).fetchone():
+            raise ValueError(f"batch_id already exists: {batch_id}")
+        connection.execute(
+            """
+            INSERT INTO data_batches (batch_id, dataset, source, status, started_at)
+            VALUES (?, 'price_limit_rules', ?, 'running', ?)
+            """,
+            [batch_id, source, started],
+        )
+        chunk = {}
+        sql = """
+            INSERT INTO price_limit_rules (
+                exchange, board, security_status, effective_from, effective_to,
+                limit_pct, no_limit_first_sessions, tick_size, source, source_asof
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT DO NOTHING
+        """
+        for rule in rules:
+            if rule.source != source:
+                raise ValueError("all price-limit rules must match the import source")
+            values = (
+                rule.exchange.strip(),
+                rule.board.strip().upper(),
+                rule.security_status.strip().upper(),
+                rule.effective_from,
+                rule.effective_to,
+                rule.limit_pct,
+                rule.no_limit_first_sessions,
+                rule.tick_size,
+                source,
+                rule.source_asof.astimezone(UTC).replace(tzinfo=None),
+            )
+            key = (
+                values[0],
+                values[1],
+                values[2],
+                values[3],
+                values[4],
+                values[9],
+            )
+            chunk[key] = values
+            if len(chunk) >= batch_size:
+                connection.executemany(sql, list(chunk.values()))
+                processed += len(chunk)
+                chunk.clear()
+        if chunk:
+            connection.executemany(sql, list(chunk.values()))
+            processed += len(chunk)
+        if processed == 0:
+            raise ValueError("price-limit rule batch is empty")
+        connection.execute(
+            """
+            UPDATE data_batches
+            SET status='succeeded', finished_at=CURRENT_TIMESTAMP, row_count=?
+            WHERE batch_id=?
+            """,
+            [processed, batch_id],
+        )
+        connection.execute("COMMIT")
+        return processed
+    except Exception as exc:
+        connection.execute("ROLLBACK")
+        try:
+            connection.execute(
+                """
+                INSERT INTO data_batches (
+                    batch_id, dataset, source, status, started_at, finished_at,
+                    row_count, details_json
+                ) VALUES (?, 'price_limit_rules', ?, ?, CURRENT_TIMESTAMP, 0, ?)
+                """,
+                [
+                    batch_id,
+                    source,
+                    started,
+                    json.dumps({"error": str(exc)[:1000]}, ensure_ascii=False),
+                ],
+            )
+        except Exception:
+            pass
+        raise
+
+
+def _file_text(value: str | None, field: str) -> str:
+    if value is None or not value.strip():
+        raise ValueError(f"{field} cannot be empty")
+    return value.strip()
+
+
+def _file_date(value: str | None, field: str, *, required: bool = True) -> date | None:
+    if value is None or not value.strip():
+        if required:
+            raise ValueError(f"{field} cannot be empty")
+        return None
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError as exc:
+        raise ValueError(f"{field} must be an ISO date") from exc
+
+
+def _file_timestamp(value: str | None, field: str) -> datetime:
+    if value is None or not value.strip():
+        raise ValueError(f"{field} is required")
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError as exc:
+        raise ValueError(f"{field} must be an ISO timestamp") from exc
+    if parsed.tzinfo is None:
+        raise ValueError(f"{field} must be timezone-aware")
+    return parsed
+
+
+def _file_decimal(value: str | None, field: str, *, optional: bool = False) -> Decimal | None:
+    if value is None or not value.strip():
+        if optional:
+            return None
+        raise ValueError(f"{field} is required")
+    try:
+        number = Decimal(value.strip())
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError(f"{field} must be a valid decimal") from exc
+    if not number.is_finite():
+        raise ValueError(f"{field} must be finite")
+    return number
+
+
+def _file_int(value: str | None, field: str) -> int:
+    if value is None or not value.strip():
+        raise ValueError(f"{field} is required")
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise ValueError(f"{field} must be an integer") from exc
+    if str(number) != value.strip():
+        raise ValueError(f"{field} must be an integer")
+    return number
+
+
+def import_price_limit_rules_file(
+    connection,
+    file_path: Path | str,
+    *,
+    source: str,
+    batch_id: str,
+    batch_size: int = 1_000,
+    temp_directory: Path | str | None = None,
+) -> int:
+    """Stream normalized point-in-time price-limit rules from CSV or Parquet."""
+    path = Path(file_path).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    if path.suffix.lower() not in {".csv", ".parquet", ".pq"}:
+        raise ValueError("file_path must reference a .csv or .parquet file")
+    if not 1 <= batch_size <= 10_000:
+        raise ValueError("batch_size must be between 1 and 10000")
+
+    reader_config = {"memory_limit": "512MB", "threads": "2"}
+    if temp_directory is not None:
+        reader_temp = Path(temp_directory).expanduser().resolve()
+        reader_temp.mkdir(parents=True, exist_ok=True)
+        reader_config["temp_directory"] = str(reader_temp)
+    reader = duckdb.connect(":memory:", config=reader_config)
+    try:
+        reader.execute("SET TimeZone = 'UTC'")
+        reader_function = (
+            "read_csv_auto(?, header = true, sample_size = 20480, all_varchar = true)"
+            if path.suffix.lower() == ".csv"
+            else "read_parquet(?)"
+        )
+        try:
+            schema_cursor = reader.execute(
+                f"SELECT * FROM {reader_function} LIMIT 0",
+                [str(path)],
+            )
+        except duckdb.Error as exc:
+            raise ValueError("Input file could not be read as CSV or Parquet.") from exc
+        columns = {str(column[0]).casefold() for column in schema_cursor.description}
+        required = {
+            "exchange",
+            "board",
+            "security_status",
+            "effective_from",
+            "no_limit_first_sessions",
+            "tick_size",
+            "source_asof",
+        }
+        missing = sorted(required - columns)
+        if missing:
+            raise ValueError(
+                "Input file is missing required columns: " + ", ".join(missing)
+            )
+        selected = [
+            "exchange",
+            "board",
+            "security_status",
+            "effective_from",
+            "effective_to",
+            "limit_pct",
+            "no_limit_first_sessions",
+            "tick_size",
+            "source_asof",
+        ]
+        expressions = [
+            f"CAST({name} AS VARCHAR)" if name in columns else "NULL::VARCHAR"
+            for name in selected
+        ]
+        query = f"SELECT {', '.join(expressions)} FROM {reader_function}"
+        try:
+            cursor = reader.execute(query, [str(path)])
+        except duckdb.Error as exc:
+            raise ValueError(
+                "Input file could not be streamed with the expected schema."
+            ) from exc
+
+        def iter_rules():
+            while True:
+                batch = cursor.fetchmany(batch_size)
+                if not batch:
+                    break
+                for raw in batch:
+                    values = dict(zip(selected, raw, strict=True))
+                    yield PriceLimitRule(
+                        exchange=_file_text(values["exchange"], "exchange"),
+                        board=_file_text(values["board"], "board"),
+                        security_status=_file_text(
+                            values["security_status"], "security_status"
+                        ),
+                        effective_from=_file_date(
+                            values["effective_from"], "effective_from"
+                        ),
+                        effective_to=_file_date(
+                            values["effective_to"], "effective_to", required=False
+                        ),
+                        limit_pct=_file_decimal(
+                            values["limit_pct"], "limit_pct", optional=True
+                        ),
+                        no_limit_first_sessions=_file_int(
+                            values["no_limit_first_sessions"],
+                            "no_limit_first_sessions",
+                        ),
+                        tick_size=_file_decimal(values["tick_size"], "tick_size"),
+                        source=source,
+                        source_asof=_file_timestamp(
+                            values["source_asof"], "source_asof"
+                        ),
+                    )
+
+        return import_price_limit_rules(
+            connection,
+            iter_rules(),
+            source=source,
+            batch_id=batch_id,
+            batch_size=batch_size,
+        )
+    finally:
+        reader.close()
