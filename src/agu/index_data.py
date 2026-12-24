@@ -90,15 +90,13 @@ def _index_bar_version(
     payload = [
         normalized[0],
         normalized[1].isoformat(),
-        *(format(value.normalize(), "f") for value in normalized[2:6]),
-        normalized[6],
-        None if normalized[7] is None else format(normalized[7].normalize(), "f"),
+        *(format(value, ".6f") for value in normalized[2:6]),
+        str(normalized[6]),
+        "" if normalized[7] is None else format(normalized[7], ".4f"),
         normalized[8],
-        source_asof.isoformat(),
+        source_asof.strftime("%Y-%m-%dT%H:%M:%S.%f"),
     ]
-    payload_hash = hashlib.sha256(
-        json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    ).hexdigest()
+    payload_hash = hashlib.sha256("|".join(payload).encode("utf-8")).hexdigest()
     return (*normalized, payload_hash, batch_id)
 
 
