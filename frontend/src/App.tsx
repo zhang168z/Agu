@@ -359,6 +359,8 @@ export default function App() {
   };
 
   const runCostSensitivity = async () => {
+    setBacktestResult(null);
+    setBacktestError("");
     setCostSensitivityBusy(true);
     setCostSensitivityError("");
     try {
