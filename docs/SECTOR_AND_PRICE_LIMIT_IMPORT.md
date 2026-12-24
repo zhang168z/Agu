@@ -41,7 +41,9 @@ use a new batch ID for retries.
 ## History and provenance limitations
 
 Price-limit rules are append-only and selected by effective date plus
-source-availability timestamp. Sector master, sector membership, and sector
+source-availability timestamp and ingestion timestamp; a rule imported after
+the requested historical cutoff is excluded even if its provider timestamp is
+earlier. Sector master, sector membership, and sector
 daily bars currently use latest-state upserts rather than immutable revision
 tables. Their source timestamps support freshness and query cutoffs, but an
 older correction already overwritten cannot be reconstructed for a prior
