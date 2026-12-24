@@ -617,7 +617,10 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                     source VARCHAR NOT NULL, source_asof TIMESTAMP NOT NULL,
                     payload_hash VARCHAR NOT NULL, ingest_batch_id VARCHAR NOT NULL,
                     ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    PRIMARY KEY (sector_id, instrument_id, effective_from, source, source_asof, payload_hash),
+                    PRIMARY KEY (
+                        sector_id, instrument_id, effective_from,
+                        source, source_asof, payload_hash
+                    ),
                     CHECK (effective_to IS NULL OR effective_to >= effective_from),
                     CHECK (length(payload_hash) = 64)
                 )
