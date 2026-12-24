@@ -35,6 +35,7 @@ def test_database_initializes_core_contracts_and_is_idempotent(tmp_path: Path) -
             "data_batches",
             "provider_checkpoints",
             "index_daily_bars",
+            "index_daily_bar_versions",
             "sector_master",
             "sector_membership",
             "sector_daily_bars",
@@ -58,7 +59,7 @@ def test_database_initializes_core_contracts_and_is_idempotent(tmp_path: Path) -
         assert expected.issubset(actual)
         assert connection.execute(
             "SELECT MAX(version) FROM agu_schema_migrations"
-        ).fetchone()[0] == 13
+        ).fetchone()[0] == 14
         initialize_schema(connection)
         assert connection.execute(
             "SELECT COUNT(*) FROM agu_schema_migrations"
@@ -135,7 +136,7 @@ def test_disk_reserve_is_checked_before_any_storage_path_is_created(
 
 
 
-def test_schema_v2_database_migrates_to_v13(tmp_path: Path) -> None:
+def test_schema_v2_database_migrates_to_v14(tmp_path: Path) -> None:
     database_path = tmp_path / "legacy-v2.duckdb"
     connection = duckdb.connect(str(database_path))
     try:
@@ -182,6 +183,49 @@ def test_schema_v2_database_migrates_to_v13(tmp_path: Path) -> None:
                    'strategy_versions', 'strategy_version_events', 'instrument_master_versions',
                    'trade_calendar_versions'
                )"""
+        ).fetchone()[0] == 14
+    finally:
+        connection.close()
+
+
+def test_schema_v13_migration_backfills_timestamped_index_bars(tmp_path: Path) -> None:
+    connection = initialize_database(make_settings(tmp_path / "data"))
+    source_asof = "2026-12-18 08:00:00"
+    try:
+        connection.execute("DELETE FROM agu_schema_migrations WHERE version = 14")
+        connection.execute("DROP TABLE index_daily_bar_versions")
+        connection.execute(
+            """
+            INSERT INTO index_daily_bars (
+                index_id, trade_date, open, high, low, close, volume,
+                turnover, source, source_asof, ingested_at
+            ) VALUES (
+                '000300.SH', DATE '2026-12-18', 100, 101, 99, 100.5, 1000,
+                500000, 'legacy-provider', ?, ?
+            )
+            """,
+            [source_asof, source_asof],
+        )
+
+        initialize_schema(connection)
+
+        version = connection.execute(
+            """
+            SELECT index_id, trade_date, close, source_asof, payload_hash,
+                   ingest_batch_id
+            FROM index_daily_bar_versions
+            """
+        ).fetchone()
+        assert version[:4] == (
+            "000300.SH",
+            date(2026, 12, 18),
+            Decimal("100.500000"),
+            datetime(2026, 12, 18, 8),
+        )
+        assert len(version[4]) == 64
+        assert version[5] == "legacy-backfill-v14"
+        assert connection.execute(
+            "SELECT MAX(version) FROM agu_schema_migrations"
         ).fetchone()[0] == 14
     finally:
         connection.close()
