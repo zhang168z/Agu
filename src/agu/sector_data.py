@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -45,7 +46,16 @@ class SectorBar:
 def _timestamp(value: datetime | None) -> datetime | None:
     if value is None:
         return None
-    return value.astimezone(UTC).replace(tzinfo=None) if value.tzinfo else value
+    if value.tzinfo is None:
+        raise ValueError("source_asof must be timezone-aware")
+    return value.astimezone(UTC).replace(tzinfo=None)
+
+
+def _version_payload(values: tuple) -> str:
+    return hashlib.sha256(
+        json.dumps([str(value) for value in values], separators=(",", ":"),
+                   ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
 
 
 def _decimal(value, field: str, *, optional: bool = False):
@@ -128,6 +138,8 @@ def _import(
     normalize: Callable,
     key_size: int,
     sql: str,
+    version_sql: str | None = None,
+    version_builder: Callable | None = None,
 ) -> int:
     source, batch_id = source.strip(), batch_id.strip()
     if not source or not batch_id:
@@ -149,16 +161,26 @@ def _import(
             [batch_id, dataset, source, started],
         )
         chunk = {}
+        version_chunk = {}
         for row in rows:
             values = normalize(row)
+            if version_sql is not None and version_builder is not None:
+                version_values = version_builder(values, source, batch_id)
+                if version_values is not None:
+                    version_chunk[version_values] = version_values
             chunk[tuple(values[:key_size])] = values
             if len(chunk) >= batch_size:
                 connection.executemany(sql, [(*v, source) for v in chunk.values()])
                 processed += len(chunk)
                 chunk.clear()
+            if len(version_chunk) >= batch_size:
+                connection.executemany(version_sql, list(version_chunk.values()))
+                version_chunk.clear()
         if chunk:
             connection.executemany(sql, [(*v, source) for v in chunk.values()])
             processed += len(chunk)
+        if version_chunk and version_sql is not None:
+            connection.executemany(version_sql, list(version_chunk.values()))
         if not processed:
             raise ValueError(f"{dataset} batch is empty")
         connection.execute(
@@ -182,6 +204,43 @@ def _import(
         raise
 
 
+def _sector_version(values, source, batch_id):
+    if values[3] is None:
+        return None
+    return (*values[:3], source, values[3], _version_payload(values[:3]), batch_id)
+
+
+def _membership_version(values, source, batch_id):
+    if values[4] is None:
+        return None
+    return (*values[:4], source, values[4], _version_payload(values[:4]), batch_id)
+
+
+def _bar_version(values, source, batch_id):
+    if values[8] is None:
+        return None
+    return (*values[:8], source, values[8], _version_payload(values[:8]), batch_id)
+
+
+_SECTOR_VERSION_SQL = """
+    INSERT INTO sector_master_versions
+    (sector_id, sector_name, sector_type, source, source_asof, payload_hash, ingest_batch_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+"""
+_MEMBERSHIP_VERSION_SQL = """
+    INSERT INTO sector_membership_versions
+    (sector_id, instrument_id, effective_from, effective_to, source, source_asof,
+     payload_hash, ingest_batch_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+"""
+_SECTOR_BAR_VERSION_SQL = """
+    INSERT INTO sector_daily_bar_versions
+    (sector_id, trade_date, open, high, low, close, volume, turnover, source,
+     source_asof, payload_hash, ingest_batch_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+"""
+
+
 def import_sectors(connection, rows, *, source, batch_id, batch_size=2_000):
     sql = """
         INSERT INTO sector_master
@@ -196,7 +255,7 @@ def import_sectors(connection, rows, *, source, batch_id, batch_size=2_000):
     """
     return _import(connection, rows, source=source, batch_id=batch_id,
                    dataset="sector_master", batch_size=batch_size,
-                   normalize=_sector, key_size=1, sql=sql)
+                   normalize=_sector, key_size=1, sql=sql,\n                   version_sql=_SECTOR_VERSION_SQL, version_builder=_sector_version)
 
 
 def import_sector_memberships(connection, rows, *, source, batch_id, batch_size=5_000):
@@ -213,7 +272,7 @@ def import_sector_memberships(connection, rows, *, source, batch_id, batch_size=
     """
     return _import(connection, rows, source=source, batch_id=batch_id,
                    dataset="sector_membership", batch_size=batch_size,
-                   normalize=_membership, key_size=3, sql=sql)
+                   normalize=_membership, key_size=3, sql=sql,\n                   version_sql=_MEMBERSHIP_VERSION_SQL, version_builder=_membership_version)
 
 
 def import_sector_bars(connection, rows, *, source, batch_id, batch_size=2_000):
@@ -232,7 +291,7 @@ def import_sector_bars(connection, rows, *, source, batch_id, batch_size=2_000):
     """
     return _import(connection, rows, source=source, batch_id=batch_id,
                    dataset="sector_daily_bars", batch_size=batch_size,
-                   normalize=_bar, key_size=2, sql=sql)
+                   normalize=_bar, key_size=2, sql=sql,\n                   version_sql=_SECTOR_BAR_VERSION_SQL, version_builder=_bar_version)
 
 
 def _file_text(value: str | None, field: str) -> str:
