@@ -18,7 +18,7 @@ def snapshot(day, equity, *, stale=0, unpriced=0):
 
 def test_benchmark_comparison_reports_excess_beta_and_tracking_error():
     days = [date(2026, 12, 18), date(2026, 12, 21), date(2026, 12, 22)]
-    curve = [snapshot(days[0], "100"), snapshot(days[1], "110"), snapshot(days[2], "99")]
+    curve = [snapshot(days[0], "100"), snapshot(days[1], "110"), snapshot(days[2], "105")]
     closes = {
         days[0]: Decimal("100"),
         days[1]: Decimal("105"),
@@ -30,7 +30,7 @@ def test_benchmark_comparison_reports_excess_beta_and_tracking_error():
     assert result.available is True
     assert result.observation_count == 2
     assert result.benchmark_total_return_pct == Decimal("10.2500")
-    assert result.excess_return_pct == Decimal("-11.2500")
+    assert result.excess_return_pct == Decimal("-5.2500")
     assert result.beta is not None
     assert result.beta < 0
     assert result.tracking_error_pct is not None
@@ -72,8 +72,8 @@ def test_benchmark_comparison_uses_only_oos_period_and_pretest_baseline():
     curve = [
         snapshot(days[0], "100"),
         snapshot(days[1], "500"),
-        snapshot(days[2], "510"),
-        snapshot(days[3], "520.2"),
+        snapshot(days[2], "525"),
+        snapshot(days[3], "551.25"),
     ]
     closes = {
         days[0]: Decimal("100"),
