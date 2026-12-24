@@ -92,7 +92,7 @@ function downloadCsv(
   const encode = (value: string | number | null | undefined) => {
     let text = value == null ? "" : String(value);
     const numeric = typeof value === "number" || /^-?\d+(\.\d+)?$/.test(text);
-    if (!numeric && /^[=+\-@\t\r]/.test(text)) {
+    if (!numeric && /^\s*[=+\-@]/.test(text)) {
       text = `'${text}`;
     }
     return `"${text.replaceAll('"', '""')}"`;
