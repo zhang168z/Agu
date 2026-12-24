@@ -212,3 +212,87 @@ export async function postJson<T>(path: string, body: unknown): Promise<T> {
   }
   return (await response.json()) as T;
 }
+
+
+export interface BacktestMetrics {
+  order_count: number;
+  filled_order_count: number;
+  unfilled_order_count: number;
+  rejected_order_count: number;
+  fill_rate_pct: string | null;
+  total_fees: string;
+  final_equity: string | null;
+  total_return_pct: string | null;
+  max_drawdown_pct: string | null;
+  annualized_return_pct: string | null;
+  annualized_volatility_pct: string | null;
+  sharpe_ratio: string | null;
+  calmar_ratio: string | null;
+  stale_position_days: number;
+  unpriced_position_days: number;
+}
+
+export interface BacktestBenchmarkComparison {
+  index_id: string;
+  observation_count: number;
+  benchmark_total_return_pct: string | null;
+  benchmark_annualized_return_pct: string | null;
+  excess_return_pct: string | null;
+  beta: string | null;
+  tracking_error_pct: string | null;
+  information_ratio: string | null;
+  available: boolean;
+  unavailable_reason: string | null;
+}
+
+export interface BacktestExitAttribution {
+  signal_reason: string | null;
+  sell_order_count: number;
+  filled_exit_count: number;
+  unfilled_exit_count: number;
+  rejected_exit_count: number;
+  profitable_exit_count: number;
+  losing_exit_count: number;
+  total_realized_pnl: string;
+  total_exit_fees: string;
+  win_rate_pct: string | null;
+  average_realized_pnl: string | null;
+}
+
+export interface TechnicalMomentumBacktestResult {
+  strategy_name: string;
+  data_asof: string;
+  start_date: string;
+  end_date: string;
+  session_count: number;
+  screen_count: number;
+  selected_signal_count: number;
+  candidate_signal_count: number;
+  coverage: Record<string, number>;
+  metrics: BacktestMetrics;
+  benchmark_comparison: BacktestBenchmarkComparison;
+  exit_attribution: BacktestExitAttribution[];
+  warnings: string[];
+  assumptions: string[];
+}
+
+export interface CostSensitivityScenario {
+  name: string;
+  commission_rate: string;
+  minimum_commission: string;
+  stamp_tax_rate: string;
+  transfer_fee_rate: string;
+  slippage_bps: string;
+  metrics: BacktestMetrics;
+  delta_total_return_pct: string | null;
+  delta_total_fees: string;
+}
+
+export interface CostSensitivityResult {
+  data_asof: string;
+  start_date: string;
+  end_date: string;
+  baseline: CostSensitivityScenario;
+  scenarios: CostSensitivityScenario[];
+  assumptions: string[];
+}
