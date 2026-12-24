@@ -299,6 +299,44 @@ class WalkForwardBacktestResponse(BaseModel):
     assumptions: list[str]
 
 
+def _build_benchmark_comparison(
+    connection,
+    index_id: str,
+    equity_curve,
+    *,
+    asof: datetime,
+    metrics_start_date: date | None = None,
+) -> BacktestBenchmarkResponse:
+    snapshots = list(equity_curve)
+    if not snapshots:
+        return _benchmark_response(compare_to_benchmark([], {}, index_id=index_id))
+    if metrics_start_date is None:
+        baseline_date = snapshots[0].trade_date
+    else:
+        start = next(
+            (i for i, item in enumerate(snapshots) if item.trade_date == metrics_start_date),
+            None,
+        )
+        if start is None or start == 0:
+            raise ValueError("benchmark OOS window requires a preceding baseline session")
+        baseline_date = snapshots[start - 1].trade_date
+    closes = load_benchmark_closes(
+        connection,
+        index_id,
+        start_date=baseline_date,
+        end_date=snapshots[-1].trade_date,
+        asof=asof,
+    )
+    return _benchmark_response(
+        compare_to_benchmark(
+            snapshots,
+            closes,
+            index_id=index_id,
+            metrics_start_date=metrics_start_date,
+        )
+    )
+
+
 def build_backtests_router(settings: Settings) -> APIRouter:
     router = APIRouter(prefix="/api/v1/backtests", tags=["backtests"])
 
@@ -362,6 +400,12 @@ def build_backtests_router(settings: Settings) -> APIRouter:
                     lot_size=request.lot_size,
                     exchanges=tuple(request.exchanges),
                 ),
+            )
+            benchmark_comparison = _build_benchmark_comparison(
+                connection,
+                request.benchmark_index_id,
+                result.result.equity_curve,
+                asof=request.data_asof,
             )
         except LookupError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -496,6 +540,7 @@ def build_backtests_router(settings: Settings) -> APIRouter:
             ],
             coverage=coverage,
             metrics=metrics,
+            benchmark_comparison=benchmark_comparison,
             trades=trades,
             exit_attribution=[
                 BacktestExitAttributionResponse(
@@ -588,6 +633,12 @@ def build_backtests_router(settings: Settings) -> APIRouter:
                 ),
                 input_limitations=(*market_data.limitations, *market_data.warnings),
             )
+            benchmark_comparison = _build_benchmark_comparison(
+                connection,
+                request.benchmark_index_id,
+                result.equity_curve,
+                asof=request.data_asof,
+            )
         except LookupError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
@@ -673,6 +724,7 @@ def build_backtests_router(settings: Settings) -> APIRouter:
             session_count=len(market_data.sessions),
             coverage=coverage,
             metrics=metrics,
+            benchmark_comparison=benchmark_comparison,
             trades=trades,
             exit_attribution=[
                 BacktestExitAttributionResponse(
@@ -759,6 +811,16 @@ def build_backtests_router(settings: Settings) -> APIRouter:
                 step_sessions=request.step_sessions,
                 expanding=request.expanding,
             )
+            benchmark_comparisons = {
+                item.fold.fold_number: _build_benchmark_comparison(
+                    connection,
+                    request.benchmark_index_id,
+                    item.strategy_result.result.equity_curve,
+                    asof=request.data_asof,
+                    metrics_start_date=item.fold.test_start,
+                )
+                for item in evaluation.folds
+            }
         except LookupError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
@@ -781,6 +843,7 @@ def build_backtests_router(settings: Settings) -> APIRouter:
                     candidate_signal_count=len(
                         item.strategy_result.signal_schedule.entry_candidates
                     ),
+                    benchmark_comparison=benchmark_comparisons[item.fold.fold_number],
                     exit_attribution=[
                         BacktestExitAttributionResponse(
                             signal_reason=attribution.signal_reason,
