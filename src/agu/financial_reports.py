@@ -3,6 +3,7 @@
 from __future__ import annotations  # noqa: I001
 
 import dataclasses
+from collections.abc import Iterable
 import datetime as dt
 import decimal as dec
 import hashlib
@@ -185,7 +186,7 @@ ON CONFLICT (
 
 def ingest_financial_reports(
     connection,
-    reports: list[FinancialReport],
+    reports: Iterable[FinancialReport],
     *,
     source: str,
     batch_id: str,
