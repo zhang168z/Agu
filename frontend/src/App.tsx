@@ -100,7 +100,7 @@ function downloadCsv(
   const csv = [
     headers.map(encode).join(","),
     ...rows.map((row) => row.map(encode).join(",")),
-  ].join("\r\\n");
+  ].join("\r\n");
   const blob = new Blob([`\uFEFF${csv}`], {
     type: "text/csv;charset=utf-8",
   });
