@@ -1079,14 +1079,26 @@ def build_market_data_router(settings: Settings) -> APIRouter:
             cutoff = asof.astimezone(UTC).replace(tzinfo=None)
             rows = connection.execute(
                 """
-                WITH ranked AS (
+                WITH bar_candidates AS (
+                    SELECT *, COUNT(DISTINCT payload_hash) OVER (
+                        PARTITION BY sector_id, trade_date, source_asof
+                    ) AS version_conflicts
+                    FROM sector_daily_bar_versions
+                    WHERE trade_date <= ? AND source_asof <= ? AND ingested_at <= ?
+                ),
+                bar_versions AS (
+                    SELECT * FROM bar_candidates WHERE version_conflicts = 1
+                    QUALIFY ROW_NUMBER() OVER (
+                        PARTITION BY sector_id, trade_date
+                        ORDER BY source_asof DESC, ingested_at DESC, source, payload_hash
+                    ) = 1
+                ),
+                ranked AS (
                     SELECT sector_id, trade_date, close,
                            ROW_NUMBER() OVER (
                                PARTITION BY sector_id ORDER BY trade_date DESC
                            ) AS rn
-                    FROM sector_daily_bars
-                    WHERE trade_date <= ? AND source_asof IS NOT NULL
-                      AND source_asof <= ?
+                    FROM bar_versions
                 ),
                 performance AS (
                     SELECT sector_id,
@@ -1095,6 +1107,34 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                            MAX(close) FILTER (WHERE rn=6) AS close_5d_ago,
                            MAX(close) FILTER (WHERE rn=21) AS close_20d_ago
                     FROM ranked WHERE rn <= 21 GROUP BY sector_id
+                ),
+                sector_candidates AS (
+                    SELECT *, COUNT(DISTINCT payload_hash) OVER (
+                        PARTITION BY sector_id, source_asof
+                    ) AS version_conflicts
+                    FROM sector_master_versions
+                    WHERE source_asof <= ? AND ingested_at <= ?
+                ),
+                sectors AS (
+                    SELECT * FROM sector_candidates WHERE version_conflicts = 1
+                    QUALIFY ROW_NUMBER() OVER (
+                        PARTITION BY sector_id
+                        ORDER BY source_asof DESC, ingested_at DESC, source, payload_hash
+                    ) = 1
+                ),
+                membership_candidates AS (
+                    SELECT *, COUNT(DISTINCT payload_hash) OVER (
+                        PARTITION BY sector_id, instrument_id, effective_from, source_asof
+                    ) AS version_conflicts
+                    FROM sector_membership_versions
+                    WHERE source_asof <= ? AND ingested_at <= ?
+                ),
+                memberships AS (
+                    SELECT * FROM membership_candidates WHERE version_conflicts = 1
+                    QUALIFY ROW_NUMBER() OVER (
+                        PARTITION BY sector_id, instrument_id, effective_from
+                        ORDER BY source_asof DESC, ingested_at DESC, source, payload_hash
+                    ) = 1
                 )
                 SELECT s.sector_id, s.sector_name, s.sector_type,
                        p.latest_trade_date, p.latest_close,
@@ -1102,20 +1142,18 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                             THEN (p.latest_close / p.close_5d_ago - 1) * 100 END,
                        CASE WHEN p.close_20d_ago IS NOT NULL
                             THEN (p.latest_close / p.close_20d_ago - 1) * 100 END,
-                       (SELECT COUNT(*) FROM sector_membership m
+                       (SELECT COUNT(*) FROM memberships m
                         WHERE m.sector_id=s.sector_id
                           AND m.effective_from <= ?
-                          AND (m.effective_to IS NULL OR m.effective_to >= ?)
-                          AND m.source_asof IS NOT NULL AND m.source_asof <= ?)
-                FROM sector_master s
+                          AND (m.effective_to IS NULL OR m.effective_to >= ?))
+                FROM sectors s
                 LEFT JOIN performance p ON p.sector_id=s.sector_id
-                WHERE s.source_asof IS NOT NULL AND s.source_asof <= ?
                 ORDER BY CASE WHEN p.close_5d_ago IS NULL THEN 1 ELSE 0 END,
                          (p.latest_close / NULLIF(p.close_5d_ago, 0) - 1) DESC NULLS LAST,
                          s.sector_id
                 LIMIT ?
                 """,
-                [trade_date, cutoff, trade_date, trade_date, cutoff, cutoff, limit],
+                [trade_date, cutoff, cutoff, cutoff, cutoff, cutoff, cutoff, trade_date, trade_date, limit],
             ).fetchall()
             items = [
                 SectorRotationItem(
