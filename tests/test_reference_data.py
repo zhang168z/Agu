@@ -44,7 +44,8 @@ def test_reference_imports_are_idempotent_and_version_aware(tmp_path):
         )
         import_adjustment_factors(
             db,
-            [AdjustmentFactor("600000.SH", date(2026, 12, 17), "1.25")],
+            [AdjustmentFactor("600000.SH", date(2026, 12, 17), "1.25",
+                              datetime(2026, 12, 17, 16, tzinfo=UTC))],
             source="fixture",
             batch_id="a1",
         )
@@ -53,6 +54,9 @@ def test_reference_imports_are_idempotent_and_version_aware(tmp_path):
         ).fetchone()[0] == 1
         factor = db.execute("SELECT adj_factor FROM adjustment_factors").fetchone()[0]
         assert str(factor) == "1.250000000000"
+        assert db.execute(
+            "SELECT COUNT(*) FROM adjustment_factor_versions"
+        ).fetchone()[0] == 1
     finally:
         db.close()
 
