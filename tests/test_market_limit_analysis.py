@@ -64,6 +64,7 @@ def test_market_limit_report_is_point_in_time_and_counts_missing_coverage(tmp_pa
                 )
             ],
         )
+        connection.execute("UPDATE price_limit_rules SET ingested_at = source_asof")
         ingest_daily_bars(
             connection,
             [
