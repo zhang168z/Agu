@@ -128,6 +128,26 @@ class BacktestBenchmarkResponse(BaseModel):
     unavailable_reason: str | None
 
 
+def _metrics_response(metrics) -> BacktestMetricsResponse:
+    return BacktestMetricsResponse(
+        order_count=metrics.order_count,
+        filled_order_count=metrics.filled_order_count,
+        unfilled_order_count=metrics.unfilled_order_count,
+        rejected_order_count=metrics.rejected_order_count,
+        fill_rate_pct=metrics.fill_rate_pct,
+        total_fees=metrics.total_fees,
+        final_equity=metrics.final_equity,
+        total_return_pct=metrics.total_return_pct,
+        max_drawdown_pct=metrics.max_drawdown_pct,
+        annualized_return_pct=metrics.annualized_return_pct,
+        annualized_volatility_pct=metrics.annualized_volatility_pct,
+        sharpe_ratio=metrics.sharpe_ratio,
+        calmar_ratio=metrics.calmar_ratio,
+        stale_position_days=metrics.stale_position_days,
+        unpriced_position_days=metrics.unpriced_position_days,
+    )
+
+
 def _benchmark_response(
     comparison: BenchmarkComparison,
 ) -> BacktestBenchmarkResponse:
@@ -602,6 +622,165 @@ def build_backtests_router(settings: Settings) -> APIRouter:
             equity_curve=equity_curve,
             warnings=list(market_data.warnings),
             assumptions=list(backtest.assumptions),
+        )
+
+
+    @router.post(
+        "/technical-momentum/cost-sensitivity",
+        response_model=CostSensitivityBacktestResponse,
+    )
+    def run_technical_momentum_cost_sensitivity(
+        request: CostSensitivityBacktestRequest,
+    ) -> CostSensitivityBacktestResponse:
+        database_path = settings.data_dir / "agu.duckdb"
+        if not database_path.is_file():
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            )
+        if request.start_date > request.end_date:
+            raise HTTPException(
+                status_code=422,
+                detail="start_date must not be after end_date.",
+            )
+        if request.data_asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="data_asof must be timezone-aware.",
+            )
+        scenario_names = [item.name.strip().casefold() for item in request.scenarios]
+        if any(not name for name in scenario_names) or len(set(scenario_names)) != len(
+            scenario_names
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Scenario names must be non-empty and unique.",
+            )
+
+        try:
+            connection = open_database(settings, read_only=True)
+        except (FileNotFoundError, RuntimeError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        try:
+            template = run_technical_momentum_backtest(
+                connection,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                data_asof=request.data_asof,
+                backtest_config=BacktestConfig(
+                    initial_cash=request.initial_cash,
+                    execution_costs=ExecutionCostConfig(
+                        commission_rate=request.commission_rate,
+                        minimum_commission=request.minimum_commission,
+                        stamp_tax_rate=request.stamp_tax_rate,
+                        transfer_fee_rate=request.transfer_fee_rate,
+                        slippage_bps=request.slippage_bps,
+                    ),
+                ),
+                strategy_config=TechnicalMomentumConfig(
+                    max_positions=request.max_positions,
+                    allocation_fraction=request.allocation_fraction,
+                    cash_buffer_fraction=request.cash_buffer_fraction,
+                    minimum_score=request.minimum_score,
+                    signal_frequency_sessions=request.signal_frequency_sessions,
+                    lookback_sessions=request.lookback_sessions,
+                    screen_limit=request.screen_limit,
+                    stop_loss_fraction=request.stop_loss_fraction,
+                    trailing_stop_fraction=request.trailing_stop_fraction,
+                    max_holding_sessions=request.max_holding_sessions,
+                    trend_exit_sessions=request.trend_exit_sessions,
+                    rebalance_every_screens=request.rebalance_every_screens,
+                    lot_size=request.lot_size,
+                    exchanges=tuple(request.exchanges),
+                ),
+            )
+            baseline_metrics = template.result.metrics
+
+            def scenario_response(name, costs, result):
+                scenario_metrics = result.metrics
+                return CostSensitivityScenarioResponse(
+                    name=name,
+                    commission_rate=costs.commission_rate,
+                    minimum_commission=costs.minimum_commission,
+                    stamp_tax_rate=costs.stamp_tax_rate,
+                    transfer_fee_rate=costs.transfer_fee_rate,
+                    slippage_bps=costs.slippage_bps,
+                    metrics=_metrics_response(scenario_metrics),
+                    delta_total_return_pct=(
+                        scenario_metrics.total_return_pct - baseline_metrics.total_return_pct
+                        if scenario_metrics.total_return_pct is not None
+                        and baseline_metrics.total_return_pct is not None
+                        else None
+                    ),
+                    delta_total_fees=scenario_metrics.total_fees - baseline_metrics.total_fees,
+                )
+
+            baseline_costs = ExecutionCostConfig(
+                commission_rate=request.commission_rate,
+                minimum_commission=request.minimum_commission,
+                stamp_tax_rate=request.stamp_tax_rate,
+                transfer_fee_rate=request.transfer_fee_rate,
+                slippage_bps=request.slippage_bps,
+            )
+            baseline = scenario_response("base", baseline_costs, template.result)
+            scenario_results = []
+            for scenario in request.scenarios:
+                costs = ExecutionCostConfig(
+                    commission_rate=(
+                        request.commission_rate
+                        if scenario.commission_rate is None
+                        else scenario.commission_rate
+                    ),
+                    minimum_commission=(
+                        request.minimum_commission
+                        if scenario.minimum_commission is None
+                        else scenario.minimum_commission
+                    ),
+                    stamp_tax_rate=(
+                        request.stamp_tax_rate
+                        if scenario.stamp_tax_rate is None
+                        else scenario.stamp_tax_rate
+                    ),
+                    transfer_fee_rate=(
+                        request.transfer_fee_rate
+                        if scenario.transfer_fee_rate is None
+                        else scenario.transfer_fee_rate
+                    ),
+                    slippage_bps=(
+                        request.slippage_bps
+                        if scenario.slippage_bps is None
+                        else scenario.slippage_bps
+                    ),
+                )
+                replayed = replay_technical_momentum_execution(
+                    template,
+                    BacktestConfig(
+                        initial_cash=request.initial_cash,
+                        execution_costs=costs,
+                    ),
+                )
+                scenario_results.append(
+                    scenario_response(scenario.name.strip(), costs, replayed.result)
+                )
+        except LookupError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        finally:
+            connection.close()
+
+        return CostSensitivityBacktestResponse(
+            data_asof=request.data_asof,
+            start_date=request.start_date,
+            end_date=request.end_date,
+            baseline=baseline,
+            scenarios=scenario_results,
+            assumptions=[
+                "All scenarios reuse the same point-in-time signal schedule, execution bars, and risk-exit observations; only execution-cost assumptions change.",
+                "Each scenario is replayed independently from the same initial cash and portfolio state.",
+                "Scenario deltas are measured against the base cost configuration; delta_total_return_pct is in percentage points.",
+                "This is an execution-cost sensitivity analysis, not a parameter optimization or a forecast.",
+            ],
         )
 
 
