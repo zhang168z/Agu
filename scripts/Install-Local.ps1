@@ -53,9 +53,9 @@ if (-not (Test-Path $VenvPython)) {
         throw "Python virtual environment creation failed."
     }
 }
-& $VenvPython -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)"
+& $VenvPython -c "import struct, sys; raise SystemExit(0 if sys.version_info >= (3, 12) and struct.calcsize('P') == 8 else 1)"
 if ($LASTEXITCODE -ne 0) {
-    throw "The existing .venv must use Python 3.12 or newer. Recreate it with Python 3.13."
+    throw "The existing .venv must use 64-bit Python 3.12 or newer. Recreate it with Python 3.13 x64."
 }
 
 $EnvFile = Join-Path $RepoRoot ".env"
@@ -95,13 +95,14 @@ New-Item -ItemType Directory -Force -Path $ResolvedDataDirectory | Out-Null
 
 Push-Location $RepoRoot
 try {
-    & $VenvPython -m pip install --upgrade pip
+    & $VenvPython -m pip install --no-cache-dir --upgrade pip
     if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed." }
-    & $VenvPython -m pip install -e $RepoRoot
+    & $VenvPython -m pip install --no-cache-dir -e $RepoRoot
     if ($LASTEXITCODE -ne 0) { throw "Agu Python dependency installation failed." }
     & $VenvPython -c "import agu, duckdb, fastapi, uvicorn"
     if ($LASTEXITCODE -ne 0) { throw "Agu runtime dependency verification failed." }
 
+    $env:npm_config_cache = Join-Path $ResolvedDataDirectory ".npm-cache"
     if (-not $SkipFrontendBuild) {
         & (Join-Path $PSScriptRoot "Build-Frontend.ps1")
     }
