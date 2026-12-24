@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -93,6 +94,8 @@ def test_fundamental_snapshot_derives_ttm_yoy_and_balance_sheet_ratios():
     assert result.gross_margin_pct == Decimal("30")
     assert result.net_margin_pct == Decimal("10")
     assert result.data_quality == "ready"
+    assert result.quality_profile == "no_rule_flags"
+    assert result.quality_flags == ()
 
 
 def test_fundamental_snapshot_excludes_future_and_foreign_source_reports():
@@ -154,6 +157,79 @@ def test_quarterly_ttm_requires_four_complete_quarters():
     )
     assert result.revenue_ttm == Decimal("260")
     assert result.parent_net_profit_ttm == Decimal("26")
+
+
+
+
+def test_fundamental_quality_flags_expose_cashflow_and_balance_sheet_risks():
+    reports = _ttm_reports()
+    reports = [
+        replace(
+            report,
+            metrics={
+                **report.metrics,
+                **(
+                    {"operating_cash_flow": Decimal("-100")}
+                    if report.statement_type == "cashflow"
+                    and report.period_end == date(2026, 9, 30)
+                    else {}
+                ),
+                **(
+                    {
+                        "total_liabilities": Decimal("800"),
+                        "parent_equity": Decimal("0"),
+                    }
+                    if report.statement_type == "balance"
+                    else {}
+                ),
+            },
+        )
+        for report in reports
+    ]
+    result = build_fundamental_snapshot(
+        reports,
+        instrument_id="600000.SH",
+        source="provider-a",
+        asof=datetime(2026, 12, 18, 12, tzinfo=UTC),
+    )
+
+    assert result.cashflow_to_profit_ratio < 0
+    assert result.quality_profile == "multiple_flags"
+    assert set(result.quality_flags) == {
+        "negative_operating_cash_flow_with_positive_profit",
+        "high_debt_to_asset_ratio",
+        "non_positive_parent_equity",
+    }
+
+
+def test_fundamental_quality_flags_material_revenue_and_profit_contraction():
+    reports = _ttm_reports()
+    reports = [
+        replace(
+            report,
+            metrics={
+                **report.metrics,
+                **(
+                    {"revenue": Decimal("500"), "parent_net_profit": Decimal("-100")}
+                    if report.statement_type == "income"
+                    and report.period_end == date(2026, 9, 30)
+                    else {}
+                ),
+            },
+        )
+        for report in reports
+    ]
+    result = build_fundamental_snapshot(
+        reports,
+        instrument_id="600000.SH",
+        source="provider-a",
+        asof=datetime(2026, 12, 18, 12, tzinfo=UTC),
+    )
+
+    assert "non_positive_ttm_parent_profit" in result.quality_flags
+    assert "material_revenue_contraction" in result.quality_flags
+    assert "material_profit_contraction" in result.quality_flags
+    assert result.quality_profile == "multiple_flags"
 
 
 def test_fundamental_analysis_api_returns_asof_snapshot(tmp_path: Path):
@@ -226,6 +302,8 @@ def test_fundamental_analysis_api_returns_asof_snapshot(tmp_path: Path):
     assert response.status_code == 200
     payload = response.json()
     assert payload["data_quality"] == "ready"
+    assert payload["quality_profile"] == "no_rule_flags"
+    assert payload["quality_flags"] == []
     assert Decimal(payload["revenue_ttm"]) == Decimal("1000")
     assert Decimal(payload["debt_to_asset_pct"]) == Decimal("60")
     assert payload["ambiguous_keys"] == 0
