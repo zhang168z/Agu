@@ -734,6 +734,93 @@ export default function App() {
       </Panel>
 
       <Panel
+        title="基本面质量诊断"
+        hint="财报公告/入库时点约束 · 风险提示，不是估值或买卖评级"
+      >
+        <div className="sample-upload">
+          <label>证券代码
+            <input
+              value={fundamentalInstrumentId}
+              onChange={(event) => setFundamentalInstrumentId(event.target.value)}
+              placeholder="例如 600000.SH"
+            />
+          </label>
+          <label>数据源标识
+            <input
+              value={fundamentalSource}
+              onChange={(event) => setFundamentalSource(event.target.value)}
+              placeholder="必须与导入财报时的 source 一致"
+            />
+          </label>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={fundamentalBusy}
+            onClick={() => void runFundamentalAnalysis()}
+          >
+            {fundamentalBusy ? "分析中…" : "查询时点基本面"}
+          </button>
+        </div>
+        <div className="subtle-note">
+          查询截止：{tradeDate} {asofTime}（北京时间）。请使用导入财报时完全相同的数据源标识。
+        </div>
+        {fundamentalError && <div className="error-strip">{fundamentalError}</div>}
+        {fundamentalResult && (
+          <>
+            <div className="screen-summary">
+              <span>{fundamentalResult.instrument_id}</span>
+              <span>数据质量：{fundamentalResult.data_quality}</span>
+              <span>诊断：{fundamentalProfileLabel(fundamentalResult.quality_profile)}</span>
+              <span>最新利润表期：{fundamentalResult.latest_income_period ?? "—"}</span>
+              <span>报告年龄：{fundamentalResult.report_age_days == null ? "—" : `${fundamentalResult.report_age_days} 天`}</span>
+              <span>报告数：{fundamentalResult.report_count}</span>
+              <span>歧义排除：{fundamentalResult.ambiguous_keys}</span>
+            </div>
+            <div className="metric-grid">
+              <Metric
+                label="TTM 营业收入"
+                value={formatMoney(fundamentalResult.revenue_ttm)}
+                detail={`同比 ${formatPercentText(fundamentalResult.revenue_yoy_pct)}`}
+              />
+              <Metric
+                label="TTM 归母净利润"
+                value={formatMoney(fundamentalResult.parent_net_profit_ttm)}
+                detail={`同比 ${formatPercentText(fundamentalResult.parent_net_profit_yoy_pct)}`}
+                tone={fundamentalResult.parent_net_profit_ttm == null ? "normal" : Number(fundamentalResult.parent_net_profit_ttm) < 0 ? "negative" : "positive"}
+              />
+              <Metric
+                label="TTM 经营现金流"
+                value={formatMoney(fundamentalResult.operating_cash_flow_ttm)}
+                detail={`现金流/净利润 ${formatDecimalText(fundamentalResult.cashflow_to_profit_ratio)}`}
+                tone={fundamentalResult.operating_cash_flow_ttm == null ? "normal" : Number(fundamentalResult.operating_cash_flow_ttm) < 0 ? "negative" : "positive"}
+              />
+              <Metric
+                label="资产负债率"
+                value={formatPercentText(fundamentalResult.debt_to_asset_pct)}
+                detail={`ROE ${formatPercentText(fundamentalResult.roe_pct)}`}
+              />
+              <Metric
+                label="毛利率"
+                value={formatPercentText(fundamentalResult.gross_margin_pct)}
+                detail={`净利率 ${formatPercentText(fundamentalResult.net_margin_pct)}`}
+              />
+            </div>
+            <div className="subtle-note">
+              {fundamentalResult.quality_flags.length > 0
+                ? <>规则风险提示：{fundamentalResult.quality_flags.map(fundamentalFlagLabel).join(" · ")}</>
+                : "当前可用数据未触发已定义的规则风险项；这不代表公司没有风险。"}
+            </div>
+            {fundamentalResult.warnings.length > 0 && (
+              <details className="subtle-note">
+                <summary>查看数据质量警告</summary>
+                <ul>{fundamentalResult.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+              </details>
+            )}
+          </>
+        )}
+      </Panel>
+
+      <Panel
         title="技术策略回测与基准比较"
         hint="点时信号 · T+1 执行 · 风险退出 · 不连接券商"
       >
