@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 
 import duckdb
@@ -292,3 +293,81 @@ def ingest_daily_bars(
         except duckdb.ConstraintException:
             pass
         raise
+
+
+def ingest_daily_bars_file(
+    connection: duckdb.DuckDBPyConnection,
+    file_path: Path | str,
+    *,
+    source: str,
+    batch_id: str,
+    batch_size: int = 5_000,
+) -> IngestionResult:
+    """Stream a CSV/Parquet file into the existing transactional daily-bar importer."""
+    path = Path(file_path).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    if path.suffix.lower() not in {".csv", ".parquet", ".pq"}:
+        raise ValueError("file_path must reference a .csv or .parquet file")
+    if batch_size < 1 or batch_size > 50_000:
+        raise ValueError("batch_size must be between 1 and 50000")
+
+    reader = duckdb.connect(
+        ":memory:",
+        config={"memory_limit": "512MB", "threads": "2"},
+    )
+    try:
+        reader.execute("SET TimeZone = 'UTC'")
+        reader_function = (
+            "read_csv_auto(?, header = true, sample_size = 20480)"
+            if path.suffix.lower() == ".csv"
+            else "read_parquet(?)"
+        )
+        query = f"""
+            SELECT
+                CAST(instrument_id AS VARCHAR),
+                CAST(trade_date AS VARCHAR),
+                CAST(open AS VARCHAR),
+                CAST(high AS VARCHAR),
+                CAST(low AS VARCHAR),
+                CAST(close AS VARCHAR),
+                CAST(volume AS VARCHAR),
+                CAST(turnover AS VARCHAR),
+                CAST(source_asof AS VARCHAR)
+            FROM {reader_function}
+        """
+        try:
+            cursor = reader.execute(query, [str(path)])
+        except duckdb.Error as exc:
+            raise ValueError(
+                "Input file must contain instrument_id, trade_date, open, high, "
+                "low, close, volume, turnover, and timezone-aware source_asof columns."
+            ) from exc
+
+        def iter_rows():
+            while True:
+                batch = cursor.fetchmany(batch_size)
+                if not batch:
+                    break
+                for row in batch:
+                    yield DailyBar(
+                        instrument_id=row[0],
+                        trade_date=row[1],
+                        open=row[2],
+                        high=row[3],
+                        low=row[4],
+                        close=row[5],
+                        volume=row[6],
+                        turnover=row[7],
+                        source_asof=row[8],
+                    )
+
+        return ingest_daily_bars(
+            connection,
+            iter_rows(),
+            source=source,
+            batch_id=batch_id,
+            batch_size=batch_size,
+        )
+    finally:
+        reader.close()
