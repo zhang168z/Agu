@@ -38,6 +38,7 @@ The batch ID must be unique. A failed batch is recorded; use a new batch ID for 
 - Only the required columns are selected and cast to strings before row conversion, preserving decimal precision.
 - Rows are fetched in bounded batches; default batch size is 5,000, configurable from 1 to 50,000.
 - The reader connection is capped at 512 MB and two threads.
+- The CLI estimates additional growth as at least 1 GB, or 3x CSV / 5x Parquet input size, plus the configured free-space reserve. This is a conservative planning heuristic, not a guarantee of exact final database size.
 - The existing writer uses the configured DuckDB memory limit, disk reserve, and atomic transaction.
 - No full-file Python list, duplicate staging database, or temporary copy is created.
 - If any row fails validation, the complete batch rolls back; no partial daily-bar batch is committed.
