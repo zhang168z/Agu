@@ -148,6 +148,22 @@ def test_technical_momentum_backtest_api_returns_signal_audit_and_execution(monk
         "open_database",
         lambda *args, **kwargs: FakeConnection(),
     )
+    monkeypatch.setattr(
+        api_backtests,
+        "_build_benchmark_comparison",
+        lambda *args, **kwargs: api_backtests.BacktestBenchmarkResponse(
+            index_id="000300.SH",
+            observation_count=0,
+            benchmark_total_return_pct=None,
+            benchmark_annualized_return_pct=None,
+            excess_return_pct=None,
+            beta=None,
+            tracking_error_pct=None,
+            information_ratio=None,
+            available=False,
+            unavailable_reason="Benchmark fixture omitted.",
+        ),
+    )
     captured = {}
 
     def fake_run(*args, **kwargs):
