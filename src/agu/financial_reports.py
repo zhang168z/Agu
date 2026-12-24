@@ -306,8 +306,9 @@ def query_financial_reports_asof(
         "source = ?",
         "source_asof <= ?",
         "announcement_at <= ?",
+        "ingested_at <= ?",
     ]
-    params: list[object] = [source, cutoff, cutoff]
+    params: list[object] = [source, cutoff, cutoff, cutoff]
     if instrument_id is not None:
         filters.append("instrument_id = ?")
         params.append(instrument_id.strip())
