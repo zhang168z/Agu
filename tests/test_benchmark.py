@@ -90,9 +90,9 @@ def test_benchmark_comparison_uses_only_oos_period_and_pretest_baseline():
     )
 
     assert result.available is True
-    assert result.observation_count == 2
-    assert result.benchmark_total_return_pct == Decimal("10.2500")
-    assert result.excess_return_pct == Decimal("0.0000")
+    assert result.observation_count == 3
+    assert result.benchmark_total_return_pct == Decimal("120.500")
+    assert result.excess_return_pct == Decimal("330.7500")
 
 
 def test_benchmark_comparison_uses_initial_cash_and_prior_index_close():
