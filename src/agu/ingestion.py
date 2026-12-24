@@ -323,6 +323,34 @@ def ingest_daily_bars_file(
             if path.suffix.lower() == ".csv"
             else "read_parquet(?)"
         )
+        try:
+            schema = reader.execute(
+                f"DESCRIBE SELECT * FROM {reader_function}",
+                [str(path)],
+            ).fetchall()
+        except duckdb.Error as exc:
+            raise ValueError("Input file could not be read as CSV or Parquet.") from exc
+        columns = {str(row[0]).casefold() for row in schema}
+        required = {
+            "instrument_id",
+            "trade_date",
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "source_asof",
+        }
+        missing = sorted(required - columns)
+        if missing:
+            raise ValueError(
+                "Input file is missing required columns: " + ", ".join(missing)
+            )
+        turnover_expression = (
+            "CAST(turnover AS VARCHAR)"
+            if "turnover" in columns
+            else "NULL::VARCHAR"
+        )
         query = f"""
             SELECT
                 CAST(instrument_id AS VARCHAR),
@@ -332,17 +360,14 @@ def ingest_daily_bars_file(
                 CAST(low AS VARCHAR),
                 CAST(close AS VARCHAR),
                 CAST(volume AS VARCHAR),
-                CAST(turnover AS VARCHAR),
+                {turnover_expression},
                 CAST(source_asof AS VARCHAR)
             FROM {reader_function}
         """
         try:
             cursor = reader.execute(query, [str(path)])
         except duckdb.Error as exc:
-            raise ValueError(
-                "Input file must contain instrument_id, trade_date, open, high, "
-                "low, close, volume, turnover, and timezone-aware source_asof columns."
-            ) from exc
+            raise ValueError("Input file could not be streamed with the expected schema.") from exc
 
         def iter_rows():
             while True:
