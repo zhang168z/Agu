@@ -91,8 +91,8 @@ function downloadCsv(
 ): void {
   const encode = (value: string | number | null | undefined) => {
     let text = value == null ? "" : String(value);
-    const numeric = typeof value === "number" || /^-?\\d+(\\.\\d+)?$/.test(text);
-    if (!numeric && /^[=+\\-@\\t\\r]/.test(text)) {
+    const numeric = typeof value === "number" || /^-?\d+(\.\d+)?$/.test(text);
+    if (!numeric && /^[=+\-@\t\r]/.test(text)) {
       text = `'${text}`;
     }
     return `"${text.replaceAll('"', '""')}"`;
@@ -100,8 +100,8 @@ function downloadCsv(
   const csv = [
     headers.map(encode).join(","),
     ...rows.map((row) => row.map(encode).join(",")),
-  ].join("\\r\\n");
-  const blob = new Blob([`\\uFEFF${csv}`], {
+  ].join("\r\\n");
+  const blob = new Blob([`\uFEFF${csv}`], {
     type: "text/csv;charset=utf-8",
   });
   const url = URL.createObjectURL(blob);
