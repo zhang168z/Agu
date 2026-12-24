@@ -102,3 +102,33 @@ def test_parquet_index_import_allows_missing_turnover(tmp_path: Path):
     finally:
         writer.close()
         connection.close()
+
+
+def test_index_file_import_rejects_timezone_naive_source_asof(tmp_path: Path):
+    connection = _connection(tmp_path)
+    file_path = tmp_path / "index-naive.csv"
+    file_path.write_text(
+        "index_id,trade_date,open,high,low,close,volume,source_asof\\n"
+        "000300.SH,2026-12-18,100,101,99,100,1000,2026-12-18T08:00:00\\n",
+        encoding="utf-8",
+    )
+    try:
+        import pytest
+
+        with pytest.raises(ValueError, match="timezone-aware"):
+            import_index_bars_file(
+                connection,
+                file_path,
+                source="index-provider",
+                batch_id="index-naive",
+                temp_directory=tmp_path / "index-naive-reader-temp",
+            )
+        assert connection.execute(
+            "SELECT count(*) FROM index_daily_bars"
+        ).fetchone()[0] == 0
+        status = connection.execute(
+            "SELECT status FROM data_batches WHERE batch_id='index-naive'"
+        ).fetchone()[0]
+        assert status == "failed"
+    finally:
+        connection.close()
