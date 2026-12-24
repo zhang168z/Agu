@@ -7,6 +7,9 @@ import datetime as dt
 import decimal as dec
 import hashlib
 import json
+from pathlib import Path
+
+import duckdb
 
 
 STATEMENT_TYPES = {"income", "balance", "cashflow", "indicator"}
@@ -271,6 +274,125 @@ def ingest_financial_reports(
         except Exception:
             pass
         raise
+
+
+def ingest_financial_reports_file(
+    connection,
+    file_path: Path | str,
+    *,
+    source: str,
+    batch_id: str,
+    batch_size: int = 1_000,
+    temp_directory: Path | str | None = None,
+) -> FinancialImportResult:
+    """Stream normalized CSV/Parquet financial-report rows into immutable history.
+
+    The input schema uses one row per statement/version and a JSON object in
+    metrics_json. Required timestamps must include explicit timezone offsets.
+    """
+    path = Path(file_path).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    if path.suffix.lower() not in {".csv", ".parquet", ".pq"}:
+        raise ValueError("file_path must reference a .csv or .parquet file")
+    if not 1 <= batch_size <= 10_000:
+        raise ValueError("batch_size must be between 1 and 10000")
+
+    reader_config = {"memory_limit": "512MB", "threads": "2"}
+    if temp_directory is not None:
+        reader_temp = Path(temp_directory).expanduser().resolve()
+        reader_temp.mkdir(parents=True, exist_ok=True)
+        reader_config["temp_directory"] = str(reader_temp)
+    reader = duckdb.connect(":memory:", config=reader_config)
+    try:
+        reader.execute("SET TimeZone = 'UTC'")
+        reader_function = (
+            "read_csv_auto(?, header = true, sample_size = 20480)"
+            if path.suffix.lower() == ".csv"
+            else "read_parquet(?)"
+        )
+        try:
+            schema_cursor = reader.execute(
+                f"SELECT * FROM {reader_function} LIMIT 0",
+                [str(path)],
+            )
+        except duckdb.Error as exc:
+            raise ValueError("Input file could not be read as CSV or Parquet.") from exc
+        columns = {str(column[0]).casefold() for column in schema_cursor.description}
+        required = {
+            "instrument_id",
+            "statement_type",
+            "period_end",
+            "period_basis",
+            "announcement_at",
+            "source_asof",
+            "metrics_json",
+        }
+        missing = sorted(required - columns)
+        if missing:
+            raise ValueError(
+                "Input file is missing required columns: " + ", ".join(missing)
+            )
+        currency_expression = (
+            "CAST(currency AS VARCHAR)"
+            if "currency" in columns
+            else "'CNY'::VARCHAR"
+        )
+        query = f"""
+            SELECT
+                CAST(instrument_id AS VARCHAR),
+                CAST(statement_type AS VARCHAR),
+                CAST(period_end AS VARCHAR),
+                CAST(period_basis AS VARCHAR),
+                CAST(announcement_at AS VARCHAR),
+                CAST(source_asof AS VARCHAR),
+                {currency_expression},
+                CAST(metrics_json AS VARCHAR)
+            FROM {reader_function}
+        """
+        try:
+            cursor = reader.execute(query, [str(path)])
+        except duckdb.Error as exc:
+            raise ValueError(
+                "Input file could not be streamed with the expected schema."
+            ) from exc
+
+        def iter_reports():
+            while True:
+                batch = cursor.fetchmany(batch_size)
+                if not batch:
+                    break
+                for row in batch:
+                    if row[4] is None or row[5] is None:
+                        raise ValueError(
+                            "announcement_at and source_asof must be present and timezone-aware"
+                        )
+                    try:
+                        metrics = json.loads(row[7])
+                    except (json.JSONDecodeError, TypeError) as exc:
+                        raise ValueError("metrics_json must contain a JSON object") from exc
+                    if not isinstance(metrics, dict):
+                        raise ValueError("metrics_json must contain a JSON object")
+                    yield FinancialReport(
+                        instrument_id=row[0],
+                        statement_type=row[1],
+                        period_end=row[2],
+                        period_basis=row[3],
+                        announcement_at=row[4],
+                        source_asof=row[5],
+                        metrics=metrics,
+                        currency=row[6] or "CNY",
+                    )
+
+        return ingest_financial_reports(
+            connection,
+            iter_reports(),
+            source=source,
+            batch_id=batch_id,
+            batch_size=batch_size,
+        )
+    finally:
+        reader.close()
 
 
 def query_financial_reports_asof(
