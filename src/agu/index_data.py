@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 import duckdb
 
@@ -22,7 +23,7 @@ class IndexBar:
     close: Decimal | str | int | float
     volume: int | str
     turnover: Decimal | str | int | float | None = None
-    source_asof: datetime | None = None
+    source_asof: datetime | str | None = None
 
 
 def _number(value, field: str, *, optional: bool = False):
@@ -70,6 +71,8 @@ def _normalize(row: IndexBar, source: str):
     if str(volume) != str(row.volume).strip() or volume < 0:
         raise ValueError("volume must be a non-negative integer")
     source_asof = row.source_asof
+    if isinstance(source_asof, str):
+        source_asof = datetime.fromisoformat(source_asof)
     if source_asof is not None:
         if source_asof.tzinfo is None:
             raise ValueError("source_asof must be timezone-aware")
@@ -206,3 +209,109 @@ def import_index_bars(
         except duckdb.ConstraintException:
             pass
         raise
+
+
+def import_index_bars_file(
+    connection: duckdb.DuckDBPyConnection,
+    file_path: Path | str,
+    *,
+    source: str,
+    batch_id: str,
+    batch_size: int = 2_000,
+    temp_directory: Path | str | None = None,
+) -> int:
+    """Stream a normalized CSV/Parquet index file into immutable index history."""
+    path = Path(file_path).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    if path.suffix.lower() not in {".csv", ".parquet", ".pq"}:
+        raise ValueError("file_path must reference a .csv or .parquet file")
+    if not 1 <= batch_size <= 20_000:
+        raise ValueError("batch_size must be between 1 and 20000")
+
+    reader_config = {"memory_limit": "512MB", "threads": "2"}
+    if temp_directory is not None:
+        reader_temp = Path(temp_directory).expanduser().resolve()
+        reader_temp.mkdir(parents=True, exist_ok=True)
+        reader_config["temp_directory"] = str(reader_temp)
+    reader = duckdb.connect(":memory:", config=reader_config)
+    try:
+        reader.execute("SET TimeZone = 'UTC'")
+        reader_function = (
+            "read_csv_auto(?, header = true, sample_size = 20480)"
+            if path.suffix.lower() == ".csv"
+            else "read_parquet(?)"
+        )
+        try:
+            schema_cursor = reader.execute(
+                f"SELECT * FROM {reader_function} LIMIT 0",
+                [str(path)],
+            )
+        except duckdb.Error as exc:
+            raise ValueError("Input file could not be read as CSV or Parquet.") from exc
+        columns = {str(column[0]).casefold() for column in schema_cursor.description}
+        required = {
+            "index_id",
+            "trade_date",
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "source_asof",
+        }
+        missing = sorted(required - columns)
+        if missing:
+            raise ValueError(
+                "Input file is missing required columns: " + ", ".join(missing)
+            )
+        turnover_expression = (
+            "CAST(turnover AS VARCHAR)"
+            if "turnover" in columns
+            else "NULL::VARCHAR"
+        )
+        query = f"""
+            SELECT
+                CAST(index_id AS VARCHAR),
+                CAST(trade_date AS VARCHAR),
+                CAST(open AS VARCHAR),
+                CAST(high AS VARCHAR),
+                CAST(low AS VARCHAR),
+                CAST(close AS VARCHAR),
+                CAST(volume AS VARCHAR),
+                {turnover_expression},
+                CAST(source_asof AS VARCHAR)
+            FROM {reader_function}
+        """
+        try:
+            cursor = reader.execute(query, [str(path)])
+        except duckdb.Error as exc:
+            raise ValueError("Input file could not be streamed with the expected schema.") from exc
+
+        def iter_rows():
+            while True:
+                batch = cursor.fetchmany(batch_size)
+                if not batch:
+                    break
+                for row in batch:
+                    yield IndexBar(
+                        index_id=row[0],
+                        trade_date=row[1],
+                        open=row[2],
+                        high=row[3],
+                        low=row[4],
+                        close=row[5],
+                        volume=row[6],
+                        turnover=row[7],
+                        source_asof=row[8],
+                    )
+
+        return import_index_bars(
+            connection,
+            iter_rows(),
+            source=source,
+            batch_id=batch_id,
+            batch_size=batch_size,
+        )
+    finally:
+        reader.close()
