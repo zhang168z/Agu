@@ -3,6 +3,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import duckdb
+import pytest
 
 from agu.backtest_data import load_benchmark_closes
 from agu.config import Settings
@@ -113,8 +114,6 @@ def test_index_file_import_rejects_timezone_naive_source_asof(tmp_path: Path):
         encoding="utf-8",
     )
     try:
-        import pytest
-
         with pytest.raises(ValueError, match="timezone-aware"):
             import_index_bars_file(
                 connection,
