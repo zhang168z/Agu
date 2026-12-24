@@ -358,6 +358,25 @@ def import_trading_calendar(connection, rows, *, source, batch_id, batch_size=5_
     )
 
 
+def _adjustment_version_values(values, source):
+    source_asof = values[3]
+    if source_asof is None:
+        return None
+    payload_hash = hashlib.sha256(
+        json.dumps([str(value) for value in values], separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return (*values[:3], source, source_asof, payload_hash)
+
+
+_ADJUSTMENT_VERSION_SQL = """
+    INSERT INTO adjustment_factor_versions (
+        instrument_id, trade_date, adj_factor, source, source_asof,
+        payload_hash, ingest_batch_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT DO NOTHING
+"""
+
+
 def import_adjustment_factors(connection, rows, *, source, batch_id, batch_size=5_000):
     sql = """
         INSERT INTO adjustment_factors
@@ -372,14 +391,11 @@ def import_adjustment_factors(connection, rows, *, source, batch_id, batch_size=
            excluded.source_asof >= adjustment_factors.source_asof)
     """
     return _import_batch(
-        connection,
-        rows,
-        source=source,
-        batch_id=batch_id,
-        dataset="adjustment_factors",
-        batch_size=batch_size,
-        normalize=_adjustment_values,
-        sql=sql,
+        connection, rows, source=source, batch_id=batch_id,
+        dataset="adjustment_factors", batch_size=batch_size,
+        normalize=_adjustment_values, sql=sql,
+        version_sql=_ADJUSTMENT_VERSION_SQL,
+        version_builder=_adjustment_version_values,
     )
 
 
