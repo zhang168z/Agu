@@ -272,6 +272,14 @@ export interface TechnicalMomentumBacktestResult {
   metrics: BacktestMetrics;
   benchmark_comparison: BacktestBenchmarkComparison;
   exit_attribution: BacktestExitAttribution[];
+  equity_curve: Array<{
+    trade_date: string;
+    cash: string;
+    market_value: string | null;
+    equity: string | null;
+    stale_position_count: number;
+    unpriced_position_count: number;
+  }>;
   warnings: string[];
   assumptions: string[];
 }
