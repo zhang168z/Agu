@@ -564,11 +564,17 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                     index_id, trade_date, open, high, low, close, volume,
                     turnover, source, source_asof,
                     sha256(concat_ws(
-                        '|', index_id, CAST(trade_date AS VARCHAR),
-                        CAST(open AS VARCHAR), CAST(high AS VARCHAR),
-                        CAST(low AS VARCHAR), CAST(close AS VARCHAR),
-                        CAST(volume AS VARCHAR), COALESCE(CAST(turnover AS VARCHAR), ''),
-                        source, CAST(source_asof AS VARCHAR)
+                        '|',
+                        index_id,
+                        strftime(trade_date, '%Y-%m-%d'),
+                        printf('%.6f', open),
+                        printf('%.6f', high),
+                        printf('%.6f', low),
+                        printf('%.6f', close),
+                        CAST(volume AS VARCHAR),
+                        COALESCE(printf('%.4f', turnover), ''),
+                        source,
+                        strftime(source_asof, '%Y-%m-%dT%H:%M:%S.%f')
                     )),
                     'legacy-backfill-v14',
                     ingested_at
