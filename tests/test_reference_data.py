@@ -167,3 +167,33 @@ def test_naive_trading_calendar_source_timestamp_is_rejected(tmp_path):
             )
     finally:
         db.close()
+
+
+
+def test_adjustment_factor_revisions_are_append_only_and_stale_safe(tmp_path):
+    db = connection(tmp_path)
+    trade_date = date(2026, 12, 17)
+    old = AdjustmentFactor(
+        "600000.SH", trade_date, "1.25", datetime(2026, 12, 17, 8, tzinfo=UTC)
+    )
+    new = AdjustmentFactor(
+        "600000.SH", trade_date, "1.30", datetime(2026, 12, 18, 8, tzinfo=UTC)
+    )
+    try:
+        import_adjustment_factors(
+            db, [old], source="fixture", batch_id="factor-old"
+        )
+        import_adjustment_factors(
+            db, [new], source="fixture", batch_id="factor-new"
+        )
+        import_adjustment_factors(
+            db, [old], source="fixture", batch_id="factor-stale"
+        )
+        assert str(db.execute(
+            "SELECT adj_factor FROM adjustment_factors"
+        ).fetchone()[0]) == "1.300000000000"
+        assert db.execute(
+            "SELECT COUNT(*) FROM adjustment_factor_versions"
+        ).fetchone()[0] == 2
+    finally:
+        db.close()
