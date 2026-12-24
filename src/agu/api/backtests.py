@@ -306,6 +306,7 @@ def _build_benchmark_comparison(
     *,
     asof: datetime,
     metrics_start_date: date | None = None,
+    initial_equity: Decimal | None = None,
 ) -> BacktestBenchmarkResponse:
     snapshots = list(equity_curve)
     if not snapshots:
@@ -326,6 +327,7 @@ def _build_benchmark_comparison(
         start_date=baseline_date,
         end_date=snapshots[-1].trade_date,
         asof=asof,
+        include_previous=metrics_start_date is None and initial_equity is not None,
     )
     return _benchmark_response(
         compare_to_benchmark(
@@ -333,6 +335,7 @@ def _build_benchmark_comparison(
             closes,
             index_id=index_id,
             metrics_start_date=metrics_start_date,
+            initial_equity=initial_equity,
         )
     )
 
@@ -406,6 +409,7 @@ def build_backtests_router(settings: Settings) -> APIRouter:
                 request.benchmark_index_id,
                 result.result.equity_curve,
                 asof=request.data_asof,
+                initial_equity=request.initial_cash,
             )
         except LookupError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -638,6 +642,7 @@ def build_backtests_router(settings: Settings) -> APIRouter:
                 request.benchmark_index_id,
                 result.equity_curve,
                 asof=request.data_asof,
+                initial_equity=request.initial_cash,
             )
         except LookupError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
