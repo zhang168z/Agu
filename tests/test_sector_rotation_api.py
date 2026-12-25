@@ -76,7 +76,8 @@ def test_sector_rotation_uses_point_in_time_bars_and_effective_membership(tmp_pa
     assert [item["sector_id"] for item in items] == ["TECH", "BANK"]
     assert items[0]["return_5d_pct"] > items[1]["return_5d_pct"]
     assert items[1]["member_count"] == 2
-    assert items[0]["latest_trade_date"] == "2026-11-20"
+    # The earlier revision for 2026-11-21 remains visible at this cutoff.
+    assert items[0]["latest_trade_date"] == "2026-11-21"
     assert items[0]["latest_close"] != "500.000000"
 
 
