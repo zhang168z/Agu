@@ -6,9 +6,9 @@ that every vendor uses the same adjustment-factor direction or basis date.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Sequence
 
 
 @dataclass(frozen=True, slots=True)
