@@ -47,7 +47,8 @@ def load_adjustment_factor_history(
         raise ValueError("instrument_ids must contain non-empty identifiers")
     if len(normalized_ids) > 1_000:
         raise ValueError("adjustment-factor reads are limited to 1000 instruments")
-    if not source.strip():
+    source = source.strip()
+    if not source:
         raise ValueError("source cannot be empty")
 
     cutoff = asof.astimezone(UTC).replace(tzinfo=None)
