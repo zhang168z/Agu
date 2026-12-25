@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
@@ -961,7 +962,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
     def query_adjustment_factors_asof_api(
         source: str,
         asof: datetime,
-        instrument_ids: list[str] = Query(min_length=1, max_length=1_000),
+        instrument_ids: Annotated[list[str], Query(min_length=1, max_length=1_000)],
         start_date: date = ...,
         end_date: date = ...,
     ) -> AdjustmentFactorHistoryResponse:
