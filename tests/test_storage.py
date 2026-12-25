@@ -51,6 +51,10 @@ def test_database_initializes_core_contracts_and_is_idempotent(tmp_path: Path) -
             "market_review_versions",
             "strategy_versions",
             "strategy_version_events",
+            "adjustment_factor_versions",
+            "sector_master_versions",
+            "sector_membership_versions",
+            "sector_daily_bar_versions",
             "agu_schema_migrations",
         }
         actual = {
@@ -139,7 +143,7 @@ def test_disk_reserve_is_checked_before_any_storage_path_is_created(
 
 
 
-def test_schema_v2_database_migrates_to_v14(tmp_path: Path) -> None:
+def test_schema_v2_database_migrates_to_v15(tmp_path: Path) -> None:
     database_path = tmp_path / "legacy-v2.duckdb"
     connection = duckdb.connect(str(database_path))
     try:
@@ -159,6 +163,17 @@ def test_schema_v2_database_migrates_to_v14(tmp_path: Path) -> None:
                 last_success_at TIMESTAMP,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (provider_id, dataset, scope_key)
+            )"""
+        )
+        connection.execute(
+            """CREATE TABLE adjustment_factors (
+                instrument_id VARCHAR NOT NULL,
+                trade_date DATE NOT NULL,
+                adj_factor DECIMAL(24, 12) NOT NULL,
+                source VARCHAR NOT NULL,
+                source_asof TIMESTAMP,
+                ingested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (instrument_id, trade_date)
             )"""
         )
         connection.execute(
@@ -195,7 +210,7 @@ def test_schema_v13_migration_backfills_timestamped_index_bars(tmp_path: Path) -
     connection = initialize_database(make_settings(tmp_path / "data"))
     source_asof = "2026-12-18 08:00:00"
     try:
-        connection.execute("DELETE FROM agu_schema_migrations WHERE version = 14")
+        connection.execute("DELETE FROM agu_schema_migrations WHERE version >= 14")
         connection.execute("DROP TABLE index_daily_bar_versions")
         connection.execute(
             """
