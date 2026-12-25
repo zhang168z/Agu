@@ -5,8 +5,8 @@ from fastapi.testclient import TestClient
 
 from agu.config import Settings
 from agu.ingestion import DailyBar, ingest_daily_bars
-from agu.reference_data import AdjustmentFactor, import_adjustment_factors
 from agu.main import create_app
+from agu.reference_data import AdjustmentFactor, import_adjustment_factors
 from agu.storage import initialize_database
 
 
