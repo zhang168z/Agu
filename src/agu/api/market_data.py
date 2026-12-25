@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from agu.config import Settings
+from agu.adjustments import load_adjustment_factor_history
 from agu.daily_bar_history import query_daily_bars_asof
 from agu.financial_reports import query_financial_reports_asof
 from agu.fundamental_analysis import build_fundamental_snapshot
@@ -68,6 +69,24 @@ class DailyBarsResponse(BaseModel):
     items: list[DailyBarItem]
     count: int
     limit: int
+
+
+class AdjustmentFactorItem(BaseModel):
+    instrument_id: str
+    trade_date: date
+    adj_factor: Decimal
+    source: str
+    source_asof: datetime
+    ingested_at: datetime
+    payload_hash: str
+
+
+class AdjustmentFactorHistoryResponse(BaseModel):
+    source: str
+    asof: datetime
+    count: int
+    history_basis: str
+    items: list[AdjustmentFactorItem]
 
 
 class DailyBarHistoryResponse(BaseModel):
@@ -931,6 +950,86 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                     "and provider-availability cutoffs"
                 ),
                 items=items,
+            )
+        finally:
+            connection.close()
+
+    @router.get(
+        "/adjustment-factors/asof",
+        response_model=AdjustmentFactorHistoryResponse,
+    )
+    def query_adjustment_factors_asof_api(
+        source: str,
+        asof: datetime,
+        instrument_ids: list[str] = Query(min_length=1, max_length=1_000),
+        start_date: date = ...,
+        end_date: date = ...,
+    ) -> AdjustmentFactorHistoryResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        if start_date > end_date:
+            raise HTTPException(
+                status_code=422,
+                detail="start_date must not be after end_date",
+            )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            ) from exc
+        try:
+            has_versions = connection.execute(
+                """
+                SELECT COUNT(*) FROM information_schema.tables
+                WHERE table_schema='main' AND table_name='adjustment_factor_versions'
+                """
+            ).fetchone()[0]
+            if not has_versions:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Adjustment-factor history is unavailable. "
+                        "Initialize schema version 15."
+                    ),
+                )
+            try:
+                factors = load_adjustment_factor_history(
+                    connection,
+                    instrument_ids,
+                    start_date=start_date,
+                    end_date=end_date,
+                    source=source,
+                    asof=asof,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            except LookupError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            return AdjustmentFactorHistoryResponse(
+                source=source.strip(),
+                asof=asof,
+                count=len(factors),
+                history_basis=(
+                    "append-only adjustment_factor_versions; provider-scoped "
+                    "source_asof and ingested_at cutoffs"
+                ),
+                items=[
+                    AdjustmentFactorItem(
+                        instrument_id=item.instrument_id,
+                        trade_date=item.trade_date,
+                        adj_factor=item.adj_factor,
+                        source=item.source,
+                        source_asof=item.source_asof,
+                        ingested_at=item.ingested_at,
+                        payload_hash=item.payload_hash,
+                    )
+                    for item in factors
+                ],
             )
         finally:
             connection.close()
