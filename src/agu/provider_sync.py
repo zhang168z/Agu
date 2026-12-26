@@ -13,6 +13,11 @@ from agu.checkpoints import get_checkpoint, save_checkpoint
 from agu.index_data import import_index_bars
 from agu.ingestion import DailyBar, ingest_daily_bars
 from agu.providers.base import MarketDataProvider
+from agu.reference_data import (
+    ReferenceImportResult,
+    import_instruments,
+    import_trading_calendar,
+)
 
 MAX_SYNC_INSTRUMENTS = 1_000
 
@@ -551,4 +556,58 @@ def repair_missing_daily_bars(
         rows_repaired=rows_repaired,
         remaining_missing_sessions=sum(item.missing_sessions for item in remaining),
         batch_ids=tuple(batch_ids),
+    )
+
+
+def sync_provider_instruments(
+    connection: duckdb.DuckDBPyConnection,
+    provider,
+    *,
+    catalogs: Sequence[str] = ("mainland_stock", "beijing_stock"),
+    batch_id_prefix: str = "sync-inst",
+    ingest_batch_size: int = 5_000,
+) -> ReferenceImportResult:
+    """Fetch and atomically import instrument master records from an enabled provider."""
+    if not provider.terms.enabled:
+        raise ValueError("provider must be explicitly enabled before instrument sync")
+    prefix = batch_id_prefix.strip()
+    if not prefix:
+        raise ValueError("batch_id_prefix cannot be empty")
+    rows = list(provider.fetch_instrument_catalog(catalogs=catalogs))
+    return import_instruments(
+        connection,
+        rows,
+        source=provider.terms.provider_id,
+        batch_id=f"{prefix}-instruments",
+        batch_size=ingest_batch_size,
+    )
+
+
+def sync_provider_trading_calendar(
+    connection: duckdb.DuckDBPyConnection,
+    provider,
+    *,
+    start_date: date,
+    end_date: date,
+    exchanges: Sequence[str] = ("SH", "SZ"),
+    batch_id_prefix: str = "sync-cal",
+    ingest_batch_size: int = 5_000,
+) -> ReferenceImportResult:
+    """Fetch and atomically import exchange trading sessions from an enabled provider."""
+    if not provider.terms.enabled:
+        raise ValueError("provider must be explicitly enabled before calendar sync")
+    if start_date > end_date:
+        raise ValueError("start_date must not be after end_date")
+    prefix = batch_id_prefix.strip()
+    if not prefix:
+        raise ValueError("batch_id_prefix cannot be empty")
+    rows = list(
+        provider.fetch_trading_calendar(start_date, end_date, exchanges=exchanges)
+    )
+    return import_trading_calendar(
+        connection,
+        rows,
+        source=provider.terms.provider_id,
+        batch_id=f"{prefix}-calendar",
+        batch_size=ingest_batch_size,
     )

@@ -18,6 +18,8 @@ from agu.provider_sync import (
     repair_missing_daily_bars,
     sync_provider_daily_bars,
     sync_provider_index_bars,
+    sync_provider_instruments,
+    sync_provider_trading_calendar,
 )
 from agu.providers.base import ProviderTerms
 from agu.quality import daily_bar_coverage_report
@@ -91,6 +93,30 @@ class _FakeProvider:
                 )
                 if start_date <= t_date <= end_date:
                     yield bar
+
+    def fetch_instrument_catalog(
+        self,
+        *,
+        catalogs: Sequence[str] = ("mainland_stock", "beijing_stock"),
+    ) -> Iterable[Instrument]:
+        asof = datetime(2026, 12, 20, 8, 0, tzinfo=UTC)
+        return [
+            Instrument("600519.SH", "600519", "SH", "贵州茅台", "stock", "active", asof),
+            Instrument("920566.BJ", "920566", "BJ", "梓橦宫", "stock", "active", asof),
+        ]
+
+    def fetch_trading_calendar(
+        self,
+        start_date: date,
+        end_date: date,
+        *,
+        exchanges: Sequence[str] = ("SH", "SZ"),
+    ) -> Iterable[TradingSession]:
+        asof = datetime(2026, 12, 20, 8, 0, tzinfo=UTC)
+        return [
+            TradingSession(ex, start_date, True, None, asof)
+            for ex in exchanges
+        ]
 
 
 def _bar(inst_id: str, trade_date: date, close: str, asof: datetime) -> DailyBar:
@@ -210,6 +236,30 @@ def test_incremental_index_sync_persists_versions_and_checkpoint(tmp_path: Path)
         assert res.rows_ingested == 1
         assert get_checkpoint(db, "fqgate", "index_daily_bars", "000300.SH") == "2026-12-17"
         assert db.execute("SELECT COUNT(*) FROM index_daily_bar_versions").fetchone()[0] == 1
+    finally:
+        db.close()
+
+
+def test_sync_provider_instruments_and_trading_calendar(tmp_path: Path) -> None:
+    db = initialize_database(_make_settings(tmp_path))
+    try:
+        provider = _FakeProvider({})
+        inst_res = sync_provider_instruments(db, provider, batch_id_prefix="meta1")
+        assert inst_res.rows_processed == 2
+        assert db.execute("SELECT COUNT(*) FROM instrument_master").fetchone()[0] == 2
+        assert db.execute("SELECT COUNT(*) FROM instrument_master_versions").fetchone()[0] == 2
+
+        cal_res = sync_provider_trading_calendar(
+            db,
+            provider,
+            start_date=date(2026, 12, 21),
+            end_date=date(2026, 12, 21),
+            exchanges=("SH", "SZ"),
+            batch_id_prefix="meta1",
+        )
+        assert cal_res.rows_processed == 2
+        assert db.execute("SELECT COUNT(*) FROM trade_calendar").fetchone()[0] == 2
+        assert db.execute("SELECT COUNT(*) FROM trade_calendar_versions").fetchone()[0] == 2
     finally:
         db.close()
 

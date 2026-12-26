@@ -24,6 +24,7 @@ from typing import Any
 from agu.index_data import IndexBar
 from agu.ingestion import DailyBar
 from agu.providers.base import ProviderTerms
+from agu.reference_data import Instrument, TradingSession
 
 FQGATE_PROVIDER_ID = "fqgate"
 DEFAULT_FQGATE_BASE_URL = "http://127.0.0.1:17281"
@@ -31,15 +32,31 @@ FQGATE_TERMS_URL = "https://github.com/fqgate/FQGate-agent/blob/main/docs/legal/
 FQGATE_ATTRIBUTION = '数据来自“[FQGate-免费本地同花顺数据源](https://github.com/fqgate/FQGate-agent)”'
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-_SUPPORTED_MARKETS = frozenset({"XSHG", "XSHE"})
-_MARKET_TO_EXCHANGE = {"XSHG": "SH", "XSHE": "SZ"}
-_EXCHANGE_TO_MARKET = {"SH": "XSHG", "SZ": "XSHE"}
+_SUPPORTED_MARKETS = frozenset({"XSHG", "XSHE", "XBEI"})
+_SUPPORTED_CALENDAR_EXCHANGES = frozenset({"SH", "SZ"})
+_SUPPORTED_CATALOGS = frozenset({"mainland_stock", "beijing_stock"})
+_MARKET_TO_EXCHANGE = {"XSHG": "SH", "XSHE": "SZ", "XBEI": "BJ"}
+_EXCHANGE_TO_MARKET = {"SH": "XSHG", "SZ": "XSHE", "BJ": "XBEI"}
+_SH_INDEX_TO_FQGATE = {
+    "000001.SH": "1A0001",
+    "000016.SH": "1B0016",
+    "000300.SH": "1B0300",
+    "000688.SH": "1B0688",
+    "000852.SH": "1B0852",
+    "000905.SH": "1B0905",
+}
+_FQGATE_TO_SH_INDEX = {code: agu_id for agu_id, code in _SH_INDEX_TO_FQGATE.items()}
 _AGU_ID_RE = re.compile(r"^(\d{6})\.([A-Z]{2})$")
-_STD_ID_RE = re.compile(r"^(XSHG|XSHE):?(\d{6})$")
+_STD_ID_RE = re.compile(r"^(XSHG|XSHE|XBEI):?(\d{6})$")
+_THS_SH_INDEX_RE = re.compile(r"^(1[AB]\d{4})\.SH$")
+_THS_SH_INDEX_STD_RE = re.compile(r"^XSHG:?(1[AB]\d{4})$")
+_SZ_INDEX_RE = re.compile(r"^(399\d{3})\.SZ$")
+_SZ_INDEX_STD_RE = re.compile(r"^XSHE:?(399\d{3})$")
 _BARE_CODE_RE = re.compile(r"^\d{6}$")
 _SHANGHAI_TZ = timezone(timedelta(hours=8))
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 _MAX_FETCH_INSTRUMENTS = 1_000
+_MAX_CATALOG_PAGES = 50
 _MAX_QUOTE_BATCH = 50
 _QUOTE_FIELDS = (
     "security_name",
@@ -206,6 +223,7 @@ class FqgateSettings:
     timeout_seconds: float = 32.0
     min_interval_ms: int = 50
     max_retries: int = 1
+    quote_batch_size: int = 1
     reviewed_at: date = date(2026, 12, 26)
 
     def __post_init__(self) -> None:
@@ -217,6 +235,10 @@ class FqgateSettings:
             raise ValueError("min_interval_ms must be between 0 and 5000")
         if not 0 <= self.max_retries <= 3:
             raise ValueError("max_retries must be between 0 and 3")
+        if not 1 <= self.quote_batch_size <= _MAX_QUOTE_BATCH:
+            raise ValueError(
+                f"quote_batch_size must be between 1 and {_MAX_QUOTE_BATCH}"
+            )
 
     @classmethod
     def from_env(cls) -> FqgateSettings:
@@ -231,6 +253,9 @@ class FqgateSettings:
             ),
             max_retries=_parse_int_env(
                 "AGU_FQGATE_MAX_RETRIES", 1, minimum=0, maximum=3
+            ),
+            quote_batch_size=_parse_int_env(
+                "AGU_FQGATE_QUOTE_BATCH_SIZE", 1, minimum=1, maximum=_MAX_QUOTE_BATCH
             ),
         )
 
@@ -258,7 +283,8 @@ def to_agu_instrument_id(market: str, code: str) -> str:
     normalized_code = code.strip()
     if normalized_market not in _MARKET_TO_EXCHANGE:
         raise ValueError(
-            f"Unsupported FQGate market {market!r}; FQGate V2 documents XSHG and XSHE only"
+            f"Unsupported FQGate market {market!r}; "
+            "FQGate V2 supports XSHG, XSHE, and XBEI only"
         )
     if not _BARE_CODE_RE.fullmatch(normalized_code):
         raise ValueError(f"Security code must be 6 digits: {code!r}")
@@ -276,7 +302,8 @@ def to_fqgate_security(identifier: str) -> tuple[str, FqgateSecurity]:
         raise ValueError("instrument identifier cannot be empty")
     if _BARE_CODE_RE.fullmatch(normalized):
         raise ValueError(
-            f"Bare 6-digit code {identifier!r} is ambiguous; specify .SH/.SZ or XSHG/XSHE"
+            f"Bare 6-digit code {identifier!r} is ambiguous; "
+            "specify .SH/.SZ/.BJ or XSHG/XSHE/XBEI"
         )
 
     agu_match = _AGU_ID_RE.fullmatch(normalized)
@@ -286,7 +313,7 @@ def to_fqgate_security(identifier: str) -> tuple[str, FqgateSecurity]:
         if market is None:
             raise ValueError(
                 f"Exchange .{exchange} is not supported by FQGate V2 "
-                "(only XSHG/.SH and XSHE/.SZ are documented)"
+                "(only XSHG/.SH, XSHE/.SZ, and XBEI/.BJ are supported)"
             )
         return f"{code}.{exchange}", FqgateSecurity(market=market, code=code)
 
@@ -298,7 +325,43 @@ def to_fqgate_security(identifier: str) -> tuple[str, FqgateSecurity]:
 
     raise ValueError(
         f"Invalid instrument identifier {identifier!r}; "
-        "expected e.g. 600519.SH, 000001.SZ, or XSHG:600519"
+        "expected e.g. 600519.SH, 000001.SZ, 920566.BJ, or XSHG:600519"
+    )
+
+
+def to_fqgate_index_security(identifier: str) -> tuple[str, FqgateSecurity]:
+    """Map an explicit Agu or FQGate index identifier to ``(agu_index_id, FqgateSecurity)``.
+
+    FQGate V2 uses Tonghuashun index codes for Shanghai indices (e.g. ``1A0001`` for
+    ``000001.SH`` and ``1B0300`` for ``000300.SH``). Unmapped index codes fail closed.
+    """
+    normalized = identifier.strip().upper()
+    if not normalized:
+        raise ValueError("index identifier cannot be empty")
+    if _BARE_CODE_RE.fullmatch(normalized):
+        raise ValueError(
+            f"Bare 6-digit index code {identifier!r} is ambiguous; "
+            "specify e.g. 000001.SH, 000300.SH, or 399001.SZ"
+        )
+
+    if normalized in _SH_INDEX_TO_FQGATE:
+        return normalized, FqgateSecurity(market="XSHG", code=_SH_INDEX_TO_FQGATE[normalized])
+
+    ths_sh = _THS_SH_INDEX_RE.fullmatch(normalized) or _THS_SH_INDEX_STD_RE.fullmatch(normalized)
+    if ths_sh is not None:
+        code = ths_sh.group(1)
+        agu_id = _FQGATE_TO_SH_INDEX.get(code, f"{code}.SH")
+        return agu_id, FqgateSecurity(market="XSHG", code=code)
+
+    sz_match = _SZ_INDEX_RE.fullmatch(normalized) or _SZ_INDEX_STD_RE.fullmatch(normalized)
+    if sz_match is not None:
+        code = sz_match.group(1)
+        return f"{code}.SZ", FqgateSecurity(market="XSHE", code=code)
+
+    raise ValueError(
+        f"Unmapped FQGate index identifier {identifier!r}; "
+        "use a verified index ID (000001.SH, 000016.SH, 000300.SH, 000688.SH, "
+        "000852.SH, 000905.SH), XSHG:1Axxxx/1Bxxxx, or 399xxx.SZ"
     )
 
 
@@ -611,6 +674,23 @@ def _normalize_instrument_ids(instrument_ids: Sequence[str]) -> list[tuple[str, 
     return resolved
 
 
+def _normalize_index_ids(index_ids: Sequence[str]) -> list[tuple[str, FqgateSecurity]]:
+    if not index_ids:
+        raise ValueError("index_ids cannot be empty")
+    seen: set[str] = set()
+    resolved: list[tuple[str, FqgateSecurity]] = []
+    for raw in index_ids:
+        agu_id, security = to_fqgate_index_security(raw)
+        if agu_id not in seen:
+            seen.add(agu_id)
+            resolved.append((agu_id, security))
+    if len(resolved) > _MAX_FETCH_INSTRUMENTS:
+        raise ValueError(
+            f"FQGate index fetches are bounded to {_MAX_FETCH_INSTRUMENTS} indices per call"
+        )
+    return resolved
+
+
 class FqgateMarketDataProvider:
     """Loopback FQGate V2 provider implementing Agu's ``MarketDataProvider`` protocol."""
 
@@ -658,22 +738,23 @@ class FqgateMarketDataProvider:
         self,
         query: str,
         *,
-        markets: Sequence[str] = ("XSHG", "XSHE"),
+        markets: Sequence[str] = ("XSHG", "XSHE", "XBEI"),
     ) -> tuple[FqgateInstrumentMatch, ...]:
         self._require_enabled()
         pattern = query.strip()
         if not pattern:
             raise ValueError("search query cannot be empty")
-        normalized_markets = tuple(m.strip().upper() for m in markets)
+        normalized_markets = tuple(dict.fromkeys(m.strip().upper() for m in markets))
         if not normalized_markets or any(m not in _SUPPORTED_MARKETS for m in normalized_markets):
-            raise ValueError("markets must contain only XSHG and/or XSHE")
+            raise ValueError("markets must contain only XSHG, XSHE, and/or XBEI")
 
+        request_markets: tuple[str | None, ...] = (
+            (None,) if set(normalized_markets) == _SUPPORTED_MARKETS else normalized_markets
+        )
         results: dict[str, FqgateInstrumentMatch] = {}
-        for market in normalized_markets:
-            data, _ = self.client.get_json(
-                "/v2/instruments/search",
-                params={"query": pattern, "market": market},
-            )
+        for market in request_markets:
+            params = {"query": pattern} if market is None else {"query": pattern, "market": market}
+            data, _ = self.client.get_json("/v2/instruments/search", params=params)
             items = data.get("items") if isinstance(data, dict) else None
             if not isinstance(items, list):
                 continue
@@ -683,7 +764,7 @@ class FqgateMarketDataProvider:
                 sec = item.get("security")
                 if not isinstance(sec, dict):
                     continue
-                sec_market = str(sec.get("market") or market).strip().upper()
+                sec_market = str(sec.get("market") or market or "").strip().upper()
                 sec_code = str(sec.get("code") or "").strip()
                 if not sec_code or sec_market not in _SUPPORTED_MARKETS:
                     continue
@@ -695,6 +776,136 @@ class FqgateMarketDataProvider:
                     name=str(item.get("name") or sec_code).strip(),
                 )
         return tuple(results.values())
+
+    def fetch_instrument_catalog(
+        self,
+        *,
+        catalogs: Sequence[str] = ("mainland_stock", "beijing_stock"),
+        page_size: int = 2_000,
+    ) -> Iterator[Instrument]:
+        """Yield stock master records from FQGate V2 ``GET /v2/instruments``.
+
+        Listing and delisting dates are not supplied by this endpoint and remain ``None``.
+        """
+        self._require_enabled()
+        normalized_catalogs = tuple(dict.fromkeys(c.strip().lower() for c in catalogs if c.strip()))
+        if not normalized_catalogs or any(
+            c not in _SUPPORTED_CATALOGS for c in normalized_catalogs
+        ):
+            raise ValueError("catalogs must contain only mainland_stock and/or beijing_stock")
+        if not 1 <= page_size <= 10_000:
+            raise ValueError("page_size must be between 1 and 10000")
+
+        seen: set[str] = set()
+        for catalog in normalized_catalogs:
+            offset = 0
+            for _page in range(_MAX_CATALOG_PAGES):
+                data, fetched_at = self.client.get_json(
+                    "/v2/instruments",
+                    params={
+                        "catalog": catalog,
+                        "offset": str(offset),
+                        "limit": str(page_size),
+                    },
+                )
+                items = data.get("items") if isinstance(data, dict) else None
+                if not isinstance(items, list) or not items:
+                    break
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    sec = item.get("security")
+                    if not isinstance(sec, dict):
+                        continue
+                    sec_market = str(sec.get("market") or "").strip().upper()
+                    sec_code = str(sec.get("code") or "").strip()
+                    if sec_market not in _SUPPORTED_MARKETS or not _BARE_CODE_RE.fullmatch(
+                        sec_code
+                    ):
+                        continue
+                    agu_id = to_agu_instrument_id(sec_market, sec_code)
+                    if agu_id in seen:
+                        continue
+                    seen.add(agu_id)
+                    yield Instrument(
+                        instrument_id=agu_id,
+                        symbol=sec_code,
+                        exchange=_MARKET_TO_EXCHANGE[sec_market],
+                        name=str(item.get("name") or sec_code).strip(),
+                        instrument_type="stock",
+                        status="active",
+                        source_asof=fetched_at,
+                        list_date=None,
+                        delist_date=None,
+                    )
+                if len(items) < page_size:
+                    break
+                offset += len(items)
+
+    def fetch_trading_calendar(
+        self,
+        start_date: date,
+        end_date: date,
+        *,
+        exchanges: Sequence[str] = ("SH", "SZ"),
+    ) -> Iterator[TradingSession]:
+        """Yield exchange trading sessions from ``GET /v2/market/calendars/trading-days``.
+
+        FQGate V2 currently supports ``XSHG`` (``SH``) and ``XSHE`` (``SZ``) only.
+        """
+        self._require_enabled()
+        if start_date > end_date:
+            raise ValueError("start_date must not be after end_date")
+        normalized_exchanges = tuple(
+            dict.fromkeys(ex.strip().upper() for ex in exchanges if ex.strip())
+        )
+        if not normalized_exchanges or any(
+            ex not in _SUPPORTED_CALENDAR_EXCHANGES for ex in normalized_exchanges
+        ):
+            raise ValueError(
+                "FQGate V2 trading-day calendar supports SH and SZ exchanges only"
+            )
+
+        lookback_start = start_date - timedelta(days=20)
+        for exchange in normalized_exchanges:
+            data, fetched_at = self.client.get_json(
+                "/v2/market/calendars/trading-days",
+                params={
+                    "market": _EXCHANGE_TO_MARKET[exchange],
+                    "start_date": lookback_start.isoformat(),
+                    "end_date": end_date.isoformat(),
+                },
+            )
+            items = data.get("items") if isinstance(data, dict) else None
+            open_dates_set: set[date] = set()
+            if isinstance(items, list):
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    raw_date = item.get("trading_date")
+                    if isinstance(raw_date, str) and raw_date.strip():
+                        open_dates_set.add(date.fromisoformat(raw_date.strip()))
+
+            open_dates_sorted = sorted(open_dates_set)
+            prev_open: date | None = None
+            open_idx = 0
+            while open_idx < len(open_dates_sorted) and open_dates_sorted[open_idx] < start_date:
+                prev_open = open_dates_sorted[open_idx]
+                open_idx += 1
+
+            current = start_date
+            while current <= end_date:
+                is_open = current in open_dates_set
+                yield TradingSession(
+                    exchange=exchange,
+                    trade_date=current,
+                    is_open=is_open,
+                    previous_trade_date=prev_open,
+                    source_asof=fetched_at,
+                )
+                if is_open:
+                    prev_open = current
+                current += timedelta(days=1)
 
     def _fetch_bar_records(
         self,
@@ -844,7 +1055,7 @@ class FqgateMarketDataProvider:
         self._require_enabled()
         if start_date > end_date:
             raise ValueError("start_date must not be after end_date")
-        resolved = _normalize_instrument_ids(index_ids)
+        resolved = _normalize_index_ids(index_ids)
         requests_before = self.client.requests_made
         rows_returned = 0
         placeholders_skipped = 0
@@ -896,51 +1107,65 @@ class FqgateMarketDataProvider:
         self,
         instrument_ids: Sequence[str],
     ) -> tuple[FqgateRealtimeQuote, ...]:
-        """Fetch mainland quote snapshots in bounded batches of up to 50 securities."""
+        """Fetch mainland quote snapshots grouped by market and bounded by ``quote_batch_size``.
+
+        Free-tier Tonghuashun direct connections accept only one security per request, so
+        ``quote_batch_size`` defaults to ``1``.
+        """
         self._require_enabled()
         resolved = _normalize_instrument_ids(instrument_ids)
+        by_market: dict[str, list[tuple[str, FqgateSecurity]]] = {}
+        for item in resolved:
+            by_market.setdefault(item[1].market, []).append(item)
+
+        batch_size = self.settings.quote_batch_size
         quotes: list[FqgateRealtimeQuote] = []
-        for offset in range(0, len(resolved), _MAX_QUOTE_BATCH):
-            chunk = resolved[offset : offset + _MAX_QUOTE_BATCH]
-            data, fetched_at = self.client.post_json(
-                "/v2/market/quotes/mainland",
-                {
-                    "securities": [security.to_payload() for _, security in chunk],
-                    "fields": list(_QUOTE_FIELDS),
-                },
-                server_timeout_ms=3_000,
-            )
-            items = data.get("items") if isinstance(data, dict) else None
-            if not isinstance(items, list):
-                continue
-            for item in items:
-                if not isinstance(item, dict):
-                    continue
-                sec = item.get("security")
-                if not isinstance(sec, dict):
-                    continue
-                market = str(sec.get("market") or "").strip().upper()
-                code = str(sec.get("code") or "").strip()
-                if market not in _SUPPORTED_MARKETS or not code:
-                    continue
-                raw_name = item.get("security_name")
-                security_name = (
-                    raw_name.strip()
-                    if isinstance(raw_name, str) and raw_name.strip()
-                    else None
+        for market_items in by_market.values():
+            for offset in range(0, len(market_items), batch_size):
+                chunk = market_items[offset : offset + batch_size]
+                data, fetched_at = self.client.post_json(
+                    "/v2/market/quotes/mainland",
+                    {
+                        "securities": [security.to_payload() for _, security in chunk],
+                        "fields": list(_QUOTE_FIELDS),
+                    },
+                    server_timeout_ms=3_000,
                 )
-                quotes.append(
-                    FqgateRealtimeQuote(
-                        instrument_id=to_agu_instrument_id(market, code),
-                        security_name=security_name,
-                        previous_close=_opt_decimal(item.get("previous_close"), "previous_close"),
-                        open=_opt_decimal(item.get("open"), "open"),
-                        high=_opt_decimal(item.get("high"), "high"),
-                        low=_opt_decimal(item.get("low"), "low"),
-                        latest=_opt_decimal(item.get("latest"), "latest"),
-                        volume=_opt_volume(item.get("volume")),
-                        turnover=_opt_decimal(item.get("transaction_amount"), "transaction_amount"),
-                        source_asof=_extract_source_asof(item, fetched_at),
+                items = data.get("items") if isinstance(data, dict) else None
+                if not isinstance(items, list):
+                    continue
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    sec = item.get("security")
+                    if not isinstance(sec, dict):
+                        continue
+                    market = str(sec.get("market") or "").strip().upper()
+                    code = str(sec.get("code") or "").strip()
+                    if market not in _SUPPORTED_MARKETS or not code:
+                        continue
+                    raw_name = item.get("security_name")
+                    security_name = (
+                        raw_name.strip()
+                        if isinstance(raw_name, str) and raw_name.strip()
+                        else None
                     )
-                )
+                    quotes.append(
+                        FqgateRealtimeQuote(
+                            instrument_id=to_agu_instrument_id(market, code),
+                            security_name=security_name,
+                            previous_close=_opt_decimal(
+                                item.get("previous_close"), "previous_close"
+                            ),
+                            open=_opt_decimal(item.get("open"), "open"),
+                            high=_opt_decimal(item.get("high"), "high"),
+                            low=_opt_decimal(item.get("low"), "low"),
+                            latest=_opt_decimal(item.get("latest"), "latest"),
+                            volume=_opt_volume(item.get("volume")),
+                            turnover=_opt_decimal(
+                                item.get("transaction_amount"), "transaction_amount"
+                            ),
+                            source_asof=_extract_source_asof(item, fetched_at),
+                        )
+                    )
         return tuple(quotes)

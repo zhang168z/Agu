@@ -15,6 +15,8 @@ from agu.provider_sync import (
     repair_missing_daily_bars,
     sync_provider_daily_bars,
     sync_provider_index_bars,
+    sync_provider_instruments,
+    sync_provider_trading_calendar,
 )
 from agu.providers.fqgate import (
     FQGATE_ATTRIBUTION,
@@ -43,6 +45,7 @@ def _build_settings(args: argparse.Namespace) -> FqgateSettings:
         timeout_seconds=base.timeout_seconds,
         min_interval_ms=base.min_interval_ms,
         max_retries=base.max_retries,
+        quote_batch_size=base.quote_batch_size,
         reviewed_at=base.reviewed_at,
     )
 
@@ -86,6 +89,18 @@ def main() -> int:
     parser.add_argument("--enable-fqgate", action="store_true")
     parser.add_argument("--quote", default=None, help="Comma-separated IDs for quote smoke test")
     parser.add_argument("--search", default=None, help="Search instruments via FQGate V2")
+    parser.add_argument("--sync-instruments", action="store_true")
+    parser.add_argument(
+        "--catalogs",
+        default="mainland_stock,beijing_stock",
+        help="Comma-separated catalogs for --sync-instruments",
+    )
+    parser.add_argument("--sync-calendar", action="store_true")
+    parser.add_argument(
+        "--exchanges",
+        default="SH,SZ",
+        help="Comma-separated exchanges for --sync-calendar",
+    )
     parser.add_argument("--instruments", default=None, help="Comma-separated stock IDs")
     parser.add_argument("--from-master", action="store_true")
     parser.add_argument("--max-instruments", type=int, default=200)
@@ -155,10 +170,17 @@ def main() -> int:
 
     instrument_ids = _split_csv_arg(args.instruments)
     index_ids = _split_csv_arg(args.indices)
-    if not (instrument_ids or args.from_master or index_ids or args.coverage_report):
+    if not (
+        args.sync_instruments
+        or args.sync_calendar
+        or instrument_ids
+        or args.from_master
+        or index_ids
+        or args.coverage_report
+    ):
         raise SystemExit(
-            "Select an action: --check-health, --search, --instruments, --from-master, "
-            "--indices, or --coverage-report."
+            "Select an action: --check-health, --search, --sync-instruments, "
+            "--sync-calendar, --instruments, --from-master, --indices, or --coverage-report."
         )
 
     end_date = date.fromisoformat(args.end_date) if args.end_date else _default_end_date()
@@ -178,7 +200,13 @@ def main() -> int:
             "Run scripts/Initialize-Storage.ps1 first."
         )
 
-    needs_write = bool(instrument_ids or args.from_master or index_ids)
+    needs_write = bool(
+        args.sync_instruments
+        or args.sync_calendar
+        or instrument_ids
+        or args.from_master
+        or index_ids
+    )
     if needs_write:
         free_bytes, required_free = _check_disk_reserve(settings)
         output["free_bytes_before_sync"] = free_bytes
@@ -187,6 +215,28 @@ def main() -> int:
     prefix = args.batch_id_prefix or datetime.now(UTC).strftime("fqgate-%Y%m%dT%H%M%SZ")
     connection = open_database(settings, read_only=not needs_write)
     try:
+        if args.sync_calendar:
+            exchanges = _split_csv_arg(args.exchanges)
+            cal_res = sync_provider_trading_calendar(
+                connection,
+                provider,
+                start_date=start_date,
+                end_date=end_date,
+                exchanges=exchanges,
+                batch_id_prefix=prefix,
+            )
+            output["trading_calendar_sync"] = asdict(cal_res)
+
+        if args.sync_instruments:
+            catalogs = [c.strip().lower() for c in args.catalogs.split(",") if c.strip()]
+            inst_res = sync_provider_instruments(
+                connection,
+                provider,
+                catalogs=catalogs,
+                batch_id_prefix=prefix,
+            )
+            output["instruments_sync"] = asdict(inst_res)
+
         if args.from_master:
             master_ids = _load_master_stock_ids(connection, args.max_instruments)
             instrument_ids = list(dict.fromkeys([*instrument_ids, *master_ids]))
@@ -211,18 +261,46 @@ def main() -> int:
                 "batch_ids": list(sync_res.batch_ids),
             }
             if args.repair_gaps:
-                repair_res = repair_missing_daily_bars(
-                    connection,
-                    provider,
-                    instrument_ids,
-                    start_date=start_date,
-                    end_date=end_date,
-                    batch_id_prefix=f"{prefix}-repair",
-                )
-                output["gap_repair"] = {
-                    **asdict(repair_res),
-                    "batch_ids": list(repair_res.batch_ids),
+                cal_exchanges = {
+                    str(row[0]).upper()
+                    for row in connection.execute(
+                        "SELECT DISTINCT exchange FROM trade_calendar WHERE is_open = TRUE"
+                    ).fetchall()
                 }
+                repair_ids = [
+                    inst_id
+                    for inst_id in instrument_ids
+                    if "." in inst_id and inst_id.rsplit(".", 1)[1].upper() in cal_exchanges
+                ]
+                skipped_no_calendar = [
+                    inst_id for inst_id in instrument_ids if inst_id not in repair_ids
+                ]
+                if repair_ids:
+                    repair_res = repair_missing_daily_bars(
+                        connection,
+                        provider,
+                        repair_ids,
+                        start_date=start_date,
+                        end_date=end_date,
+                        batch_id_prefix=f"{prefix}-repair",
+                    )
+                    output["gap_repair"] = {
+                        **asdict(repair_res),
+                        "batch_ids": list(repair_res.batch_ids),
+                        "skipped_no_calendar_instruments": skipped_no_calendar,
+                    }
+                else:
+                    output["gap_repair"] = {
+                        "provider_id": FQGATE_PROVIDER_ID,
+                        "requested_instruments": 0,
+                        "detected_ranges": 0,
+                        "attempted_ranges": 0,
+                        "detected_missing_sessions": 0,
+                        "rows_repaired": 0,
+                        "remaining_missing_sessions": 0,
+                        "batch_ids": [],
+                        "skipped_no_calendar_instruments": skipped_no_calendar,
+                    }
 
         if index_ids:
             idx_res = sync_provider_index_bars(
