@@ -17,7 +17,16 @@ Dates use ISO `YYYY-MM-DD`. Boolean calendar values accept true/false or 1/0.
 Every supplied source_asof timestamp must include an explicit timezone offset.
 For point-in-time research, include source_asof in all files; rows without a
 source timestamp cannot be used as historical source-version evidence.
-Instrument classifications require source_asof. Adjustment-factor imports write both the latest-state `adjustment_factors` table and the append-only `adjustment_factor_versions` history when `source_asof` is present. Schema v15 point-in-time reads are provider-scoped and require both provider publication time and local ingestion time to be no later than the requested cutoff. Rows without `source_asof` remain available only as latest-state data and are not historical source-version evidence. Existing databases migrated to v15 can backfill only surviving current rows with a source timestamp; overwritten revisions cannot be reconstructed.
+Instrument classifications require `source_asof`.
+
+Adjustment-factor imports write both the latest-state `adjustment_factors` table
+and the append-only `adjustment_factor_versions` history when `source_asof` is
+present. Schema v15 point-in-time reads are provider-scoped and require both
+provider publication time and local ingestion time to be no later than the
+requested cutoff. Rows without `source_asof` remain available only as
+latest-state data and are not historical source-version evidence. Existing
+databases migrated to v15 can backfill only surviving current rows with a
+source timestamp; overwritten revisions cannot be reconstructed.
 
 CSV columns are initially read as text so naive timestamps cannot be silently
 interpreted as UTC. The reader uses a 512 MB memory limit, two threads, and
