@@ -144,7 +144,7 @@ def test_disk_reserve_is_checked_before_any_storage_path_is_created(
 
 
 
-def test_schema_v2_database_migrates_to_v15(tmp_path: Path) -> None:
+def test_schema_v2_database_migrates_to_v16(tmp_path: Path) -> None:
     database_path = tmp_path / "legacy-v2.duckdb"
     connection = duckdb.connect(str(database_path))
     try:
