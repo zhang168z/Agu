@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 from collections.abc import Iterator
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 
 import duckdb
@@ -105,6 +105,7 @@ def iter_daily_bars_parquet(
 
     reader = duckdb.connect(":memory:")
     try:
+        reader.execute("SET TimeZone = 'UTC'")
         reader.execute("SET memory_limit = '512MB'")
         reader.execute("SET threads = 1")
         description = reader.execute(
@@ -128,7 +129,9 @@ def iter_daily_bars_parquet(
 
         turnover_expr = column("turnover") if "turnover" in available else "NULL"
         source_asof_expr = (
-            column("source_asof") if "source_asof" in available else "NULL"
+            f"CAST({column('source_asof')} AS VARCHAR)"
+            if "source_asof" in available
+            else "NULL"
         )
         query = f"""
             SELECT {column("instrument_id")},

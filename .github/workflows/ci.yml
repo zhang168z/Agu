@@ -15,7 +15,7 @@ on:
       - ".env.example"
       - ".gitignore"
   pull_request:
-    branches: [main, feat/point-in-time-execution-references, fix/historical-universe-status-gates, feat/technical-strategy-lifecycle, feat/walk-forward-validation, feat/technical-trend-exits, feat/dynamic-portfolio-lifecycle, feat/walk-forward-oos-evaluation, feat/portfolio-target-rebalancing, feat/exit-reason-attribution, feat/backtest-exit-attribution, feat/backtest-risk-metrics, feat/backtest-benchmark-attribution, feat/backtest-cost-sensitivity, feat/windows-deployment-tooling, feat/versioned-index-bars, feat/walk-forward-ui, feat/backtest-report-export, feat/streaming-file-ingestion-cli, feat/fundamental-quality-diagnostics, feat/fundamental-quality-dashboard, feat/financial-report-file-import, feat/reference-file-ingestion, feat/sector-price-limit-file-import]
+    branches: [main]
     paths:
       - "src/**"
       - "tests/**"

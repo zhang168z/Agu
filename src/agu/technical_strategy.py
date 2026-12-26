@@ -315,10 +315,13 @@ def generate_technical_order_schedule(
     if initial_cash <= 0:
         raise ValueError("initial_cash must be positive")
 
-    budget = (
+    per_position_budget = (
         initial_cash
         * config.allocation_fraction
         * (Decimal("1") - config.cash_buffer_fraction)
+    )
+    remaining_allocation_budget = (
+        initial_cash * (Decimal("1") - config.cash_buffer_fraction)
     )
     orders: list[BacktestOrder] = []
     decisions: list[TechnicalSignalDecision] = []
@@ -421,6 +424,11 @@ def generate_technical_order_schedule(
                 continue
             candidate_instrument_ids.add(candidate.instrument_id)
             reference_close = Decimal(str(candidate.close))
+            budget = (
+                min(per_position_budget, remaining_allocation_budget)
+                if signal_date == first_signal_date
+                else per_position_budget
+            )
             lots = (budget / reference_close / Decimal(config.lot_size)).to_integral_value(
                 rounding=ROUND_FLOOR
             )
@@ -454,6 +462,7 @@ def generate_technical_order_schedule(
             if signal_date == first_signal_date:
                 orders.append(BacktestOrder(signal_date=signal_date, order=order))
                 decisions.append(decision)
+                remaining_allocation_budget -= reference_close * quantity
             selected_this_screen.add(candidate.instrument_id)
             selected_this_date += 1
 
@@ -486,9 +495,11 @@ def generate_technical_order_schedule(
                 "form a bounded queue for next-session replacement entries."
             ),
             (
-                "Initial position size uses the signal-date close; replacement entries "
-                "are sized from marked portfolio equity and available cash. Next-open "
-                "gaps can still cause conservative execution rejection."
+                "Initial entries are capped by both per-position allocation and the "
+                "shared portfolio allocation budget after reserving the cash buffer; "
+                "replacement entries are sized from marked portfolio equity and "
+                "available cash. Next-open gaps can still cause conservative execution "
+                "rejection."
             ),
             (
                 "Signal screens run at the configured session frequency; intermediate "

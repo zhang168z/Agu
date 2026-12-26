@@ -1044,3 +1044,61 @@ def test_periodic_rebalance_sells_overweight_and_buys_underweight_then_retries()
 def test_strategy_config_validates_rebalance_screen_interval():
     with pytest.raises(ValueError, match="rebalance_every_screens"):
         TechnicalMomentumConfig(rebalance_every_screens=21)
+
+
+def test_signal_schedule_respects_shared_portfolio_allocation_budget(monkeypatch):
+    import agu.technical_strategy as strategy
+
+    sessions = tuple(
+        date(2026, 1, 1) + timedelta(days=index) for index in range(61)
+    )
+    signal_date = sessions[-2]
+    candidates = (
+        _candidate("600000.SH", trade_date=signal_date, score=8),
+        _candidate("600001.SH", trade_date=signal_date, score=7),
+    )
+
+    def fake_screen(connection, trade_date, **kwargs):
+        return TechnicalScreen(
+            trade_date=trade_date,
+            asof=kwargs["asof"].astimezone(UTC),
+            observed_instruments=2,
+            eligible_instruments=2,
+            excluded_instruments=0,
+            lookback_sessions=kwargs["lookback_sessions"],
+            universe_instruments=2,
+            universe_classification_coverage_pct=100.0,
+            universe_data_warnings=(),
+            items=candidates if trade_date == signal_date else (),
+        )
+
+    monkeypatch.setattr(strategy, "calculate_technical_screen", fake_screen)
+    monkeypatch.setattr(
+        strategy, "_next_session_is_known", lambda *args, **kwargs: True
+    )
+    config = TechnicalMomentumConfig(
+        max_positions=2,
+        allocation_fraction=Decimal("0.5"),
+        signal_frequency_sessions=1,
+        lookback_sessions=60,
+        screen_limit=10,
+        exchanges=("SH",),
+    )
+
+    schedule = generate_technical_order_schedule(
+        object(),
+        sessions,
+        initial_cash=Decimal("10000"),
+        config=config,
+    )
+
+    assert len(schedule.orders) == 2
+    reference_notional = sum(
+        (
+            decision.reference_close * decision.quantity
+            for decision in schedule.decisions
+        ),
+        start=Decimal("0"),
+    )
+    assert reference_notional <= Decimal("9500")
+    assert [item.order.quantity for item in schedule.orders] == [400, 400]
