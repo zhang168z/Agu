@@ -22,7 +22,8 @@ Exit criteria: a clean checkout can install dependencies, start the API, and pas
 - [x] Add provider-scoped durable checkpoints and point-in-time source snapshot protection for instrument/adjustment data.
 - [x] Add deterministic daily-bar quality report and compressed Parquet date-range archive/query helpers.
 - [x] Add synthetic fixtures for reference imports, checkpoint isolation, quality checks, and Parquet round-trip.
-- [x] Define a versioned provider-specific adjustment-convention registry and evidence gate; persist append-only DuckDB revisions with dual ingestion/review as-of cutoffs and fail-closed ambiguity handling.\n- [ ] Add provider-specific adapters only after terms, attribution, and allowed-use review.
+- [x] Define a versioned provider-specific adjustment-convention registry and evidence gate; persist append-only DuckDB revisions with dual ingestion/review as-of cutoffs and fail-closed ambiguity handling.
+- [ ] Add provider-specific adapters only after terms, attribution, and allowed-use review.
 - [ ] Validate the complete bootstrap/import/archive workflow on the target Windows 10 machine.
 
 Gate 1 automated exit criteria are met on CI; provider licensing review and target-machine verification remain open.
@@ -72,7 +73,8 @@ Breadth uses only bars with a non-null source timestamp available at the request
 - [x] Add point-in-time candidate replacement and periodic equal-weight portfolio target rebalancing, preserving T+1 and cash constraints.
 - [x] Add leakage-safe fixed-parameter walk-forward out-of-sample execution and stitched OOS return/drawdown.
 - [x] Add strategy-vs-execution reason reporting, realized exit attribution, and annualized return/volatility, Sharpe, and Calmar metrics with stale-NAV suppression.
-- [ ] Add convention-gated adjusted OHLCV with provider-specific fixtures and lineage metadata.\n- [ ] Add corporate-action-aware positions/returns and partial/queue-aware fills.
+- [ ] Add convention-gated adjusted OHLCV with provider-specific fixtures and lineage metadata.
+- [ ] Add corporate-action-aware positions/returns and partial/queue-aware fills.
 - [x] Append-only strategy versions, validation evidence, and explicit manual promotion/rejection gate.
 
 
