@@ -5,7 +5,7 @@ This is the supported local installation path for the Windows 10 x64 target. The
 ## Prerequisites
 
 - Windows PowerShell 5.1 or PowerShell 7.
-- Python 3.13 x64 available through the Windows `py` launcher.
+- Python 3.13 x64 available through either the Windows `py` launcher or `uv` (an existing 64-bit Python 3.12+ `.venv` is also reused directly).
 - Node.js 22 LTS or newer, including npm.
 - At least 5 GB free on the code/repository volume.
 - At least 10 GB free on the selected non-system data volume. Additional room is required for historical data and backups.

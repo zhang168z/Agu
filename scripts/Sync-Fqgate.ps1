@@ -3,6 +3,10 @@ param(
     [string]$BaseUrl,
     [string]$Quote,
     [string]$Search,
+    [switch]$SyncInstruments,
+    [string]$Catalogs,
+    [switch]$SyncCalendar,
+    [string]$Exchanges,
     [string]$Instruments,
     [switch]$FromMaster,
     [ValidateRange(1, 1000)]
@@ -24,8 +28,10 @@ if (-not (Test-Path $PythonPath)) {
     throw "Project virtual environment is missing. Run scripts/Install-Local.ps1."
 }
 
-$NeedsDatabase = [bool]($Instruments -or $FromMaster -or $Indices -or $CoverageReport)
-$NeedsWrite = [bool]($Instruments -or $FromMaster -or $Indices)
+$NeedsWrite = [bool](
+    $SyncInstruments -or $SyncCalendar -or $Instruments -or $FromMaster -or $Indices
+)
+$NeedsDatabase = [bool]($NeedsWrite -or $CoverageReport)
 
 if ($NeedsDatabase) {
     . (Join-Path $PSScriptRoot "Local-Config.ps1")
@@ -46,6 +52,10 @@ if ($CheckHealth) { $ArgsList += "--check-health" }
 if ($BaseUrl) { $ArgsList += @("--base-url", $BaseUrl) }
 if ($Quote) { $ArgsList += @("--quote", $Quote) }
 if ($Search) { $ArgsList += @("--search", $Search) }
+if ($SyncInstruments) { $ArgsList += "--sync-instruments" }
+if ($Catalogs) { $ArgsList += @("--catalogs", $Catalogs) }
+if ($SyncCalendar) { $ArgsList += "--sync-calendar" }
+if ($Exchanges) { $ArgsList += @("--exchanges", $Exchanges) }
 if ($Instruments) { $ArgsList += @("--instruments", $Instruments) }
 if ($FromMaster) { $ArgsList += "--from-master" }
 if ($MaxInstruments) { $ArgsList += @("--max-instruments", [string]$MaxInstruments) }

@@ -27,13 +27,33 @@ if ($DataDrive.Free -lt ($MinimumFreeGB * 1GB)) {
     throw "Drive ${DataDriveName}: needs at least $MinimumFreeGB GB free before installation."
 }
 
-$PythonLauncher = Get-Command py -ErrorAction SilentlyContinue
-if (-not $PythonLauncher) {
-    throw "Python 3.13 and the Windows py launcher are required. Install Python 3.13 x64 first."
+$VenvPython = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path $VenvPython)) {
+    $PythonLauncher = Get-Command py -ErrorAction SilentlyContinue
+    $UvCommand = Get-Command uv -ErrorAction SilentlyContinue
+    if ($PythonLauncher) {
+        & py -3.13 --version
+        if ($LASTEXITCODE -ne 0) {
+            throw "Python 3.13 was not found by the py launcher."
+        }
+        & py -3.13 -m venv (Join-Path $RepoRoot ".venv")
+        if ($LASTEXITCODE -ne 0) {
+            throw "Python virtual environment creation failed."
+        }
+    }
+    elseif ($UvCommand) {
+        & uv venv --python 3.13 (Join-Path $RepoRoot ".venv")
+        if ($LASTEXITCODE -ne 0) {
+            throw "uv Python 3.13 virtual environment creation failed."
+        }
+    }
+    else {
+        throw "Python 3.13 (py launcher) or uv is required to create .venv."
+    }
 }
-& py -3.13 --version
+& $VenvPython -c "import struct, sys; raise SystemExit(0 if sys.version_info >= (3, 12) and struct.calcsize('P') == 8 else 1)"
 if ($LASTEXITCODE -ne 0) {
-    throw "Python 3.13 was not found by the py launcher."
+    throw "The existing .venv must use 64-bit Python 3.12 or newer. Recreate it with Python 3.13 x64."
 }
 
 $NodeCommand = Get-Command node -ErrorAction SilentlyContinue
@@ -44,18 +64,6 @@ if (-not $NodeCommand -or -not $NpmCommand) {
 $NodeVersion = & node -p "process.versions.node"
 if ([int]($NodeVersion.Split(".")[0]) -lt 22) {
     throw "Node.js 22 or newer is required; detected major version $NodeVersion."
-}
-
-$VenvPython = Join-Path $RepoRoot ".venv\Scripts\python.exe"
-if (-not (Test-Path $VenvPython)) {
-    & py -3.13 -m venv (Join-Path $RepoRoot ".venv")
-    if ($LASTEXITCODE -ne 0) {
-        throw "Python virtual environment creation failed."
-    }
-}
-& $VenvPython -c "import struct, sys; raise SystemExit(0 if sys.version_info >= (3, 12) and struct.calcsize('P') == 8 else 1)"
-if ($LASTEXITCODE -ne 0) {
-    throw "The existing .venv must use 64-bit Python 3.12 or newer. Recreate it with Python 3.13 x64."
 }
 
 $EnvFile = Join-Path $RepoRoot ".env"
@@ -95,10 +103,24 @@ New-Item -ItemType Directory -Force -Path $ResolvedDataDirectory | Out-Null
 
 Push-Location $RepoRoot
 try {
-    & $VenvPython -m pip install --no-cache-dir --upgrade pip
-    if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed." }
-    & $VenvPython -m pip install --no-cache-dir -e $RepoRoot
-    if ($LASTEXITCODE -ne 0) { throw "Agu Python dependency installation failed." }
+    & $VenvPython -c "import pip" 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        & $VenvPython -m pip install --no-cache-dir --upgrade pip
+        if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed." }
+        & $VenvPython -m pip install --no-cache-dir -e $RepoRoot
+        if ($LASTEXITCODE -ne 0) { throw "Agu Python dependency installation failed." }
+    }
+    else {
+        $UvCommand = Get-Command uv -ErrorAction SilentlyContinue
+        if (-not $UvCommand) {
+            throw "Neither pip (in .venv) nor uv is available to install Agu dependencies."
+        }
+        if (-not $env:UV_CACHE_DIR) {
+            $env:UV_CACHE_DIR = Join-Path $ResolvedDataDirectory ".uv-cache"
+        }
+        & uv pip install --python $VenvPython -e $RepoRoot
+        if ($LASTEXITCODE -ne 0) { throw "uv Python dependency installation failed." }
+    }
     & $VenvPython -c "import agu, duckdb, fastapi, uvicorn"
     if ($LASTEXITCODE -ne 0) { throw "Agu runtime dependency verification failed." }
 

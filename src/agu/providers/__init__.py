@@ -16,6 +16,7 @@ from agu.providers.fqgate import (
     FqgateUnavailableError,
     normalize_fqgate_base_url,
     to_agu_instrument_id,
+    to_fqgate_index_security,
     to_fqgate_security,
 )
 
@@ -36,5 +37,6 @@ __all__ = [
     "ProviderTerms",
     "normalize_fqgate_base_url",
     "to_agu_instrument_id",
+    "to_fqgate_index_security",
     "to_fqgate_security",
 ]

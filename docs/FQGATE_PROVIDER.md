@@ -29,17 +29,24 @@ Probe health and run a quote smoke test (explicit opt-in):
 .\scripts\Sync-Fqgate.ps1 -CheckHealth -EnableFqgate -Quote "600519.SH,000001.SZ"
 ```
 
-After `scripts/Initialize-Storage.ps1` has created `agu.duckdb` (and while Agu API port `8000` is stopped to avoid DuckDB locks), sync a small stock & index sample:
+After `scripts/Initialize-Storage.ps1` has created `agu.duckdb` (and while Agu API port `8000` is stopped to avoid DuckDB locks), bootstrap the trading calendar, stock catalog, benchmark indices, and a small stock sample (including Beijing Stock Exchange `.BJ`):
 
 ```powershell
 .\scripts\Sync-Fqgate.ps1 -EnableFqgate `
-  -Instruments "600519.SH,600000.SH,000001.SZ" `
+  -SyncCalendar -SyncInstruments `
+  -Instruments "600519.SH,600000.SH,000001.SZ,920566.BJ" `
   -Indices "000001.SH,000300.SH,399001.SZ,399006.SZ" `
   -StartDate "2026-11-01" `
   -EndDate "2026-12-26" `
   -RepairGaps `
   -CoverageReport
 ```
+
+### Live-verified FQGate `v2.0.8` protocol notes
+
+- **Quote batch size**: Free-tier Tonghuashun direct connections require 1 security per `POST /v2/market/quotes/mainland` request. `AGU_FQGATE_QUOTE_BATCH_SIZE` defaults to `1` and groups requests by market when increased.
+- **Shanghai index codes**: Mapped explicitly (`000001.SH`→`1A0001`, `000016.SH`→`1B0016`, `000300.SH`→`1B0300`, `000688.SH`→`1B0688`, `000852.SH`→`1B0852`, `000905.SH`→`1B0905`); unmapped index codes fail closed.
+- **Beijing Stock Exchange (`.BJ` / `XBEI`)**: Supported for bars, quotes, search, and instrument catalogs. FQGate V2 trading-day calendars cover `SH` and `SZ` only, so gap repair skips `.BJ` instruments when no `BJ` calendar is present and reports them explicitly.
 
 Subsequent runs reuse `provider_checkpoints` so only sessions after each instrument's maximum ingested `trade_date` are requested. Checkpoints never advance when an ingestion batch fails and rolls back.
 

@@ -16,6 +16,7 @@ from agu.providers import (
     FqgateUnavailableError,
     normalize_fqgate_base_url,
     to_agu_instrument_id,
+    to_fqgate_index_security,
     to_fqgate_security,
 )
 from agu.providers.fqgate import FqgateHttpRequest, FqgateHttpResponse
@@ -69,13 +70,36 @@ def test_security_mapping_distinguishes_sh_and_sz_and_rejects_ambiguous_codes() 
 
     assert to_fqgate_security("XSHG:000300")[0] == "000300.SH"
     assert to_fqgate_security("XSHE000001")[0] == "000001.SZ"
+    bj_id, bj_sec = to_fqgate_security("920566.BJ")
+    assert bj_id == "920566.BJ"
+    assert (bj_sec.market, bj_sec.code) == ("XBEI", "920566")
+    assert to_fqgate_security("XBEI:920566")[0] == "920566.BJ"
     assert to_agu_instrument_id("XSHG", "600000") == "600000.SH"
     assert to_agu_instrument_id("XSHE", "300750") == "300750.SZ"
+    assert to_agu_instrument_id("XBEI", "920566") == "920566.BJ"
 
     with pytest.raises(ValueError, match="ambiguous"):
         to_fqgate_security("000001")
     with pytest.raises(ValueError, match="not supported"):
-        to_fqgate_security("430047.BJ")
+        to_fqgate_security("123456.HK")
+
+
+def test_index_mapping_uses_verified_tonghuashun_codes_and_fails_closed() -> None:
+    assert to_fqgate_index_security("000001.SH")[1].code == "1A0001"
+    assert to_fqgate_index_security("000300.SH")[1].code == "1B0300"
+    assert to_fqgate_index_security("000016.SH")[1].code == "1B0016"
+    assert to_fqgate_index_security("000688.SH")[1].code == "1B0688"
+    assert to_fqgate_index_security("000852.SH")[1].code == "1B0852"
+    assert to_fqgate_index_security("000905.SH")[1].code == "1B0905"
+    assert to_fqgate_index_security("XSHG:1B0300")[0] == "000300.SH"
+    sz_id, sz_sec = to_fqgate_index_security("399001.SZ")
+    assert sz_id == "399001.SZ"
+    assert (sz_sec.market, sz_sec.code) == ("XSHE", "399001")
+
+    with pytest.raises(ValueError, match="ambiguous"):
+        to_fqgate_index_security("000300")
+    with pytest.raises(ValueError, match="Unmapped"):
+        to_fqgate_index_security("000999.SH")
 
 
 def test_provider_is_disabled_by_default_and_fails_closed() -> None:
@@ -221,7 +245,7 @@ def test_fetch_daily_and_index_bars_send_unadjusted_and_preserve_utc_asof() -> N
     assert len(idx_bars) == 1
     assert idx_bars[0].index_id == "000300.SH"
     assert idx_bars[0].source_asof == fetched_at
-    assert captured[1][1]["security"] == {"market": "XSHG", "code": "000300"}
+    assert captured[1][1]["security"] == {"market": "XSHG", "code": "1B0300"}
     assert captured[1][1]["adjustment"] == "none"
 
 
@@ -262,7 +286,7 @@ def test_http_client_retries_transient_errors_and_surfaces_api_errors() -> None:
 def test_search_and_realtime_quotes_parse_standard_envelopes() -> None:
     def transport(req: FqgateHttpRequest) -> FqgateHttpResponse:
         if req.url.startswith("http://127.0.0.1:17281/v2/instruments/search"):
-            if "market=XSHG" in req.url:
+            if "market=" not in req.url or "market=XSHG" in req.url:
                 return _make_response(
                     {
                         "code": 0,
@@ -313,3 +337,137 @@ def test_search_and_realtime_quotes_parse_standard_envelopes() -> None:
     assert quotes[0].instrument_id == "600519.SH"
     assert quotes[0].latest == Decimal("1512.5")
     assert quotes[0].volume == 25000
+
+
+def test_realtime_quotes_default_single_security_and_group_by_market() -> None:
+    sent_batches: list[list[dict[str, str]]] = []
+
+    def transport(req: FqgateHttpRequest) -> FqgateHttpResponse:
+        body = json.loads(req.body.decode("utf-8")) if req.body else {}
+        secs = body["securities"]
+        sent_batches.append(secs)
+        return _make_response(
+            {
+                "code": 0,
+                "message": "ok",
+                "data": {
+                    "items": [
+                        {
+                            "security": sec,
+                            "security_name": sec["code"],
+                            "latest": 10.0,
+                            "volume": 100,
+                        }
+                        for sec in secs
+                    ]
+                },
+            }
+        )
+
+    # Default quote_batch_size=1 splits mixed-market IDs into 3 single-security calls.
+    default_client = FqgateHttpClient(transport=transport, min_interval_ms=0)
+    default_provider = FqgateMarketDataProvider(FqgateSettings(enabled=True), client=default_client)
+    res_single = default_provider.fetch_realtime_quotes(["600519.SH", "000001.SZ", "920566.BJ"])
+    assert len(res_single) == 3
+    assert len(sent_batches) == 3
+    assert all(len(batch) == 1 for batch in sent_batches)
+
+    # Larger quote_batch_size still groups strictly by market.
+    sent_batches.clear()
+    grouped_client = FqgateHttpClient(transport=transport, min_interval_ms=0)
+    grouped_provider = FqgateMarketDataProvider(
+        FqgateSettings(enabled=True, quote_batch_size=2), client=grouped_client
+    )
+    res_grouped = grouped_provider.fetch_realtime_quotes(
+        ["600519.SH", "000001.SZ", "600000.SH", "601318.SH", "920566.BJ"]
+    )
+    assert len(res_grouped) == 5
+    assert sent_batches == [
+        [{"market": "XSHG", "code": "600519"}, {"market": "XSHG", "code": "600000"}],
+        [{"market": "XSHG", "code": "601318"}],
+        [{"market": "XSHE", "code": "000001"}],
+        [{"market": "XBEI", "code": "920566"}],
+    ]
+
+
+def test_fetch_instrument_catalog_and_trading_calendar() -> None:
+    def transport(req: FqgateHttpRequest) -> FqgateHttpResponse:
+        if "catalog=mainland_stock" in req.url:
+            return _make_response(
+                {
+                    "code": 0,
+                    "message": "ok",
+                    "data": {
+                        "items": [
+                            {
+                                "security": {"market": "XSHG", "code": "600519"},
+                                "name": "贵州茅台",
+                                "asset_type": "equity",
+                            },
+                            {
+                                "security": {"market": "XSHE", "code": "000001"},
+                                "name": "平安银行",
+                                "asset_type": "equity",
+                            },
+                        ]
+                    },
+                }
+            )
+        if "catalog=beijing_stock" in req.url:
+            return _make_response(
+                {
+                    "code": 0,
+                    "message": "ok",
+                    "data": {
+                        "items": [
+                            {
+                                "security": {"market": "XBEI", "code": "920566"},
+                                "name": "梓橦宫",
+                                "asset_type": "equity",
+                            }
+                        ]
+                    },
+                }
+            )
+        if "/v2/market/calendars/trading-days" in req.url:
+            return _make_response(
+                {
+                    "code": 0,
+                    "message": "ok",
+                    "data": {
+                        "items": [
+                            {"market": "XSHG", "trading_date": "2026-12-18"},
+                            {"market": "XSHG", "trading_date": "2026-12-21"},
+                            {"market": "XSHG", "trading_date": "2026-12-22"},
+                        ]
+                    },
+                }
+            )
+        raise AssertionError(f"Unexpected URL: {req.url}")
+
+    client = FqgateHttpClient(transport=transport, min_interval_ms=0)
+    provider = FqgateMarketDataProvider(FqgateSettings(enabled=True), client=client)
+
+    instruments = list(provider.fetch_instrument_catalog())
+    assert [i.instrument_id for i in instruments] == ["600519.SH", "000001.SZ", "920566.BJ"]
+    assert instruments[2].exchange == "BJ"
+    assert instruments[0].list_date is None
+
+    sessions = list(
+        provider.fetch_trading_calendar(
+            date(2026, 12, 19), date(2026, 12, 22), exchanges=("SH",)
+        )
+    )
+    assert [(s.trade_date, s.is_open, s.previous_trade_date) for s in sessions] == [
+        (date(2026, 12, 19), False, date(2026, 12, 18)),
+        (date(2026, 12, 20), False, date(2026, 12, 18)),
+        (date(2026, 12, 21), True, date(2026, 12, 18)),
+        (date(2026, 12, 22), True, date(2026, 12, 21)),
+    ]
+
+    with pytest.raises(ValueError, match="SH and SZ"):
+        list(
+            provider.fetch_trading_calendar(
+                date(2026, 12, 19), date(2026, 12, 22), exchanges=("BJ",)
+            )
+        )

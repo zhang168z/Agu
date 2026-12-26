@@ -1,3 +1,7 @@
+param(
+    [string]$ConfirmToken
+)
+
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot "Local-Config.ps1")
@@ -23,7 +27,12 @@ if ([IO.Path]::GetFullPath($Plan.database_path) -ne [IO.Path]::GetFullPath($Conf
 
 Write-Host ""
 Write-Host "This creates the initial DuckDB database. It does not import market data."
-$Confirmation = Read-Host "Type INITIALIZE to create the database at the path shown above"
+if ($ConfirmToken) {
+    $Confirmation = $ConfirmToken
+}
+else {
+    $Confirmation = Read-Host "Type INITIALIZE to create the database at the path shown above"
+}
 if ($Confirmation -cne "INITIALIZE") {
     Write-Host "Initialization cancelled. No database was created."
     exit 0
