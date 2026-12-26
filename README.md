@@ -103,6 +103,6 @@ The installer checks disk reserves, creates the Python environment, installs the
 
 Stop the API before using `scripts/Backup-Local.ps1` or `scripts/Restore-Local.ps1`. Both scripts protect against operating on an open DuckDB file; backups include a SHA-256 sidecar, and restores preserve the pre-restore database.
 
-After storage initialization, normalized provider CSV/Parquet security bars and index bars can be imported with `scripts/Import-Daily-Bars.ps1` and `scripts/Import-Index-Bars.ps1`; see the [daily-bar](docs/DAILY_BAR_IMPORT.md) and [index-bar](docs/INDEX_BAR_IMPORT.md) contracts. Both importers are bounded, transactional, check estimated disk growth, and require timezone-aware source timestamps. No licensed provider is bundled.
+After storage initialization, normalized provider CSV/Parquet security bars and index bars can be imported with `scripts/Import-Daily-Bars.ps1` and `scripts/Import-Index-Bars.ps1`; see the [daily-bar](docs/DAILY_BAR_IMPORT.md) and [index-bar](docs/INDEX_BAR_IMPORT.md) contracts. Both importers are bounded, transactional, check estimated disk growth, and require timezone-aware source timestamps. An opt-in loopback adapter for a locally operated **FQGate (`>= 2.0.0`)** gateway is also available (disabled by default, raw unadjusted `adjustment="none"` only) via `scripts/Sync-Fqgate.ps1`; see [FQGate provider guide](docs/FQGATE_PROVIDER.md). No licensed data or gateway binary is bundled.
 
 The API binds to `127.0.0.1` only. Do not expose the unauthenticated local administration endpoints to a network.

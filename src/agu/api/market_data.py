@@ -26,6 +26,7 @@ from agu.market_review_store import (
     list_market_review_snapshots,
     persist_market_review_snapshot,
 )
+from agu.quality import daily_bar_coverage_report
 from agu.storage import open_database
 from agu.technical_screen import calculate_technical_screen
 
@@ -97,6 +98,30 @@ class DailyBarHistoryResponse(BaseModel):
     ambiguous_keys: int
     history_basis: str
     items: list[DailyBarItem]
+
+
+class AmbiguousBarKeyItem(BaseModel):
+    instrument_id: str
+    trade_date: date
+    source_asof: datetime
+    variant_count: int
+
+
+class DailyBarCoverageResponse(BaseModel):
+    source: str
+    start_date: date
+    end_date: date
+    asof: datetime
+    target_instruments: int
+    covered_instruments: int
+    instrument_coverage_pct: float | None
+    calendar_open_sessions: int
+    expected_instrument_sessions: int | None
+    observed_unambiguous_bars: int
+    missing_instrument_sessions: int | None
+    session_coverage_pct: float | None
+    ambiguous_key_count: int
+    ambiguous_samples: list[AmbiguousBarKeyItem]
 
 
 class FinancialReportItem(BaseModel):
@@ -1586,6 +1611,67 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 advance_decline_ratio=ratio if ratio is None or ratio != float("inf") else None,
                 advance_ratio_pct=result.advance_ratio_pct,
             )
+        finally:
+            connection.close()
+
+    @router.get("/daily-bars/coverage", response_model=DailyBarCoverageResponse)
+    def daily_bars_coverage(
+        source: Annotated[str, Query(min_length=1, max_length=100)],
+        start_date: date,
+        end_date: date,
+        asof: datetime | None = None,
+    ) -> DailyBarCoverageResponse:
+        if asof is not None and asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        if start_date > end_date:
+            raise HTTPException(
+                status_code=422,
+                detail="start_date must not be after end_date",
+            )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            ) from exc
+        try:
+            report = daily_bar_coverage_report(
+                connection,
+                source=source,
+                start_date=start_date,
+                end_date=end_date,
+                asof=asof,
+            )
+            return DailyBarCoverageResponse(
+                source=report.source,
+                start_date=report.start_date,
+                end_date=report.end_date,
+                asof=report.asof,
+                target_instruments=report.target_instruments,
+                covered_instruments=report.covered_instruments,
+                instrument_coverage_pct=report.instrument_coverage_pct,
+                calendar_open_sessions=report.calendar_open_sessions,
+                expected_instrument_sessions=report.expected_instrument_sessions,
+                observed_unambiguous_bars=report.observed_unambiguous_bars,
+                missing_instrument_sessions=report.missing_instrument_sessions,
+                session_coverage_pct=report.session_coverage_pct,
+                ambiguous_key_count=report.ambiguous_key_count,
+                ambiguous_samples=[
+                    AmbiguousBarKeyItem(
+                        instrument_id=item.instrument_id,
+                        trade_date=item.trade_date,
+                        source_asof=item.source_asof,
+                        variant_count=item.variant_count,
+                    )
+                    for item in report.ambiguous_samples
+                ],
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         finally:
             connection.close()
 

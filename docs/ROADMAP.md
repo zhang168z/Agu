@@ -23,7 +23,8 @@ Exit criteria: a clean checkout can install dependencies, start the API, and pas
 - [x] Add deterministic daily-bar quality report and compressed Parquet date-range archive/query helpers.
 - [x] Add synthetic fixtures for reference imports, checkpoint isolation, quality checks, and Parquet round-trip.
 - [x] Define a versioned provider-specific adjustment-convention registry and evidence gate; persist append-only DuckDB revisions with dual ingestion/review as-of cutoffs and fail-closed ambiguity handling.
-- [ ] Add provider-specific adapters only after terms, attribution, and allowed-use review.
+- [x] Add opt-in loopback FQGate V2 adapter (raw unadjusted OHLCV, disabled by default, checkpointed incremental sync, gap repair, and coverage/conflict audit).
+- [ ] Complete live Windows FQGate sync, full-market coverage verification, and terms/convention review for additional providers.
 - [ ] Validate the complete bootstrap/import/archive workflow on the target Windows 10 machine.
 
 Gate 1 automated exit criteria are met on CI; provider licensing review and target-machine verification remain open.

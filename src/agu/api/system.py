@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from agu.config import Settings
+from agu.providers.fqgate import (
+    FQGATE_ATTRIBUTION,
+    FqgateError,
+    FqgateMarketDataProvider,
+    FqgateSettings,
+)
 from agu.storage import (
     SCHEMA_VERSION,
     InsufficientDiskSpaceError,
@@ -29,6 +37,33 @@ class StorageInitializeResponse(BaseModel):
     database_path: str
     schema_version: int
     tables: list[str]
+
+
+class ProviderTermsResponse(BaseModel):
+    provider_id: str
+    display_name: str
+    license_name: str
+    terms_url: str
+    allowed_use: str
+    redistribution: str
+    reviewed_at: date
+    enabled: bool
+
+
+class ProviderHealthProbeResponse(BaseModel):
+    ready: bool
+    status: str
+    checked_at: datetime | None = None
+    error: str | None = None
+
+
+class FqgateProviderStatusResponse(BaseModel):
+    provider_id: str
+    enabled: bool
+    base_url: str
+    terms: ProviderTermsResponse
+    attribution: str
+    health: ProviderHealthProbeResponse | None = None
 
 
 def build_system_router(settings: Settings) -> APIRouter:
@@ -69,5 +104,46 @@ def build_system_router(settings: Settings) -> APIRouter:
             )
         finally:
             connection.close()
+
+    @router.get("/providers/fqgate", response_model=FqgateProviderStatusResponse)
+    def fqgate_provider_status(probe: bool = False) -> FqgateProviderStatusResponse:
+        try:
+            fqgate_settings = FqgateSettings.from_env()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        provider = FqgateMarketDataProvider(fqgate_settings)
+        terms = provider.terms
+        health: ProviderHealthProbeResponse | None = None
+        if probe:
+            try:
+                status = provider.check_health()
+                health = ProviderHealthProbeResponse(
+                    ready=status.ready,
+                    status=status.status,
+                    checked_at=status.checked_at,
+                )
+            except FqgateError as exc:
+                health = ProviderHealthProbeResponse(
+                    ready=False,
+                    status="unavailable",
+                    error=str(exc),
+                )
+        return FqgateProviderStatusResponse(
+            provider_id=terms.provider_id,
+            enabled=terms.enabled,
+            base_url=fqgate_settings.base_url,
+            terms=ProviderTermsResponse(
+                provider_id=terms.provider_id,
+                display_name=terms.display_name,
+                license_name=terms.license_name,
+                terms_url=terms.terms_url,
+                allowed_use=terms.allowed_use,
+                redistribution=terms.redistribution,
+                reviewed_at=terms.reviewed_at,
+                enabled=terms.enabled,
+            ),
+            attribution=FQGATE_ATTRIBUTION,
+            health=health,
+        )
 
     return router
