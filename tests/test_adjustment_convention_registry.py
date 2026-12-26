@@ -52,13 +52,21 @@ def test_registry_is_append_only_idempotent_and_provider_scoped(tmp_path):
         )
         assert len(revisions) == 2
         assert {item.status for item in revisions} == {"unverified", "verified"}
+        future_asof = datetime.now(UTC) + timedelta(minutes=1)
+        assert resolve_adjustment_convention_from_registry(
+            connection,
+            provider_id="provider-a",
+            convention_id="price-factor-v1",
+            trade_date=date(2026, 12, 18),
+            asof=future_asof,
+        ) == verified
         with pytest.raises(LookupError):
             resolve_adjustment_convention_from_registry(
                 connection,
                 provider_id="provider-b",
                 convention_id="price-factor-v1",
                 trade_date=date(2026, 12, 18),
-                asof=datetime(2026, 12, 26, tzinfo=UTC),
+                asof=future_asof,
             )
     finally:
         connection.close()
@@ -67,18 +75,27 @@ def test_registry_is_append_only_idempotent_and_provider_scoped(tmp_path):
 def test_registry_asof_obeys_review_and_ingestion_cutoffs(tmp_path):
     connection = initialize_database(_settings(tmp_path))
     reviewed_at = datetime(2026, 12, 20, tzinfo=UTC)
+    recorded_at = datetime(2026, 12, 21, tzinfo=UTC)
     try:
         convention = _convention(
             status="verified", reviewed_at=reviewed_at, reviewer="reviewer-a"
         )
-        record_adjustment_convention(connection, convention)
+        record_adjustment_convention(connection, convention, recorded_at=recorded_at)
         assert resolve_adjustment_convention_from_registry(
             connection,
             provider_id="provider-a",
             convention_id="price-factor-v1",
             trade_date=date(2026, 12, 18),
-            asof=datetime(2026, 12, 26, tzinfo=UTC),
+            asof=recorded_at,
         ) == convention
+        with pytest.raises(LookupError):
+            resolve_adjustment_convention_from_registry(
+                connection,
+                provider_id="provider-a",
+                convention_id="price-factor-v1",
+                trade_date=date(2026, 12, 18),
+                asof=recorded_at - timedelta(seconds=1),
+            )
         with pytest.raises(LookupError):
             resolve_adjustment_convention_from_registry(
                 connection,
@@ -102,6 +119,7 @@ def test_registry_asof_obeys_review_and_ingestion_cutoffs(tmp_path):
 def test_registry_preserves_conflicting_same_version_revisions_and_fails_closed(tmp_path):
     connection = initialize_database(_settings(tmp_path))
     reviewed_at = datetime(2026, 12, 20, tzinfo=UTC)
+    recorded_at = datetime(2026, 12, 21, tzinfo=UTC)
     try:
         one = _convention(
             status="verified", reviewed_at=reviewed_at, reviewer="reviewer-a"
@@ -112,15 +130,15 @@ def test_registry_preserves_conflicting_same_version_revisions_and_fails_closed(
             reviewer="reviewer-b",
             normalization_method="different reviewed anchor",
         )
-        record_adjustment_convention(connection, one)
-        record_adjustment_convention(connection, two)
+        record_adjustment_convention(connection, one, recorded_at=recorded_at)
+        record_adjustment_convention(connection, two, recorded_at=recorded_at)
         with pytest.raises(LookupError, match="ambiguous"):
             resolve_adjustment_convention_from_registry(
                 connection,
                 provider_id="provider-a",
                 convention_id="price-factor-v1",
                 trade_date=date(2026, 12, 18),
-                asof=datetime(2026, 12, 26, tzinfo=UTC),
+                asof=recorded_at,
             )
     finally:
         connection.close()

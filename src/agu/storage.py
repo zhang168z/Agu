@@ -711,7 +711,10 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                     CHECK (status IN ('unverified', 'verified', 'rejected')),
                     CHECK (effective_to IS NULL OR effective_to >= effective_from),
                     CHECK (length(payload_hash) = 64),
-                    CHECK (status <> 'verified' OR (reviewed_at IS NOT NULL AND reviewer IS NOT NULL))
+                    CHECK (
+                        status <> 'verified'
+                        OR (reviewed_at IS NOT NULL AND reviewer IS NOT NULL)
+                    )
                 )
             """)
             connection.execute(

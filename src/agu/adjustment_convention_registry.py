@@ -53,6 +53,8 @@ def _payload(convention: AdjustmentConvention) -> dict[str, Any]:
 def record_adjustment_convention(
     connection: duckdb.DuckDBPyConnection,
     convention: AdjustmentConvention,
+    *,
+    recorded_at: datetime | None = None,
 ) -> str:
     """Append one immutable convention revision and return its payload hash.
 
@@ -63,38 +65,54 @@ def record_adjustment_convention(
     payload_hash = hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
-    connection.execute(
-        """
-        INSERT INTO adjustment_convention_versions (
-            provider_id, convention_id, version, factor_semantic_type,
-            direction, normalization_method, basis_date, effective_from,
-            effective_to, evidence_url, evidence_reference,
-            validation_fixture_set, status, reviewed_at, reviewer, payload_hash
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT DO NOTHING
-        """,
-        [
-            convention.provider_id,
-            convention.convention_id,
-            convention.version,
-            convention.factor_semantic_type,
-            convention.direction,
-            convention.normalization_method,
-            convention.basis_date,
-            convention.effective_from,
-            convention.effective_to,
-            convention.evidence_url,
-            convention.evidence_reference,
-            convention.validation_fixture_set,
-            convention.status,
-            (
-                None if convention.reviewed_at is None
-                else _utc_naive(convention.reviewed_at)
-            ),
-            convention.reviewer,
-            payload_hash,
-        ],
-    )
+    params = [
+        convention.provider_id,
+        convention.convention_id,
+        convention.version,
+        convention.factor_semantic_type,
+        convention.direction,
+        convention.normalization_method,
+        convention.basis_date,
+        convention.effective_from,
+        convention.effective_to,
+        convention.evidence_url,
+        convention.evidence_reference,
+        convention.validation_fixture_set,
+        convention.status,
+        (
+            None if convention.reviewed_at is None
+            else _utc_naive(convention.reviewed_at)
+        ),
+        convention.reviewer,
+        payload_hash,
+    ]
+    if recorded_at is None:
+        connection.execute(
+            """
+            INSERT INTO adjustment_convention_versions (
+                provider_id, convention_id, version, factor_semantic_type,
+                direction, normalization_method, basis_date, effective_from,
+                effective_to, evidence_url, evidence_reference,
+                validation_fixture_set, status, reviewed_at, reviewer, payload_hash
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT DO NOTHING
+            """,
+            params,
+        )
+    else:
+        connection.execute(
+            """
+            INSERT INTO adjustment_convention_versions (
+                provider_id, convention_id, version, factor_semantic_type,
+                direction, normalization_method, basis_date, effective_from,
+                effective_to, evidence_url, evidence_reference,
+                validation_fixture_set, status, reviewed_at, reviewer,
+                payload_hash, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT DO NOTHING
+            """,
+            [*params, _utc_naive(recorded_at)],
+        )
     return payload_hash
 
 
