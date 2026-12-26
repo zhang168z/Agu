@@ -98,3 +98,23 @@ Verification is provider- and convention-version-specific. Evidence for one prov
 6. Add corporate-action ledger and position/return accounting as a separate backtest capability before claiming dividend-aware or corporate-action-aware performance.
 
 Until steps 1–4 are complete for a named provider, Agu supports factor import and point-in-time history reads only. It does not claim forward-adjusted, backward-adjusted, or corporate-action-aware OHLCV/returns.
+
+
+## Durable registry (schema v16)
+
+The in-memory eligibility contract is now backed by the append-only DuckDB table
+`adjustment_convention_versions`. Each revision records provider/convention IDs,
+version, factor semantics, ratio direction, normalization, basis/effective dates,
+evidence references, fixture-set identifier, review status, reviewer, review
+timestamp, payload hash, and local creation timestamp.
+
+`record_adjustment_convention` inserts a new immutable revision; an exact
+repeat is idempotent, while a changed payload is retained as a separate revision.
+No update/delete API is provided. Same-version conflicting verified revisions
+remain visible and resolution fails closed rather than choosing one.
+
+Registry resolution applies both local-ingestion time (`created_at`) and review
+time (`reviewed_at`) cutoffs before checking provider, convention, status, and
+trade-date effectiveness. This remains a metadata/evidence gate, not a factor
+formula or adjusted-OHLCV implementation. No provider is pre-registered as
+verified.
