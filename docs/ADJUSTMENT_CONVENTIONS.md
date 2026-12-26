@@ -32,6 +32,23 @@ The logical record contains:
 
 A provider's license/terms approval is necessary for ingestion but is not evidence of factor arithmetic. Keep provider terms and adjustment conventions as separate contracts.
 
+## Executable eligibility contract
+
+The current implementation provides an immutable Python contract in
+`agu.adjustment_conventions.AdjustmentConvention` and a fail-closed resolver
+in `resolve_verified_adjustment_convention`. New records default to
+`unverified`; verified records require a timezone-aware review timestamp and
+reviewer. Resolution requires an exact provider/convention match, an effective
+trade date, and a review timestamp visible at the requested as-of cutoff.
+Missing and ambiguous matches raise `LookupError`.
+
+This first implementation is an in-memory eligibility contract, not yet a
+durable database registry or a price-adjustment engine. It deliberately does
+not execute a factor formula. The roadmap registry item remains open until
+versioned persistence, migration/constraints, and the operational review
+workflow are implemented and tested. No provider convention is currently
+registered as verified.
+
 ## Required mathematical definition
 
 A verified convention must state an unambiguous function for converting the source factor observations into a price multiplier between two dates. In conceptual form:
