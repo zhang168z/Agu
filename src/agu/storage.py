@@ -10,7 +10,7 @@ import duckdb
 
 from agu.config import Settings
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 
 class InsufficientDiskSpaceError(RuntimeError):
@@ -685,6 +685,38 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                 ON CONFLICT DO NOTHING
             """)
             connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (15)")
+
+        if current_version < 16:
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS adjustment_convention_versions (
+                    provider_id VARCHAR NOT NULL,
+                    convention_id VARCHAR NOT NULL,
+                    version INTEGER NOT NULL,
+                    factor_semantic_type VARCHAR NOT NULL,
+                    direction VARCHAR NOT NULL,
+                    normalization_method VARCHAR NOT NULL,
+                    basis_date DATE NOT NULL,
+                    effective_from DATE NOT NULL,
+                    effective_to DATE,
+                    evidence_url VARCHAR NOT NULL,
+                    evidence_reference VARCHAR NOT NULL,
+                    validation_fixture_set VARCHAR NOT NULL,
+                    status VARCHAR NOT NULL,
+                    reviewed_at TIMESTAMP,
+                    reviewer VARCHAR,
+                    payload_hash VARCHAR NOT NULL,
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (provider_id, convention_id, version, payload_hash),
+                    CHECK (version >= 1),
+                    CHECK (status IN ('unverified', 'verified', 'rejected')),
+                    CHECK (effective_to IS NULL OR effective_to >= effective_from),
+                    CHECK (length(payload_hash) = 64),
+                    CHECK (status <> 'verified' OR (reviewed_at IS NOT NULL AND reviewer IS NOT NULL))
+                )
+            """)
+            connection.execute(
+                "INSERT INTO agu_schema_migrations (version) VALUES (16)"
+            )
 
         connection.execute("COMMIT")
     except Exception:
