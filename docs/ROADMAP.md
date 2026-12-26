@@ -22,7 +22,7 @@ Exit criteria: a clean checkout can install dependencies, start the API, and pas
 - [x] Add provider-scoped durable checkpoints and point-in-time source snapshot protection for instrument/adjustment data.
 - [x] Add deterministic daily-bar quality report and compressed Parquet date-range archive/query helpers.
 - [x] Add synthetic fixtures for reference imports, checkpoint isolation, quality checks, and Parquet round-trip.
-- [ ] Define a versioned provider-specific adjustment-convention registry and evidence gate; unverified conventions must remain unusable for price arithmetic.\n- [ ] Add provider-specific adapters only after terms, attribution, and allowed-use review.
+- [x] Define a versioned provider-specific adjustment-convention registry and evidence gate; persist append-only DuckDB revisions with dual ingestion/review as-of cutoffs and fail-closed ambiguity handling.\n- [ ] Add provider-specific adapters only after terms, attribution, and allowed-use review.
 - [ ] Validate the complete bootstrap/import/archive workflow on the target Windows 10 machine.
 
 Gate 1 automated exit criteria are met on CI; provider licensing review and target-machine verification remain open.
