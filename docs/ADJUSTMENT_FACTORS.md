@@ -23,6 +23,29 @@ The query is bounded to 1,000 instrument identifiers and an explicit date
 range. It returns only factor history; it does not load price bars or mutate
 the database.
 
+## HTTP API
+
+The read-only endpoint is:
+
+`GET /api/v1/market-data/adjustment-factors/asof`
+
+Required query parameters:
+
+- `source`: exact provider/source identifier used at import time.
+- `asof`: ISO-8601 timestamp with an explicit UTC offset.
+- `instrument_ids`: one or more repeated query parameters, up to 1,000.
+- `start_date` and `end_date`: inclusive ISO calendar dates.
+
+Example:
+
+```text
+/api/v1/market-data/adjustment-factors/asof?source=provider-a&asof=2026-12-25T09%3A00%3A00%2B08%3A00&instrument_ids=600000.SH&instrument_ids=000001.SZ&start_date=2026-12-01&end_date=2026-12-25
+```
+
+A missing v15 history table returns HTTP 409; invalid bounds or a timezone-naive
+cutoff return HTTP 422; ambiguous latest revisions return HTTP 409. The API
+opens the database read-only and does not perform adjustment arithmetic.
+
 ## Deliberate limitations
 
 This read contract does not yet calculate unadjusted, forward-adjusted, or
