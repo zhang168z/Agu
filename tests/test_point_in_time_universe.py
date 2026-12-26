@@ -1,6 +1,8 @@
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import pytest
+
 from agu.config import Settings
 from agu.reference_data import (
     Instrument,
@@ -44,6 +46,10 @@ def test_event_date_universe_excludes_future_ingestion_and_unknown_history(tmp_p
         Instrument(
             "600003.SH", "600003", "SH", "Unknown Listing", "stock", "active",
             datetime(2026, 12, 18, 6, 0, tzinfo=UTC),
+        ),
+        Instrument(
+            "600007.SH", "600007", "SH", "Inactive Without Delist Date",
+            "stock", "inactive", datetime(2026, 12, 18, 6, 0, tzinfo=UTC),
         ),
         Instrument(
             "600004.SH", "600004", "SH", "Conflict A", "stock", "active",
@@ -180,9 +186,10 @@ def test_event_date_universe_excludes_future_ingestion_and_unknown_history(tmp_p
         assert [item.instrument_id for item in result.members] == ["600000.SH"]
         assert result.members[0].name == "Alpha"
         assert result.members[0].board == "MAIN"
-        assert result.master_snapshot_count == 7
+        assert result.master_snapshot_count == 8
         assert result.ambiguous_master_count == 1
         assert result.delisted_count == 1
+        assert result.inactive_status_count == 1
         assert result.not_yet_listed_count == 1
         assert result.unknown_listing_date_count == 1
         assert result.listing_date_conflict_count == 0
@@ -208,3 +215,33 @@ def test_universe_requires_asof_not_after_trade_date(tmp_path):
             raise AssertionError("future asof must be rejected")
     finally:
         connection.close()
+
+
+
+def test_universe_allows_explicit_next_session_preopen_cutoff_and_rejects_late_cutoff():
+    trade_date = date(2026, 12, 18)
+    decision_session = date(2026, 12, 21)
+    allowed_cutoff = datetime(2026, 12, 21, 1, tzinfo=UTC)
+
+    class QueryReached(Exception):
+        pass
+
+    class FakeConnection:
+        def execute(self, *args):
+            raise QueryReached
+
+    with pytest.raises(QueryReached):
+        resolve_point_in_time_universe(
+            FakeConnection(),
+            trade_date=trade_date,
+            asof=allowed_cutoff,
+            decision_session=decision_session,
+        )
+
+    with pytest.raises(ValueError, match="no later than 09:00 Asia/Shanghai"):
+        resolve_point_in_time_universe(
+            object(),
+            trade_date=trade_date,
+            asof=datetime(2026, 12, 21, 2, tzinfo=UTC),
+            decision_session=decision_session,
+        )

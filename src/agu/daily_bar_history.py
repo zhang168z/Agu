@@ -60,8 +60,8 @@ def query_daily_bars_asof(
         raise ValueError("limit must be between 1 and 2000")
 
     cutoff = asof.astimezone(UTC).replace(tzinfo=None)
-    filters = ["source = ?", "source_asof <= ?"]
-    params: list[object] = [source, cutoff]
+    filters = ["source = ?", "source_asof <= ?", "ingested_at <= ?"]
+    params: list[object] = [source, cutoff, cutoff]
     if start_date is not None:
         filters.append("trade_date >= ?")
         params.append(start_date)

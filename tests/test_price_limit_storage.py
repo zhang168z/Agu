@@ -40,6 +40,7 @@ def test_price_limit_rule_versions_are_immutable_and_point_in_time(tmp_path):
         )
         assert persist_price_limit_rules(connection, [old, new]) == 2
         assert persist_price_limit_rules(connection, [old, new]) == 0
+        connection.execute("UPDATE price_limit_rules SET ingested_at = source_asof")
         before = load_price_limit_rules(
             connection,
             exchange="SZ",

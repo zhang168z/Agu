@@ -212,3 +212,172 @@ export async function postJson<T>(path: string, body: unknown): Promise<T> {
   }
   return (await response.json()) as T;
 }
+
+
+export interface BacktestMetrics {
+  order_count: number;
+  filled_order_count: number;
+  unfilled_order_count: number;
+  rejected_order_count: number;
+  fill_rate_pct: string | null;
+  total_fees: string;
+  final_equity: string | null;
+  total_return_pct: string | null;
+  max_drawdown_pct: string | null;
+  annualized_return_pct: string | null;
+  annualized_volatility_pct: string | null;
+  sharpe_ratio: string | null;
+  calmar_ratio: string | null;
+  stale_position_days: number;
+  unpriced_position_days: number;
+}
+
+export interface BacktestBenchmarkComparison {
+  index_id: string;
+  observation_count: number;
+  benchmark_total_return_pct: string | null;
+  benchmark_annualized_return_pct: string | null;
+  excess_return_pct: string | null;
+  beta: string | null;
+  tracking_error_pct: string | null;
+  information_ratio: string | null;
+  available: boolean;
+  unavailable_reason: string | null;
+}
+
+export interface BacktestExitAttribution {
+  signal_reason: string | null;
+  sell_order_count: number;
+  filled_exit_count: number;
+  unfilled_exit_count: number;
+  rejected_exit_count: number;
+  profitable_exit_count: number;
+  losing_exit_count: number;
+  total_realized_pnl: string;
+  total_exit_fees: string;
+  win_rate_pct: string | null;
+  average_realized_pnl: string | null;
+}
+
+export interface BacktestTrade {
+  signal_date: string;
+  execution_date: string;
+  instrument_id: string;
+  side: string;
+  status: string;
+  reason: string;
+  signal_reason: string | null;
+  filled_quantity: number;
+  fill_price: string | null;
+  gross_notional: string;
+  commission: string;
+  stamp_tax: string;
+  transfer_fee: string;
+  total_fees: string;
+  cash_delta: string;
+  realized_pnl: string | null;
+}
+
+export interface TechnicalMomentumBacktestResult {
+  strategy_name: string;
+  data_asof: string;
+  start_date: string;
+  end_date: string;
+  session_count: number;
+  screen_count: number;
+  selected_signal_count: number;
+  candidate_signal_count: number;
+  coverage: Record<string, number>;
+  metrics: BacktestMetrics;
+  benchmark_comparison: BacktestBenchmarkComparison;
+  exit_attribution: BacktestExitAttribution[];
+  trades: BacktestTrade[];
+  equity_curve: Array<{
+    trade_date: string;
+    cash: string;
+    market_value: string | null;
+    equity: string | null;
+    stale_position_count: number;
+    unpriced_position_count: number;
+  }>;
+  warnings: string[];
+  assumptions: string[];
+}
+
+export interface CostSensitivityScenario {
+  name: string;
+  commission_rate: string;
+  minimum_commission: string;
+  stamp_tax_rate: string;
+  transfer_fee_rate: string;
+  slippage_bps: string;
+  metrics: BacktestMetrics;
+  delta_total_return_pct: string | null;
+  delta_total_fees: string;
+}
+
+export interface CostSensitivityResult {
+  data_asof: string;
+  start_date: string;
+  end_date: string;
+  baseline: CostSensitivityScenario;
+  scenarios: CostSensitivityScenario[];
+  assumptions: string[];
+}
+
+
+export interface WalkForwardFold {
+  fold_number: number;
+  train_start: string;
+  train_end: string;
+  test_start: string;
+  test_end: string;
+  session_count: number;
+  screen_count: number;
+  candidate_signal_count: number;
+  metrics: BacktestMetrics;
+  benchmark_comparison: BacktestBenchmarkComparison;
+  exit_attribution: BacktestExitAttribution[];
+}
+
+export interface WalkForwardBacktestResult {
+  data_asof: string;
+  fold_count: number;
+  folds: WalkForwardFold[];
+  stitched_equity_curve: Array<{
+    trade_date: string;
+    fold_number: number;
+    equity_index: string | null;
+  }>;
+  stitched_total_return_pct: string | null;
+  stitched_max_drawdown_pct: string | null;
+  assumptions: string[];
+}
+
+
+export interface FundamentalSnapshotResult {
+  instrument_id: string;
+  source: string;
+  asof: string;
+  report_count: number;
+  ambiguous_keys: number;
+  latest_income_period: string | null;
+  report_age_days: number | null;
+  data_quality: string;
+  quality_profile: string;
+  quality_flags: string[];
+  revenue_ttm: string | null;
+  revenue_yoy_pct: string | null;
+  parent_net_profit_ttm: string | null;
+  parent_net_profit_yoy_pct: string | null;
+  operating_cash_flow_ttm: string | null;
+  cashflow_to_profit_ratio: string | null;
+  total_assets: string | null;
+  total_liabilities: string | null;
+  parent_equity: string | null;
+  debt_to_asset_pct: string | null;
+  roe_pct: string | null;
+  gross_margin_pct: string | null;
+  net_margin_pct: string | null;
+  warnings: string[];
+}

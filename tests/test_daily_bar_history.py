@@ -49,6 +49,15 @@ def test_point_in_time_query_selects_latest_source_version_at_cutoff(tmp_path: P
             source="provider-b",
             batch_id="b-new",
         )
+        connection.execute(
+            "UPDATE daily_bar_versions SET ingested_at = source_asof"
+        )
+        ingest_daily_bars(
+            connection,
+            [_bar("10.80", "2026-12-17T09:00:00+00:00")],
+            source="provider-a",
+            batch_id="late-arrival",
+        )
         early = query_daily_bars_asof(
             connection,
             source="provider-a",
@@ -85,6 +94,9 @@ def test_latest_same_timestamp_conflict_is_excluded_and_counted(tmp_path: Path):
             source="provider-a",
             batch_id="conflicting-feed",
         )
+        connection.execute(
+            "UPDATE daily_bar_versions SET ingested_at = source_asof"
+        )
         result = query_daily_bars_asof(
             connection,
             source="provider-a",
@@ -105,6 +117,9 @@ def test_daily_bar_asof_api_requires_timezone_and_exposes_source_history(tmp_pat
             [_bar("10.50", "2026-12-17T08:00:00+00:00")],
             source="provider-a",
             batch_id="api-feed",
+        )
+        connection.execute(
+            "UPDATE daily_bar_versions SET ingested_at = source_asof"
         )
     finally:
         connection.close()

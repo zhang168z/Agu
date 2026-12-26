@@ -66,6 +66,7 @@ def test_market_limit_ladder_counts_boards_and_first_to_second_promotion(
                 )
             ],
         )
+        connection.execute("UPDATE price_limit_rules SET ingested_at = source_asof")
         bars = []
         fixtures = {
             "000001.SZ": [

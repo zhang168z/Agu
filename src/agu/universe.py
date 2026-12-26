@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time, timedelta, timezone
+
+from agu.instrument_status import classify_instrument_status
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +30,7 @@ class PointInTimeUniverse:
     master_snapshot_count: int
     ambiguous_master_count: int
     delisted_count: int
+    inactive_status_count: int
     not_yet_listed_count: int
     unknown_listing_date_count: int
     listing_date_conflict_count: int
@@ -44,6 +47,7 @@ class PointInTimeUniverse:
             self.master_snapshot_count
             - self.ambiguous_master_count
             - self.delisted_count
+            - self.inactive_status_count
             - self.not_yet_listed_count
             - self.unknown_listing_date_count
             - self.listing_date_conflict_count
@@ -58,18 +62,35 @@ def resolve_point_in_time_universe(
     *,
     trade_date: date,
     asof: datetime,
+    decision_session: date | None = None,
 ) -> PointInTimeUniverse:
     """Resolve listed stocks using only source and ingestion versions known by asof.
 
-    asof must be timezone-aware and on or before the requested trade date.
+    asof must be timezone-aware and no later than the event date, unless an
+    explicit next-session decision date is supplied. In that case, the cutoff
+    must be no later than 09:00 Asia/Shanghai on that decision date; callers
+    must separately verify that the next session was known and open.
     Missing or ambiguous exchange-calendar coverage blocks the entire result.
     Instruments with unknown listing dates or classifications are excluded and
     counted rather than silently treated as eligible.
     """
     if asof.tzinfo is None:
         raise ValueError("asof must be timezone-aware")
-    if asof.date() > trade_date:
-        raise ValueError("asof must be on or before trade_date")
+    if decision_session is None:
+        if asof.date() > trade_date:
+            raise ValueError("asof must be on or before trade_date")
+    else:
+        if decision_session <= trade_date:
+            raise ValueError("decision_session must be after trade_date")
+        preopen_cutoff = datetime.combine(
+            decision_session,
+            time(9, 0),
+            tzinfo=timezone(timedelta(hours=8)),
+        )
+        if asof > preopen_cutoff:
+            raise ValueError(
+                "asof must be no later than 09:00 Asia/Shanghai on decision_session"
+            )
     cutoff = asof.astimezone(UTC).replace(tzinfo=None)
 
     cursor = connection.execute(
@@ -170,6 +191,7 @@ def resolve_point_in_time_universe(
     master_snapshot_count = 0
     ambiguous_master_count = 0
     delisted_count = 0
+    inactive_status_count = 0
     not_yet_listed_count = 0
     unknown_listing_date_count = 0
     listing_date_conflict_count = 0
@@ -201,6 +223,13 @@ def resolve_point_in_time_universe(
 
             if int(master_variants) != 1:
                 ambiguous_master_count += 1
+                continue
+            status_exclusion = classify_instrument_status(status)
+            if status_exclusion == "delisted":
+                delisted_count += 1
+                continue
+            if status_exclusion == "inactive":
+                inactive_status_count += 1
                 continue
             if delist_date is not None and delist_date < trade_date:
                 delisted_count += 1
@@ -280,6 +309,7 @@ def resolve_point_in_time_universe(
         master_snapshot_count=master_snapshot_count,
         ambiguous_master_count=ambiguous_master_count,
         delisted_count=delisted_count,
+        inactive_status_count=inactive_status_count,
         not_yet_listed_count=not_yet_listed_count,
         unknown_listing_date_count=unknown_listing_date_count,
         listing_date_conflict_count=listing_date_conflict_count,

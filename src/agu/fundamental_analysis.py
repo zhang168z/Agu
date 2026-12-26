@@ -18,6 +18,8 @@ class FundamentalSnapshot:
     latest_income_period: date | None
     report_age_days: int | None
     data_quality: str
+    quality_profile: str
+    quality_flags: tuple[str, ...]
     revenue_ttm: Decimal | None
     revenue_yoy_pct: Decimal | None
     parent_net_profit_ttm: Decimal | None
@@ -255,6 +257,38 @@ def build_fundamental_snapshot(
     else:
         data_quality = "ready"
 
+    quality_flags: list[str] = []
+    if profit_ttm is not None and profit_ttm <= 0:
+        quality_flags.append("non_positive_ttm_parent_profit")
+    if parent_equity is not None and parent_equity <= 0:
+        quality_flags.append("non_positive_parent_equity")
+    if debt_to_asset is not None and debt_to_asset > Decimal("70"):
+        quality_flags.append("high_debt_to_asset_ratio")
+    if profit_ttm is not None and profit_ttm > 0 and cashflow_ttm is not None:
+        if cashflow_ttm < 0:
+            quality_flags.append("negative_operating_cash_flow_with_positive_profit")
+        elif cashflow_to_profit is not None and cashflow_to_profit < Decimal("0.5"):
+            quality_flags.append("weak_operating_cash_flow_conversion")
+    if revenue_yoy is not None and revenue_yoy < Decimal("-10"):
+        quality_flags.append("material_revenue_contraction")
+    if profit_yoy is not None and profit_yoy < Decimal("-10"):
+        quality_flags.append("material_profit_contraction")
+    if report_age is not None and report_age > 180:
+        quality_flags.append("stale_financial_reports")
+
+    if data_quality == "missing":
+        quality_profile = "insufficient_data"
+    elif data_quality == "stale":
+        quality_profile = "stale_data"
+    elif data_quality == "partial":
+        quality_profile = "limited_data"
+    elif not quality_flags:
+        quality_profile = "no_rule_flags"
+    elif len(quality_flags) == 1:
+        quality_profile = "watch"
+    else:
+        quality_profile = "multiple_flags"
+
     return FundamentalSnapshot(
         instrument_id=instrument_id,
         source=source,
@@ -263,6 +297,8 @@ def build_fundamental_snapshot(
         latest_income_period=latest_income_period,
         report_age_days=report_age,
         data_quality=data_quality,
+        quality_profile=quality_profile,
+        quality_flags=tuple(quality_flags),
         revenue_ttm=revenue_ttm,
         revenue_yoy_pct=revenue_yoy,
         parent_net_profit_ttm=profit_ttm,

@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 import duckdb
 
@@ -229,6 +230,8 @@ def _calendar_values(row: TradingSession) -> tuple[object, ...]:
 def _adjustment_values(row: AdjustmentFactor) -> tuple[object, ...]:
     if not row.instrument_id.strip():
         raise ValueError("instrument_id cannot be empty")
+    if row.source_asof is not None and row.source_asof.tzinfo is None:
+        raise ValueError("adjustment source_asof must be timezone-aware")
     return (
         row.instrument_id.strip(),
         row.trade_date,
@@ -355,6 +358,23 @@ def import_trading_calendar(connection, rows, *, source, batch_id, batch_size=5_
     )
 
 
+def _adjustment_version_values(values, source):
+    source_asof = values[3]
+    if source_asof is None:
+        return None
+    payload = [values[0], values[1].isoformat(), format(values[2], ".12f")]
+    payload_hash = hashlib.sha256("|".join(payload).encode("utf-8")).hexdigest()
+    return (*values[:3], source, source_asof, payload_hash)
+
+
+_ADJUSTMENT_VERSION_SQL = """
+    INSERT INTO adjustment_factor_versions (
+        instrument_id, trade_date, adj_factor, source, source_asof, payload_hash
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT DO NOTHING
+"""
+
+
 def import_adjustment_factors(connection, rows, *, source, batch_id, batch_size=5_000):
     sql = """
         INSERT INTO adjustment_factors
@@ -369,14 +389,11 @@ def import_adjustment_factors(connection, rows, *, source, batch_id, batch_size=
            excluded.source_asof >= adjustment_factors.source_asof)
     """
     return _import_batch(
-        connection,
-        rows,
-        source=source,
-        batch_id=batch_id,
-        dataset="adjustment_factors",
-        batch_size=batch_size,
-        normalize=_adjustment_values,
-        sql=sql,
+        connection, rows, source=source, batch_id=batch_id,
+        dataset="adjustment_factors", batch_size=batch_size,
+        normalize=_adjustment_values, sql=sql,
+        version_sql=_ADJUSTMENT_VERSION_SQL,
+        version_builder=_adjustment_version_values,
     )
 
 
@@ -434,3 +451,208 @@ def import_instrument_classifications(
         key_builder=lambda values: (values[0], values[5], values[7]),
     )
 
+
+
+def _file_date(value: str | None, field: str) -> date | None:
+    if value is None or not value.strip():
+        return None
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError as exc:
+        raise ValueError(f"{field} must be an ISO date") from exc
+
+
+def _required_file_date(value: str | None, field: str) -> date:
+    parsed = _file_date(value, field)
+    if parsed is None:
+        raise ValueError(f"{field} cannot be empty")
+    return parsed
+
+
+def _file_text(value: str | None, field: str) -> str:
+    if value is None or not value.strip():
+        raise ValueError(f"{field} cannot be empty")
+    return value.strip()
+
+
+def _file_timestamp(value: str | None, field: str) -> datetime | None:
+    if value is None or not value.strip():
+        return None
+    try:
+        return datetime.fromisoformat(value.strip())
+    except ValueError as exc:
+        raise ValueError(f"{field} must be an ISO timestamp") from exc
+
+
+def _file_bool(value: str | None, field: str) -> bool:
+    if value is None:
+        raise ValueError(f"{field} cannot be empty")
+    normalized = value.strip().casefold()
+    if normalized in {"true", "1", "yes", "y"}:
+        return True
+    if normalized in {"false", "0", "no", "n"}:
+        return False
+    raise ValueError(f"{field} must be true/false or 1/0")
+
+
+def import_reference_data_file(
+    connection: duckdb.DuckDBPyConnection,
+    file_path: Path | str,
+    *,
+    dataset: str,
+    source: str,
+    batch_id: str,
+    batch_size: int = 5_000,
+    temp_directory: Path | str | None = None,
+) -> ReferenceImportResult:
+    """Stream one normalized reference-data dataset from CSV or Parquet."""
+    path = Path(file_path).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    if path.suffix.lower() not in {".csv", ".parquet", ".pq"}:
+        raise ValueError("file_path must reference a .csv or .parquet file")
+    if dataset not in {
+        "instrument_master",
+        "trade_calendar",
+        "adjustment_factors",
+        "instrument_classifications",
+    }:
+        raise ValueError("unsupported reference dataset")
+    if not 1 <= batch_size <= 50_000:
+        raise ValueError("batch_size must be between 1 and 50000")
+
+    schemas = {
+        "instrument_master": (
+            ("instrument_id", "symbol", "exchange", "name", "instrument_type", "status"),
+            ("list_date", "delist_date", "source_asof"),
+        ),
+        "trade_calendar": (
+            ("exchange", "trade_date", "is_open"),
+            ("previous_trade_date", "source_asof"),
+        ),
+        "adjustment_factors": (
+            ("instrument_id", "trade_date", "adj_factor"),
+            ("source_asof",),
+        ),
+        "instrument_classifications": (
+            (
+                "instrument_id",
+                "exchange",
+                "board",
+                "security_status",
+                "effective_from",
+                "source_asof",
+            ),
+            ("listing_date", "effective_to"),
+        ),
+    }
+    required, optional = schemas[dataset]
+    reader_config = {"memory_limit": "512MB", "threads": "2"}
+    if temp_directory is not None:
+        reader_temp = Path(temp_directory).expanduser().resolve()
+        reader_temp.mkdir(parents=True, exist_ok=True)
+        reader_config["temp_directory"] = str(reader_temp)
+    reader = duckdb.connect(":memory:", config=reader_config)
+    try:
+        reader.execute("SET TimeZone = 'UTC'")
+        reader_function = (
+            "read_csv_auto(?, header = true, sample_size = 20480, all_varchar = true)"
+            if path.suffix.lower() == ".csv"
+            else "read_parquet(?)"
+        )
+        try:
+            schema_cursor = reader.execute(
+                f"SELECT * FROM {reader_function} LIMIT 0",
+                [str(path)],
+            )
+        except duckdb.Error as exc:
+            raise ValueError("Input file could not be read as CSV or Parquet.") from exc
+        columns = {str(column[0]).casefold() for column in schema_cursor.description}
+        missing = sorted(set(required) - columns)
+        if missing:
+            raise ValueError(
+                "Input file is missing required columns: " + ", ".join(missing)
+            )
+
+        selected = [*required, *optional]
+        expressions = [
+            f"CAST({name} AS VARCHAR)" if name in columns else "NULL::VARCHAR"
+            for name in selected
+        ]
+        query = f"SELECT {', '.join(expressions)} FROM {reader_function}"
+        try:
+            cursor = reader.execute(query, [str(path)])
+        except duckdb.Error as exc:
+            raise ValueError(
+                "Input file could not be streamed with the expected schema."
+            ) from exc
+
+        def iter_rows():
+            while True:
+                batch = cursor.fetchmany(batch_size)
+                if not batch:
+                    break
+                for raw in batch:
+                    values = dict(zip(selected, raw, strict=True))
+                    if dataset == "instrument_master":
+                        yield Instrument(
+                            instrument_id=_file_text(values["instrument_id"], "instrument_id"),
+                            symbol=_file_text(values["symbol"], "symbol"),
+                            exchange=_file_text(values["exchange"], "exchange"),
+                            name=_file_text(values["name"], "name"),
+                            instrument_type=_file_text(
+                                values["instrument_type"], "instrument_type"
+                            ),
+                            status=_file_text(values["status"], "status"),
+                            source_asof=_file_timestamp(values["source_asof"], "source_asof"),
+                            list_date=_file_date(values["list_date"], "list_date"),
+                            delist_date=_file_date(values["delist_date"], "delist_date"),
+                        )
+                    elif dataset == "trade_calendar":
+                        yield TradingSession(
+                            exchange=_file_text(values["exchange"], "exchange"),
+                            trade_date=_required_file_date(values["trade_date"], "trade_date"),
+                            is_open=_file_bool(values["is_open"], "is_open"),
+                            previous_trade_date=_file_date(
+                                values["previous_trade_date"], "previous_trade_date"
+                            ),
+                            source_asof=_file_timestamp(values["source_asof"], "source_asof"),
+                        )
+                    elif dataset == "adjustment_factors":
+                        yield AdjustmentFactor(
+                            instrument_id=_file_text(values["instrument_id"], "instrument_id"),
+                            trade_date=_required_file_date(values["trade_date"], "trade_date"),
+                            adj_factor=values["adj_factor"],
+                            source_asof=_file_timestamp(values["source_asof"], "source_asof"),
+                        )
+                    else:
+                        yield InstrumentClassification(
+                            instrument_id=_file_text(values["instrument_id"], "instrument_id"),
+                            exchange=_file_text(values["exchange"], "exchange"),
+                            board=_file_text(values["board"], "board"),
+                            security_status=_file_text(
+                                values["security_status"], "security_status"
+                            ),
+                            effective_from=_required_file_date(
+                                values["effective_from"], "effective_from"
+                            ),
+                            source_asof=_file_timestamp(values["source_asof"], "source_asof"),
+                            listing_date=_file_date(values["listing_date"], "listing_date"),
+                            effective_to=_file_date(values["effective_to"], "effective_to"),
+                        )
+
+        importers = {
+            "instrument_master": import_instruments,
+            "trade_calendar": import_trading_calendar,
+            "adjustment_factors": import_adjustment_factors,
+            "instrument_classifications": import_instrument_classifications,
+        }
+        return importers[dataset](
+            connection,
+            iter_rows(),
+            source=source,
+            batch_id=batch_id,
+            batch_size=batch_size,
+        )
+    finally:
+        reader.close()

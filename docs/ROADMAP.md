@@ -10,14 +10,19 @@ Exit criteria: a clean checkout can install dependencies, start the API, and pas
 
 ## Gate 1 — Market-data foundation
 - [x] Define versioned instrument master, exchange-calendar, daily-bar, and adjustment-factor contracts.
+- [x] Preserve append-only adjustment-factor revisions with source/ingestion timestamps and deterministic payload hashes.
+- [x] Add provider-scoped point-in-time adjustment-factor history reads with dual source/ingestion cutoffs and fail-closed conflict handling.
 - [x] Add bounded, transactional, idempotent imports for instrument, calendar, adjustment-factor, and daily-bar records.
 - [x] Preserve timestamped daily-bar and instrument-master source revisions in append-only version tables; keep unknown-asof rows out of point-in-time history.
 - [x] Preserve timestamped exchange-calendar revisions in an append-only version table and select sessions by query-time asof.
 - [x] Add source-specific as-of daily-bar reads that exclude conflicting latest source timestamps instead of guessing.
 - [x] Add append-only financial-report versions with announcement/provider-availability cutoffs and conflict-aware as-of reads.
+- [x] Add bounded CSV/Parquet financial-report imports with timezone validation, atomic rollback, and Windows CLI wrappers.
+- [x] Add bounded CSV/Parquet imports for instrument master, exchange calendar, adjustment factors, and effective-dated instrument classifications.
 - [x] Add provider-scoped durable checkpoints and point-in-time source snapshot protection for instrument/adjustment data.
 - [x] Add deterministic daily-bar quality report and compressed Parquet date-range archive/query helpers.
 - [x] Add synthetic fixtures for reference imports, checkpoint isolation, quality checks, and Parquet round-trip.
+- [x] Define a versioned provider-specific adjustment-convention registry and evidence gate; persist append-only DuckDB revisions with dual ingestion/review as-of cutoffs and fail-closed ambiguity handling.
 - [ ] Add provider-specific adapters only after terms, attribution, and allowed-use review.
 - [ ] Validate the complete bootstrap/import/archive workflow on the target Windows 10 machine.
 
@@ -30,7 +35,9 @@ Gate 1 automated exit criteria are met on CI; provider licensing review and targ
 - [x] Add effective-dated sector membership, sector daily bars, and point-in-time 5/20-session sector rotation ranking.
 - [x] Define point-in-time price-limit rule contracts, immutable rule-version storage, daily-OHLC limit states, and session-based limit-up streak calculation.
 - [x] Add immutable point-in-time instrument board/status/listing-date classification imports and market-wide daily limit summary API.
-- [ ] Add licensed exchange rule ingestion and validate historical security classification coverage.
+- [x] Add bounded CSV/Parquet price-limit rule import with immutable source-attributed rule versions.
+- [ ] Validate licensed exchange-rule sources and historical security-classification coverage.
+- [x] Add immutable source-revision history for adjustment factors, sector master, sector membership, and sector daily bars, including legacy surviving-row backfill and dual source/ingestion-time sector rotation reads.
 - [x] Add daily market-wide limit-up/down, one-word board, touch-but-unsealed counts, and explicit known/unknown coverage.
 - [x] Add session-based board-height ladder and first-to-second-board promotion statistics with explicit unknown-streak coverage.
 - [x] Add matched-universe, point-in-time turnover expansion with explicit prior-session and turnover coverage.
@@ -46,27 +53,38 @@ Breadth uses only bars with a non-null source timestamp available at the request
 - [x] Add explainable rule-based ranking, history-completeness gates, and a read-only technical screening API.
 - [x] Add a strict event-date universe resolver using versioned instrument master, effective-dated classifications, and exchange-calendar snapshots with source/ingestion cutoffs.
 - [x] Integrate the event-date resolver into the technical screening API, using versioned bars, master, classification, and calendar data.
-- [ ] Validate complete historical provider coverage and integrate the resolver into execution-aware backtesting before claiming survivorship-free results.
+- [x] Integrate the event-date resolver into execution-aware technical backtesting.
+- [ ] Validate complete historical provider coverage and survivorship-free universe coverage before claiming unbiased results.
 - [x] Add point-in-time TTM revenue/profit/cash-flow and core balance-sheet ratio snapshot.
-- [ ] Add fundamentals quality, valuation multiples, peer normalization, and volume/price pattern filters.
+- [x] Add point-in-time fundamental quality risk flags for negative profit/equity, high leverage, weak cash conversion, material revenue/profit contraction, and stale reports.
+- [ ] Add point-in-time valuation multiples, sector/peer normalization, and volume/price pattern filters.
 - [ ] Candidate dossier with evidence links and freshness.
 - [ ] AI-assisted synthesis behind an optional provider adapter.
 
 ## Gate 4 — Backtesting
-- [ ] Point-in-time universe and historical instrument status.
+- [x] Resolve event-time instrument master/status, effective-dated classification, exchange calendar, price-limit rules, and previous-close references at each session's pre-open cutoff; report missing/ambiguous master-session coverage.
 - [x] Add a conservative opening-price execution primitive with configurable fees/slippage, a T+1 lot ledger, and fail-closed handling of missing bars, suspensions, unknown limits, and limit-locked opens.
 - [x] Add an event-driven runner for explicit next-session order schedules, T+1 ledger execution, cash/position constraints, daily NAV, fees, fill rate, drawdown, and stale marks.
 - [x] Load versioned daily execution bars, prior closes, exchange calendars, classifications, and price-limit rules into the execution model with explicit coverage counters.
 - [x] Expose the explicit-order backtest runner through a local API endpoint returning trades, daily NAV, fees, drawdown, coverage warnings, and modelling assumptions.
-- [ ] Integrate strategy signal generation and point-in-time data retrieval; add corporate actions, partial/queue-aware fills, and out-of-sample/walk-forward evaluation.
-- [ ] Out-of-sample and walk-forward evaluation.
+- [x] Bound each backtest data load to 1,000 instruments and 250 exchange sessions to prevent unbounded local-memory materialization.
+- [x] Integrate a rule-based technical momentum strategy with event-date point-in-time screens, configurable signal frequency, risk gates, cash/lot sizing, and the event-driven execution engine.
+- [x] Add close-confirmed fixed/trailing stop, maximum-holding, and moving-average trend exits with persistent retry attribution.
+- [x] Add point-in-time candidate replacement and periodic equal-weight portfolio target rebalancing, preserving T+1 and cash constraints.
+- [x] Add leakage-safe fixed-parameter walk-forward out-of-sample execution and stitched OOS return/drawdown.
+- [x] Add strategy-vs-execution reason reporting, realized exit attribution, and annualized return/volatility, Sharpe, and Calmar metrics with stale-NAV suppression.
+- [ ] Add convention-gated adjusted OHLCV with provider-specific fixtures and lineage metadata.
+- [ ] Add corporate-action-aware positions/returns and partial/queue-aware fills.
 - [x] Append-only strategy versions, validation evidence, and explicit manual promotion/rejection gate.
+
+
+Historical signal replay requires event-time ingestion snapshots; a backfill imported after the decision cutoff is deliberately excluded. The technical-momentum research strategy now supports close-confirmed risk exits, candidate replacement, and periodic equal-weight rebalancing. Its walk-forward evaluation uses training sessions for indicator warmup only, resets cash for each fold, and reports OOS-only metrics; it does not fit or optimize strategy parameters. Realized OHLCV bars use the dataset cutoff; previous-close versions used for limit checks use each session's 09:00 Asia/Shanghai cutoff. Instrument-master, effective-dated classification, exchange-calendar, price-limit-rule, and previous-close references now use each execution session's 09:00 Asia/Shanghai cutoff. Realized OHLCV outcome bars remain selected at the dataset cutoff. Complete provider coverage and survivorship-free historical-universe validation remain open.
 
 ## Gate 5 — Personal chart library
 - [x] Local chart image upload, metadata, preferred/rejected/neutral feedback, and private local retrieval.
 - [x] Normalized OHLCV signatures and bounded nearest-neighbor retrieval for linked daily chart samples.
-- [x] Descriptive 5/10/20/60-session close-to-close forward-return summaries for retrieved matches, with explicit non-executable and data-lineage caveats.
-- [ ] Sample-size, overlapping-window dependence, selection-bias, and market-regime breakdown reporting.
+- [x] Descriptive 5/10/20/60-session close-to-close forward-return summaries using query-cutoff point-in-time bar/calendar versions; fail closed on calendar gaps and disclose non-executable/data-lineage caveats.
+- [x] Add per-horizon sample counts, greedy non-overlapping-window summaries, and persisted event-date market-regime breakdowns; disclose remaining similarity-selection bias and incomplete regime coverage.
 - [ ] Explicit user consent before any image or personal context leaves the device.
 
 ## Gate 6 — Research agents and scheduled workflows

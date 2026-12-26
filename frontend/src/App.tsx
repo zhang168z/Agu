@@ -17,6 +17,10 @@ import {
   type ChartSample,
   type ChartSampleList,
   type SimilarPatternResult,
+  type TechnicalMomentumBacktestResult,
+  type CostSensitivityResult,
+  type WalkForwardBacktestResult,
+  type FundamentalSnapshotResult,
 } from "./api";
 
 interface DashboardData {
@@ -63,6 +67,55 @@ function formatNumber(value: number | null | undefined, digits = 1): string {
   });
 }
 
+function monthsBefore(dateValue: string, months: number): string {
+  const value = new Date(`${dateValue}T12:00:00`);
+  value.setMonth(value.getMonth() - months);
+  return value.toISOString().slice(0, 10);
+}
+
+function formatPercentText(value: string | null | undefined): string {
+  if (value == null) return "—";
+  const number = Number(value);
+  return Number.isFinite(number) ? `${number.toFixed(2)}%` : "—";
+}
+
+function formatDecimalText(value: string | null | undefined, digits = 3): string {
+  if (value == null) return "—";
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toFixed(digits) : "—";
+}
+
+function downloadCsv(
+  filename: string,
+  headers: string[],
+  rows: Array<Array<string | number | null | undefined>>,
+): void {
+  const encode = (value: string | number | null | undefined) => {
+    let text = value == null ? "" : String(value);
+    const numeric = typeof value === "number" || /^-?\d+(\.\d+)?$/.test(text);
+    if (!numeric && /^\s*[=+\-@]/.test(text)) {
+      text = `'${text}`;
+    }
+    return `"${text.replaceAll('"', '""')}"`;
+  };
+  const csv = [
+    headers.map(encode).join(","),
+    ...rows.map((row) => row.map(encode).join(",")),
+  ].join("\r\n");
+  const blob = new Blob([`\uFEFF${csv}`], {
+    type: "text/csv;charset=utf-8",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function formatMoney(value: string | null | undefined): string {
   if (value == null) return "—";
   const number = Number(value);
@@ -70,6 +123,32 @@ function formatMoney(value: string | null | undefined): string {
   if (Math.abs(number) >= 100_000_000) return `${(number / 100_000_000).toFixed(2)} 亿`;
   if (Math.abs(number) >= 10_000) return `${(number / 10_000).toFixed(2)} 万`;
   return number.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
+}
+
+function fundamentalFlagLabel(flag: string): string {
+  const labels: Record<string, string> = {
+    non_positive_ttm_parent_profit: "TTM 归母净利润非正",
+    non_positive_parent_equity: "归母权益非正",
+    high_debt_to_asset_ratio: "资产负债率高于 70%",
+    negative_operating_cash_flow_with_positive_profit: "盈利但经营现金流为负",
+    weak_operating_cash_flow_conversion: "经营现金流/净利润低于 0.5",
+    material_revenue_contraction: "TTM 营收同比下降超过 10%",
+    material_profit_contraction: "TTM 归母净利润同比下降超过 10%",
+    stale_financial_reports: "财报期距查询时点超过 180 天",
+  };
+  return labels[flag] ?? flag;
+}
+
+function fundamentalProfileLabel(profile: string): string {
+  const labels: Record<string, string> = {
+    insufficient_data: "数据不足",
+    stale_data: "报告过期",
+    limited_data: "数据不完整",
+    no_rule_flags: "未触发规则风险项",
+    watch: "存在关注项",
+    multiple_flags: "多项风险提示",
+  };
+  return labels[profile] ?? profile;
 }
 
 function Metric({
@@ -131,6 +210,27 @@ export default function App() {
   const [sampleMessage, setSampleMessage] = useState("");
   const [patternResults, setPatternResults] = useState<Record<string, SimilarPatternResult>>({});
   const [patternBusyId, setPatternBusyId] = useState<string | null>(null);
+  const [fundamentalInstrumentId, setFundamentalInstrumentId] = useState("");
+  const [fundamentalSource, setFundamentalSource] = useState("");
+  const [fundamentalBusy, setFundamentalBusy] = useState(false);
+  const [fundamentalResult, setFundamentalResult] = useState<FundamentalSnapshotResult | null>(null);
+  const [fundamentalError, setFundamentalError] = useState("");
+  const [backtestStartDate, setBacktestStartDate] = useState(() => monthsBefore(shanghaiToday(), 12));
+  const [backtestEndDate, setBacktestEndDate] = useState(shanghaiToday);
+  const [backtestInitialCash, setBacktestInitialCash] = useState("1000000");
+  const [backtestIndexId, setBacktestIndexId] = useState("000300.SH");
+  const [backtestBusy, setBacktestBusy] = useState(false);
+  const [backtestResult, setBacktestResult] = useState<TechnicalMomentumBacktestResult | null>(null);
+  const [backtestError, setBacktestError] = useState("");
+  const [costSensitivityBusy, setCostSensitivityBusy] = useState(false);
+  const [costSensitivityResult, setCostSensitivityResult] = useState<CostSensitivityResult | null>(null);
+  const [costSensitivityError, setCostSensitivityError] = useState("");
+  const [walkForwardTrainSessions, setWalkForwardTrainSessions] = useState("120");
+  const [walkForwardTestSessions, setWalkForwardTestSessions] = useState("20");
+  const [walkForwardStepSessions, setWalkForwardStepSessions] = useState("20");
+  const [walkForwardBusy, setWalkForwardBusy] = useState(false);
+  const [walkForwardResult, setWalkForwardResult] = useState<WalkForwardBacktestResult | null>(null);
+  const [walkForwardError, setWalkForwardError] = useState("");
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -282,6 +382,145 @@ export default function App() {
     }
   };
 
+  const buildBacktestRequest = () => ({
+    start_date: backtestStartDate,
+    end_date: backtestEndDate,
+    data_asof: `${backtestEndDate}T23:00:00+08:00`,
+    initial_cash: backtestInitialCash,
+    benchmark_index_id: backtestIndexId,
+    max_positions: 10,
+    allocation_fraction: "0.10",
+    cash_buffer_fraction: "0.05",
+    minimum_score: 4,
+    signal_frequency_sessions: 5,
+    lookback_sessions: 120,
+    screen_limit: 200,
+    stop_loss_fraction: "0.08",
+    trailing_stop_fraction: "0.15",
+    max_holding_sessions: 60,
+    trend_exit_sessions: 20,
+    rebalance_every_screens: 4,
+    lot_size: 100,
+    exchanges: ["SH", "SZ", "BJ"],
+    commission_rate: "0.0003",
+    minimum_commission: "5",
+    stamp_tax_rate: "0.0005",
+    transfer_fee_rate: "0.00001",
+    slippage_bps: "10",
+  });
+
+  const runFundamentalAnalysis = async () => {
+    if (!fundamentalInstrumentId.trim() || !fundamentalSource.trim()) {
+      setFundamentalError("请输入证券代码和导入时使用的数据源标识。");
+      setFundamentalResult(null);
+      return;
+    }
+    setFundamentalBusy(true);
+    setFundamentalError("");
+    const query = new URLSearchParams({
+      source: fundamentalSource.trim(),
+      instrument_id: fundamentalInstrumentId.trim(),
+      asof: `${tradeDate}T${asofTime}:00+08:00`,
+    });
+    try {
+      const result = await getJson<FundamentalSnapshotResult>(
+        `/api/v1/market-data/fundamentals/analysis/asof?${query.toString()}`,
+      );
+      setFundamentalResult(result);
+    } catch (error) {
+      setFundamentalResult(null);
+      setFundamentalError(
+        error instanceof Error ? error.message : "基本面分析失败。",
+      );
+    } finally {
+      setFundamentalBusy(false);
+    }
+  };
+
+  const runTechnicalBacktest = async () => {
+    setBacktestBusy(true);
+    setBacktestError("");
+    setCostSensitivityResult(null);
+    setCostSensitivityError("");
+    setWalkForwardResult(null);
+    setWalkForwardError("");
+    try {
+      const result = await postJson<TechnicalMomentumBacktestResult>(
+        "/api/v1/backtests/technical-momentum",
+        buildBacktestRequest(),
+      );
+      setBacktestResult(result);
+    } catch (error) {
+      setBacktestResult(null);
+      setBacktestError(error instanceof Error ? error.message : "回测失败。");
+    } finally {
+      setBacktestBusy(false);
+    }
+  };
+
+  const runWalkForwardBacktest = async () => {
+    setBacktestResult(null);
+    setBacktestError("");
+    setCostSensitivityResult(null);
+    setCostSensitivityError("");
+    setWalkForwardBusy(true);
+    setWalkForwardError("");
+    try {
+      const result = await postJson<WalkForwardBacktestResult>(
+        "/api/v1/backtests/technical-momentum/walk-forward",
+        {
+          ...buildBacktestRequest(),
+          train_sessions: Number(walkForwardTrainSessions),
+          test_sessions: Number(walkForwardTestSessions),
+          step_sessions: Number(walkForwardStepSessions),
+          expanding: true,
+        },
+      );
+      setWalkForwardResult(result);
+    } catch (error) {
+      setWalkForwardResult(null);
+      setWalkForwardError(
+        error instanceof Error ? error.message : "Walk-forward 回测失败。",
+      );
+    } finally {
+      setWalkForwardBusy(false);
+    }
+  };
+
+  const runCostSensitivity = async () => {
+    setBacktestResult(null);
+    setBacktestError("");
+    setWalkForwardResult(null);
+    setWalkForwardError("");
+    setCostSensitivityBusy(true);
+    setCostSensitivityError("");
+    try {
+      const result = await postJson<CostSensitivityResult>(
+        "/api/v1/backtests/technical-momentum/cost-sensitivity",
+        {
+          ...buildBacktestRequest(),
+          scenarios: [
+            { name: "滑点 20bp", slippage_bps: "20" },
+            { name: "佣金翻倍", commission_rate: "0.0006" },
+            {
+              name: "压力成本",
+              commission_rate: "0.0006",
+              slippage_bps: "30",
+            },
+          ],
+        },
+      );
+      setCostSensitivityResult(result);
+    } catch (error) {
+      setCostSensitivityResult(null);
+      setCostSensitivityError(
+        error instanceof Error ? error.message : "成本敏感性分析失败。",
+      );
+    } finally {
+      setCostSensitivityBusy(false);
+    }
+  };
+
   const sectorOption = useMemo<EChartsOption>(() => ({
     tooltip: { trigger: "axis", formatter: "{b}<br/>{a}: {c}%" },
     grid: { left: 58, right: 24, top: 24, bottom: 56 },
@@ -303,6 +542,56 @@ export default function App() {
       itemStyle: { borderRadius: [5, 5, 0, 0] },
     }],
   }), [data.sectors]);
+
+  const backtestEquityOption = useMemo<EChartsOption>(() => ({
+    tooltip: { trigger: "axis" },
+    grid: { left: 64, right: 24, top: 24, bottom: 42 },
+    xAxis: {
+      type: "category",
+      data: backtestResult?.equity_curve.map((point) => point.trade_date) ?? [],
+      axisLabel: { color: "#9aa8b8" },
+      axisLine: { lineStyle: { color: "#344354" } },
+    },
+    yAxis: {
+      type: "value",
+      axisLabel: { color: "#9aa8b8" },
+      splitLine: { lineStyle: { color: "#263544" } },
+    },
+    series: [{
+      type: "line",
+      name: "组合净值",
+      showSymbol: false,
+      connectNulls: false,
+      data: backtestResult?.equity_curve.map(
+        (point) => point.equity == null ? null : Number(point.equity),
+      ) ?? [],
+    }],
+  }), [backtestResult]);
+
+  const walkForwardEquityOption = useMemo<EChartsOption>(() => ({
+    tooltip: { trigger: "axis" },
+    grid: { left: 64, right: 24, top: 24, bottom: 42 },
+    xAxis: {
+      type: "category",
+      data: walkForwardResult?.stitched_equity_curve.map((point) => point.trade_date) ?? [],
+      axisLabel: { color: "#9aa8b8" },
+      axisLine: { lineStyle: { color: "#344354" } },
+    },
+    yAxis: {
+      type: "value",
+      axisLabel: { color: "#9aa8b8" },
+      splitLine: { lineStyle: { color: "#263544" } },
+    },
+    series: [{
+      type: "line",
+      name: "拼接 OOS 净值指数",
+      showSymbol: false,
+      connectNulls: false,
+      data: walkForwardResult?.stitched_equity_curve.map(
+        (point) => point.equity_index == null ? null : Number(point.equity_index),
+      ) ?? [],
+    }],
+  }), [walkForwardResult]);
 
   const rowCounts = data.summary?.row_counts ?? {};
   const regimeLabel = data.regime?.phase ?? "暂无数据";
@@ -442,6 +731,446 @@ export default function App() {
         <div className="subtle-note">
           {data.technical?.universe_basis ?? "技术筛选结果尚未加载。"}
         </div>
+      </Panel>
+
+      <Panel
+        title="基本面质量诊断"
+        hint="财报公告/入库时点约束 · 风险提示，不是估值或买卖评级"
+      >
+        <div className="sample-upload">
+          <label>证券代码
+            <input
+              value={fundamentalInstrumentId}
+              onChange={(event) => setFundamentalInstrumentId(event.target.value)}
+              placeholder="例如 600000.SH"
+            />
+          </label>
+          <label>数据源标识
+            <input
+              value={fundamentalSource}
+              onChange={(event) => setFundamentalSource(event.target.value)}
+              placeholder="必须与导入财报时的 source 一致"
+            />
+          </label>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={fundamentalBusy}
+            onClick={() => void runFundamentalAnalysis()}
+          >
+            {fundamentalBusy ? "分析中…" : "查询时点基本面"}
+          </button>
+        </div>
+        <div className="subtle-note">
+          查询截止：{tradeDate} {asofTime}（北京时间）。请使用导入财报时完全相同的数据源标识。
+        </div>
+        {fundamentalError && <div className="error-strip">{fundamentalError}</div>}
+        {fundamentalResult && (
+          <>
+            <div className="screen-summary">
+              <span>{fundamentalResult.instrument_id}</span>
+              <span>数据质量：{fundamentalResult.data_quality}</span>
+              <span>诊断：{fundamentalProfileLabel(fundamentalResult.quality_profile)}</span>
+              <span>最新利润表期：{fundamentalResult.latest_income_period ?? "—"}</span>
+              <span>报告年龄：{fundamentalResult.report_age_days == null ? "—" : `${fundamentalResult.report_age_days} 天`}</span>
+              <span>报告数：{fundamentalResult.report_count}</span>
+              <span>歧义排除：{fundamentalResult.ambiguous_keys}</span>
+            </div>
+            <div className="metric-grid">
+              <Metric
+                label="TTM 营业收入"
+                value={formatMoney(fundamentalResult.revenue_ttm)}
+                detail={`同比 ${formatPercentText(fundamentalResult.revenue_yoy_pct)}`}
+              />
+              <Metric
+                label="TTM 归母净利润"
+                value={formatMoney(fundamentalResult.parent_net_profit_ttm)}
+                detail={`同比 ${formatPercentText(fundamentalResult.parent_net_profit_yoy_pct)}`}
+                tone={fundamentalResult.parent_net_profit_ttm == null ? "normal" : Number(fundamentalResult.parent_net_profit_ttm) < 0 ? "negative" : "positive"}
+              />
+              <Metric
+                label="TTM 经营现金流"
+                value={formatMoney(fundamentalResult.operating_cash_flow_ttm)}
+                detail={`现金流/净利润 ${formatDecimalText(fundamentalResult.cashflow_to_profit_ratio)}`}
+                tone={fundamentalResult.operating_cash_flow_ttm == null ? "normal" : Number(fundamentalResult.operating_cash_flow_ttm) < 0 ? "negative" : "positive"}
+              />
+              <Metric
+                label="资产负债率"
+                value={formatPercentText(fundamentalResult.debt_to_asset_pct)}
+                detail={`ROE ${formatPercentText(fundamentalResult.roe_pct)}`}
+              />
+              <Metric
+                label="毛利率"
+                value={formatPercentText(fundamentalResult.gross_margin_pct)}
+                detail={`净利率 ${formatPercentText(fundamentalResult.net_margin_pct)}`}
+              />
+            </div>
+            <div className="subtle-note">
+              {fundamentalResult.quality_flags.length > 0
+                ? <>规则风险提示：{fundamentalResult.quality_flags.map(fundamentalFlagLabel).join(" · ")}</>
+                : "当前可用数据未触发已定义的规则风险项；这不代表公司没有风险。"}
+            </div>
+            {fundamentalResult.warnings.length > 0 && (
+              <details className="subtle-note">
+                <summary>查看数据质量警告</summary>
+                <ul>{fundamentalResult.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+              </details>
+            )}
+          </>
+        )}
+      </Panel>
+
+      <Panel
+        title="技术策略回测与基准比较"
+        hint="点时信号 · T+1 执行 · 风险退出 · 不连接券商"
+      >
+        <div className="sample-upload">
+          <label>回测开始日
+            <input
+              type="date"
+              value={backtestStartDate}
+              onChange={(event) => setBacktestStartDate(event.target.value)}
+            />
+          </label>
+          <label>回测结束日
+            <input
+              type="date"
+              value={backtestEndDate}
+              onChange={(event) => setBacktestEndDate(event.target.value)}
+            />
+          </label>
+          <label>初始资金（元）
+            <input
+              inputMode="decimal"
+              value={backtestInitialCash}
+              onChange={(event) => setBacktestInitialCash(event.target.value)}
+            />
+          </label>
+          <label>基准指数代码
+            <input
+              value={backtestIndexId}
+              onChange={(event) => setBacktestIndexId(event.target.value.toUpperCase())}
+              placeholder="000300.SH"
+            />
+          </label>
+          <button
+            type="button"
+            disabled={backtestBusy || costSensitivityBusy || walkForwardBusy}
+            onClick={() => void runTechnicalBacktest()}
+          >
+            {backtestBusy ? "回测执行中…" : "运行技术策略回测"}
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={backtestBusy || costSensitivityBusy || walkForwardBusy}
+            onClick={() => void runCostSensitivity()}
+          >
+            {costSensitivityBusy ? "场景回放中…" : "运行成本敏感性分析"}
+          </button>
+          <label>训练窗口（交易日）
+            <input
+              inputMode="numeric"
+              value={walkForwardTrainSessions}
+              onChange={(event) => setWalkForwardTrainSessions(event.target.value)}
+            />
+          </label>
+          <label>测试窗口（交易日）
+            <input
+              inputMode="numeric"
+              value={walkForwardTestSessions}
+              onChange={(event) => setWalkForwardTestSessions(event.target.value)}
+            />
+          </label>
+          <label>滚动步长（交易日）
+            <input
+              inputMode="numeric"
+              value={walkForwardStepSessions}
+              onChange={(event) => setWalkForwardStepSessions(event.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={backtestBusy || costSensitivityBusy || walkForwardBusy}
+            onClick={() => void runWalkForwardBacktest()}
+          >
+            {walkForwardBusy ? "OOS 窗口执行中…" : "运行 Walk-forward OOS"}
+          </button>
+        </div>
+        <div className="subtle-note">
+          默认参数：120 日指标预热、每 5 个交易日筛选、最多 10 只持仓、8% 固定止损、15% 移动止损、60 日最长持有、每 4 次候选筛选再平衡。回测使用当前配置的历史数据，不代表实盘成交。
+        </div>
+        {backtestError && <div className="error-strip">{backtestError}</div>}
+        {backtestResult && (
+          <>
+            <div className="screen-summary">
+              <span>交易日 {backtestResult.session_count}</span>
+              <span>候选筛选 {backtestResult.screen_count}</span>
+              <span>入选信号 {backtestResult.selected_signal_count}</span>
+              <span>候选队列 {backtestResult.candidate_signal_count}</span>
+              <span>数据截止 {backtestResult.data_asof}</span>
+            </div>
+            <div className="screen-summary">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => downloadCsv(
+                  `agu_equity_${backtestResult.start_date}_${backtestResult.end_date}.csv`,
+                  ["交易日", "现金", "持仓市值", "组合净值", "陈旧持仓数", "未定价持仓数"],
+                  backtestResult.equity_curve.map((point) => [
+                    point.trade_date,
+                    point.cash,
+                    point.market_value,
+                    point.equity,
+                    point.stale_position_count,
+                    point.unpriced_position_count,
+                  ]),
+                )}
+              >
+                导出净值曲线 CSV
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => downloadCsv(
+                  `agu_trades_${backtestResult.start_date}_${backtestResult.end_date}.csv`,
+                  ["信号日", "执行日", "证券代码", "方向", "状态", "执行原因", "信号原因", "成交数量", "成交价格", "成交金额", "佣金", "印花税", "过户费", "总费用", "现金变化", "已实现盈亏"],
+                  backtestResult.trades.map((trade) => [
+                    trade.signal_date,
+                    trade.execution_date,
+                    trade.instrument_id,
+                    trade.side,
+                    trade.status,
+                    trade.reason,
+                    trade.signal_reason,
+                    trade.filled_quantity,
+                    trade.fill_price,
+                    trade.gross_notional,
+                    trade.commission,
+                    trade.stamp_tax,
+                    trade.transfer_fee,
+                    trade.total_fees,
+                    trade.cash_delta,
+                    trade.realized_pnl,
+                  ]),
+                )}
+              >
+                导出成交明细 CSV
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => downloadCsv(
+                  `agu_exit_attribution_${backtestResult.start_date}_${backtestResult.end_date}.csv`,
+                  ["退出信号", "卖出尝试", "成交退出", "未成交", "拒绝", "盈利次数", "亏损次数", "已实现盈亏", "卖出费用", "胜率", "平均盈亏"],
+                  backtestResult.exit_attribution.map((item) => [
+                    item.signal_reason,
+                    item.sell_order_count,
+                    item.filled_exit_count,
+                    item.unfilled_exit_count,
+                    item.rejected_exit_count,
+                    item.profitable_exit_count,
+                    item.losing_exit_count,
+                    item.total_realized_pnl,
+                    item.total_exit_fees,
+                    item.win_rate_pct,
+                    item.average_realized_pnl,
+                  ]),
+                )}
+              >
+                导出退出归因 CSV
+              </button>
+            </div>
+            <ReactECharts option={backtestEquityOption} style={{ height: 280 }} notMerge />
+            <div className="metric-grid">
+              <Metric label="策略总收益" value={formatPercentText(backtestResult.metrics.total_return_pct)} />
+              <Metric label="年化收益" value={formatPercentText(backtestResult.metrics.annualized_return_pct)} />
+              <Metric label="最大回撤" value={formatPercentText(backtestResult.metrics.max_drawdown_pct)} />
+              <Metric label="Sharpe" value={formatDecimalText(backtestResult.metrics.sharpe_ratio)} />
+              <Metric label="成交订单" value={formatNumber(backtestResult.metrics.filled_order_count, 0)} detail={"总订单 " + backtestResult.metrics.order_count} />
+              <Metric label="总交易费用" value={formatMoney(backtestResult.metrics.total_fees)} />
+              <Metric label="最终净值" value={formatMoney(backtestResult.metrics.final_equity)} />
+              <Metric label="成交率" value={formatPercentText(backtestResult.metrics.fill_rate_pct)} />
+            </div>
+            <h3 className="subsection-title">相对基准表现 · {backtestResult.benchmark_comparison.index_id}</h3>
+            {backtestResult.benchmark_comparison.available ? (
+              <div className="metric-grid">
+                <Metric label="基准总收益" value={formatPercentText(backtestResult.benchmark_comparison.benchmark_total_return_pct)} />
+                <Metric label="超额收益" value={formatPercentText(backtestResult.benchmark_comparison.excess_return_pct)} />
+                <Metric label="Beta" value={formatDecimalText(backtestResult.benchmark_comparison.beta)} />
+                <Metric label="跟踪误差" value={formatPercentText(backtestResult.benchmark_comparison.tracking_error_pct)} />
+                <Metric label="信息比率" value={formatDecimalText(backtestResult.benchmark_comparison.information_ratio)} />
+                <Metric label="有效日收益数" value={formatNumber(backtestResult.benchmark_comparison.observation_count, 0)} />
+              </div>
+            ) : (
+              <div className="subtle-note risk-text">
+                基准比较暂不可用：{backtestResult.benchmark_comparison.unavailable_reason ?? "指数历史数据不足。"}
+              </div>
+            )}
+            {backtestResult.exit_attribution.length > 0 && (
+              <>
+                <h3 className="subsection-title">退出原因与已实现盈亏</h3>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr><th>退出原因</th><th>卖出尝试</th><th>成交退出</th><th>未成交</th><th>盈利次数</th><th>胜率</th><th>已实现盈亏</th></tr>
+                    </thead>
+                    <tbody>
+                      {backtestResult.exit_attribution.map((item) => (
+                        <tr key={item.signal_reason ?? "unattributed"}>
+                          <td>{item.signal_reason ?? "未标注"}</td>
+                          <td>{item.sell_order_count}</td>
+                          <td>{item.filled_exit_count}</td>
+                          <td>{item.unfilled_exit_count}</td>
+                          <td>{item.profitable_exit_count}</td>
+                          <td>{formatPercentText(item.win_rate_pct)}</td>
+                          <td>{formatMoney(item.total_realized_pnl)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+            {backtestResult.warnings.length > 0 && (
+              <div className="subtle-note risk-text">
+                数据质量警告：{backtestResult.warnings.join(" · ")}
+              </div>
+            )}
+            <details className="subtle-note">
+              <summary>查看回测假设与限制</summary>
+              <ul>{backtestResult.assumptions.map((item) => <li key={item}>{item}</li>)}</ul>
+            </details>
+          </>
+        )}
+        {costSensitivityError && <div className="error-strip">{costSensitivityError}</div>}
+        {costSensitivityResult && (
+          <>
+            <h3 className="subsection-title">交易成本敏感性 · 相对基础成本配置</h3>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>场景</th><th>佣金率</th><th>滑点（bp）</th><th>总费用</th><th>总收益</th><th>收益变化</th><th>费用变化</th></tr>
+                </thead>
+                <tbody>
+                  {[costSensitivityResult.baseline, ...costSensitivityResult.scenarios].map((item) => (
+                    <tr key={item.name}>
+                      <td>{item.name === "base" ? "基础配置" : item.name}</td>
+                      <td>{formatDecimalText(item.commission_rate, 5)}</td>
+                      <td>{formatDecimalText(item.slippage_bps, 1)}</td>
+                      <td>{formatMoney(item.metrics.total_fees)}</td>
+                      <td>{formatPercentText(item.metrics.total_return_pct)}</td>
+                      <td>{formatPercentText(item.delta_total_return_pct)}</td>
+                      <td>{formatMoney(item.delta_total_fees)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="screen-summary">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => downloadCsv(
+                  `agu_cost_sensitivity_${costSensitivityResult.start_date}_${costSensitivityResult.end_date}.csv`,
+                  ["场景", "佣金率", "最低佣金", "印花税率", "过户费率", "滑点 bp", "总费用", "总收益", "收益变化百分点", "费用变化"],
+                  [costSensitivityResult.baseline, ...costSensitivityResult.scenarios].map((item) => [
+                    item.name,
+                    item.commission_rate,
+                    item.minimum_commission,
+                    item.stamp_tax_rate,
+                    item.transfer_fee_rate,
+                    item.slippage_bps,
+                    item.metrics.total_fees,
+                    item.metrics.total_return_pct,
+                    item.delta_total_return_pct,
+                    item.delta_total_fees,
+                  ]),
+                )}
+              >
+                导出成本场景 CSV
+              </button>
+            </div>
+            <div className="subtle-note">
+              成本场景复用相同点时信号和行情输入，每个场景独立从初始资金回放；收益变化单位为百分点，不是预测结果。
+            </div>
+            <details className="subtle-note">
+              <summary>查看成本敏感性假设</summary>
+              <ul>{costSensitivityResult.assumptions.map((item) => <li key={item}>{item}</li>)}</ul>
+            </details>
+          </>
+        )}
+        {walkForwardError && <div className="error-strip">{walkForwardError}</div>}
+        {walkForwardResult && (
+          <>
+            <h3 className="subsection-title">Walk-forward 样本外验证</h3>
+            <div className="screen-summary">
+              <span>独立 OOS 窗口 {walkForwardResult.fold_count}</span>
+              <span>数据截止 {walkForwardResult.data_asof}</span>
+              <span>训练窗口 {walkForwardTrainSessions} 日</span>
+              <span>测试窗口 {walkForwardTestSessions} 日</span>
+              <span>滚动步长 {walkForwardStepSessions} 日</span>
+            </div>
+            <div className="metric-grid">
+              <Metric label="拼接 OOS 总收益" value={formatPercentText(walkForwardResult.stitched_total_return_pct)} />
+              <Metric label="拼接 OOS 最大回撤" value={formatPercentText(walkForwardResult.stitched_max_drawdown_pct)} />
+              <Metric label="独立测试窗口" value={formatNumber(walkForwardResult.fold_count, 0)} />
+            </div>
+            <ReactECharts option={walkForwardEquityOption} style={{ height: 280 }} notMerge />
+            <div className="screen-summary">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => downloadCsv(
+                  `agu_walk_forward_${backtestStartDate}_${backtestEndDate}.csv`,
+                  ["Fold", "训练开始", "训练结束", "测试开始", "测试结束", "交易日数", "筛选次数", "候选信号", "OOS 收益", "最大回撤", "Sharpe", "基准指数", "基准超额"],
+                  walkForwardResult.folds.map((fold) => [
+                    fold.fold_number,
+                    fold.train_start,
+                    fold.train_end,
+                    fold.test_start,
+                    fold.test_end,
+                    fold.session_count,
+                    fold.screen_count,
+                    fold.candidate_signal_count,
+                    fold.metrics.total_return_pct,
+                    fold.metrics.max_drawdown_pct,
+                    fold.metrics.sharpe_ratio,
+                    fold.benchmark_comparison.index_id,
+                    fold.benchmark_comparison.excess_return_pct,
+                  ]),
+                )}
+              >
+                导出 OOS 窗口 CSV
+              </button>
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Fold</th><th>训练区间</th><th>测试区间</th><th>OOS 收益</th><th>最大回撤</th><th>Sharpe</th><th>基准超额</th></tr>
+                </thead>
+                <tbody>
+                  {walkForwardResult.folds.map((fold) => (
+                    <tr key={fold.fold_number}>
+                      <td>{fold.fold_number}</td>
+                      <td>{fold.train_start} — {fold.train_end}</td>
+                      <td>{fold.test_start} — {fold.test_end}</td>
+                      <td>{formatPercentText(fold.metrics.total_return_pct)}</td>
+                      <td>{formatPercentText(fold.metrics.max_drawdown_pct)}</td>
+                      <td>{formatDecimalText(fold.metrics.sharpe_ratio)}</td>
+                      <td>{formatPercentText(fold.benchmark_comparison.excess_return_pct)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <details className="subtle-note">
+              <summary>查看 Walk-forward 假设与限制</summary>
+              <ul>{walkForwardResult.assumptions.map((item) => <li key={item}>{item}</li>)}</ul>
+            </details>
+          </>
+        )}
       </Panel>
 
       <Panel title="个人 K 线图形样本库" hint="图片与反馈仅保存在本地">

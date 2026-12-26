@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 
 import duckdb
@@ -292,3 +293,111 @@ def ingest_daily_bars(
         except duckdb.ConstraintException:
             pass
         raise
+
+
+def ingest_daily_bars_file(
+    connection: duckdb.DuckDBPyConnection,
+    file_path: Path | str,
+    *,
+    source: str,
+    batch_id: str,
+    batch_size: int = 5_000,
+    temp_directory: Path | str | None = None,
+) -> IngestionResult:
+    """Stream a CSV/Parquet file into the existing transactional daily-bar importer."""
+    path = Path(file_path).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    if path.suffix.lower() not in {".csv", ".parquet", ".pq"}:
+        raise ValueError("file_path must reference a .csv or .parquet file")
+    if batch_size < 1 or batch_size > 50_000:
+        raise ValueError("batch_size must be between 1 and 50000")
+
+    reader_config = {"memory_limit": "512MB", "threads": "2"}
+    if temp_directory is not None:
+        reader_temp = Path(temp_directory).expanduser().resolve()
+        reader_temp.mkdir(parents=True, exist_ok=True)
+        reader_config["temp_directory"] = str(reader_temp)
+    reader = duckdb.connect(":memory:", config=reader_config)
+    try:
+        reader.execute("SET TimeZone = 'UTC'")
+        reader_function = (
+            "read_csv_auto(?, header = true, sample_size = 20480, all_varchar = true)"
+            if path.suffix.lower() == ".csv"
+            else "read_parquet(?)"
+        )
+        try:
+            schema_cursor = reader.execute(
+                f"SELECT * FROM {reader_function} LIMIT 0",
+                [str(path)],
+            )
+        except duckdb.Error as exc:
+            raise ValueError("Input file could not be read as CSV or Parquet.") from exc
+        columns = {str(column[0]).casefold() for column in schema_cursor.description}
+        required = {
+            "instrument_id",
+            "trade_date",
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "source_asof",
+        }
+        missing = sorted(required - columns)
+        if missing:
+            raise ValueError(
+                "Input file is missing required columns: " + ", ".join(missing)
+            )
+        turnover_expression = (
+            "CAST(turnover AS VARCHAR)"
+            if "turnover" in columns
+            else "NULL::VARCHAR"
+        )
+        query = f"""
+            SELECT
+                CAST(instrument_id AS VARCHAR),
+                CAST(trade_date AS VARCHAR),
+                CAST(open AS VARCHAR),
+                CAST(high AS VARCHAR),
+                CAST(low AS VARCHAR),
+                CAST(close AS VARCHAR),
+                CAST(volume AS VARCHAR),
+                {turnover_expression},
+                CAST(source_asof AS VARCHAR)
+            FROM {reader_function}
+        """
+        try:
+            cursor = reader.execute(query, [str(path)])
+        except duckdb.Error as exc:
+            raise ValueError("Input file could not be streamed with the expected schema.") from exc
+
+        def iter_rows():
+            while True:
+                batch = cursor.fetchmany(batch_size)
+                if not batch:
+                    break
+                for row in batch:
+                    if row[8] is None:
+                        raise ValueError("source_asof must be present and timezone-aware")
+                    yield DailyBar(
+                        instrument_id=row[0],
+                        trade_date=row[1],
+                        open=row[2],
+                        high=row[3],
+                        low=row[4],
+                        close=row[5],
+                        volume=row[6],
+                        turnover=row[7],
+                        source_asof=row[8],
+                    )
+
+        return ingest_daily_bars(
+            connection,
+            iter_rows(),
+            source=source,
+            batch_id=batch_id,
+            batch_size=batch_size,
+        )
+    finally:
+        reader.close()

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
+from agu.adjustments import load_adjustment_factor_history
 from agu.config import Settings
 from agu.daily_bar_history import query_daily_bars_asof
 from agu.financial_reports import query_financial_reports_asof
@@ -70,6 +72,24 @@ class DailyBarsResponse(BaseModel):
     limit: int
 
 
+class AdjustmentFactorItem(BaseModel):
+    instrument_id: str
+    trade_date: date
+    adj_factor: Decimal
+    source: str
+    source_asof: datetime
+    ingested_at: datetime
+    payload_hash: str
+
+
+class AdjustmentFactorHistoryResponse(BaseModel):
+    source: str
+    asof: datetime
+    count: int
+    history_basis: str
+    items: list[AdjustmentFactorItem]
+
+
 class DailyBarHistoryResponse(BaseModel):
     source: str
     asof: datetime
@@ -109,6 +129,8 @@ class FundamentalSnapshotResponse(BaseModel):
     latest_income_period: date | None
     report_age_days: int | None
     data_quality: str
+    quality_profile: str
+    quality_flags: list[str]
     revenue_ttm: Decimal | None
     revenue_yoy_pct: Decimal | None
     parent_net_profit_ttm: Decimal | None
@@ -823,6 +845,8 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 latest_income_period=result.latest_income_period,
                 report_age_days=result.report_age_days,
                 data_quality=result.data_quality,
+                quality_profile=result.quality_profile,
+                quality_flags=list(result.quality_flags),
                 revenue_ttm=result.revenue_ttm,
                 revenue_yoy_pct=result.revenue_yoy_pct,
                 parent_net_profit_ttm=result.parent_net_profit_ttm,
@@ -927,6 +951,86 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                     "and provider-availability cutoffs"
                 ),
                 items=items,
+            )
+        finally:
+            connection.close()
+
+    @router.get(
+        "/adjustment-factors/asof",
+        response_model=AdjustmentFactorHistoryResponse,
+    )
+    def query_adjustment_factors_asof_api(
+        source: str,
+        asof: datetime,
+        instrument_ids: Annotated[list[str], Query(min_length=1, max_length=1_000)],
+        start_date: date = ...,
+        end_date: date = ...,
+    ) -> AdjustmentFactorHistoryResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        if start_date > end_date:
+            raise HTTPException(
+                status_code=422,
+                detail="start_date must not be after end_date",
+            )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            ) from exc
+        try:
+            has_versions = connection.execute(
+                """
+                SELECT COUNT(*) FROM information_schema.tables
+                WHERE table_schema='main' AND table_name='adjustment_factor_versions'
+                """
+            ).fetchone()[0]
+            if not has_versions:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Adjustment-factor history is unavailable. "
+                        "Initialize schema version 15."
+                    ),
+                )
+            try:
+                factors = load_adjustment_factor_history(
+                    connection,
+                    instrument_ids,
+                    start_date=start_date,
+                    end_date=end_date,
+                    source=source,
+                    asof=asof,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            except LookupError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            return AdjustmentFactorHistoryResponse(
+                source=source.strip(),
+                asof=asof,
+                count=len(factors),
+                history_basis=(
+                    "append-only adjustment_factor_versions; provider-scoped "
+                    "source_asof and ingested_at cutoffs"
+                ),
+                items=[
+                    AdjustmentFactorItem(
+                        instrument_id=item.instrument_id,
+                        trade_date=item.trade_date,
+                        adj_factor=item.adj_factor,
+                        source=item.source,
+                        source_asof=item.source_asof,
+                        ingested_at=item.ingested_at,
+                        payload_hash=item.payload_hash,
+                    )
+                    for item in factors
+                ],
             )
         finally:
             connection.close()
@@ -1075,14 +1179,26 @@ def build_market_data_router(settings: Settings) -> APIRouter:
             cutoff = asof.astimezone(UTC).replace(tzinfo=None)
             rows = connection.execute(
                 """
-                WITH ranked AS (
+                WITH bar_candidates AS (
+                    SELECT *, COUNT(DISTINCT payload_hash) OVER (
+                        PARTITION BY sector_id, trade_date, source_asof
+                    ) AS version_conflicts
+                    FROM sector_daily_bar_versions
+                    WHERE trade_date <= ? AND source_asof <= ? AND ingested_at <= ?
+                ),
+                bar_versions AS (
+                    SELECT * FROM bar_candidates WHERE version_conflicts = 1
+                    QUALIFY ROW_NUMBER() OVER (
+                        PARTITION BY sector_id, trade_date
+                        ORDER BY source_asof DESC, ingested_at DESC, source, payload_hash
+                    ) = 1
+                ),
+                ranked AS (
                     SELECT sector_id, trade_date, close,
                            ROW_NUMBER() OVER (
                                PARTITION BY sector_id ORDER BY trade_date DESC
                            ) AS rn
-                    FROM sector_daily_bars
-                    WHERE trade_date <= ? AND source_asof IS NOT NULL
-                      AND source_asof <= ?
+                    FROM bar_versions
                 ),
                 performance AS (
                     SELECT sector_id,
@@ -1091,6 +1207,34 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                            MAX(close) FILTER (WHERE rn=6) AS close_5d_ago,
                            MAX(close) FILTER (WHERE rn=21) AS close_20d_ago
                     FROM ranked WHERE rn <= 21 GROUP BY sector_id
+                ),
+                sector_candidates AS (
+                    SELECT *, COUNT(DISTINCT payload_hash) OVER (
+                        PARTITION BY sector_id, source_asof
+                    ) AS version_conflicts
+                    FROM sector_master_versions
+                    WHERE source_asof <= ? AND ingested_at <= ?
+                ),
+                sectors AS (
+                    SELECT * FROM sector_candidates WHERE version_conflicts = 1
+                    QUALIFY ROW_NUMBER() OVER (
+                        PARTITION BY sector_id
+                        ORDER BY source_asof DESC, ingested_at DESC, source, payload_hash
+                    ) = 1
+                ),
+                membership_candidates AS (
+                    SELECT *, COUNT(DISTINCT payload_hash) OVER (
+                        PARTITION BY sector_id, instrument_id, effective_from, source_asof
+                    ) AS version_conflicts
+                    FROM sector_membership_versions
+                    WHERE source_asof <= ? AND ingested_at <= ?
+                ),
+                memberships AS (
+                    SELECT * FROM membership_candidates WHERE version_conflicts = 1
+                    QUALIFY ROW_NUMBER() OVER (
+                        PARTITION BY sector_id, instrument_id, effective_from
+                        ORDER BY source_asof DESC, ingested_at DESC, source, payload_hash
+                    ) = 1
                 )
                 SELECT s.sector_id, s.sector_name, s.sector_type,
                        p.latest_trade_date, p.latest_close,
@@ -1098,20 +1242,21 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                             THEN (p.latest_close / p.close_5d_ago - 1) * 100 END,
                        CASE WHEN p.close_20d_ago IS NOT NULL
                             THEN (p.latest_close / p.close_20d_ago - 1) * 100 END,
-                       (SELECT COUNT(*) FROM sector_membership m
+                       (SELECT COUNT(*) FROM memberships m
                         WHERE m.sector_id=s.sector_id
                           AND m.effective_from <= ?
-                          AND (m.effective_to IS NULL OR m.effective_to >= ?)
-                          AND m.source_asof IS NOT NULL AND m.source_asof <= ?)
-                FROM sector_master s
+                          AND (m.effective_to IS NULL OR m.effective_to >= ?))
+                FROM sectors s
                 LEFT JOIN performance p ON p.sector_id=s.sector_id
-                WHERE s.source_asof IS NOT NULL AND s.source_asof <= ?
                 ORDER BY CASE WHEN p.close_5d_ago IS NULL THEN 1 ELSE 0 END,
                          (p.latest_close / NULLIF(p.close_5d_ago, 0) - 1) DESC NULLS LAST,
                          s.sector_id
                 LIMIT ?
                 """,
-                [trade_date, cutoff, trade_date, trade_date, cutoff, cutoff, limit],
+                [
+                    trade_date, cutoff, cutoff, cutoff, cutoff, cutoff,
+                    cutoff, trade_date, trade_date, limit,
+                ],
             ).fetchall()
             items = [
                 SectorRotationItem(
