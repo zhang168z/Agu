@@ -139,3 +139,46 @@ footer { color: #627487; font-size: 10px; line-height: 1.6; padding: 6px 2px; }
   font-size: 11px;
   overflow-wrap: anywhere;
 }
+.toggle-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: -6px 0 14px;
+  color: #8fa1b3;
+  font-size: 11px;
+}
+.quick-chips button {
+  height: 28px;
+  border: 1px solid #354759;
+  border-radius: 999px;
+  background: #172330;
+  color: #c7d5e2;
+  padding: 0 10px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.quick-chips button.active-chip {
+  background: #2c4a63;
+  border-color: #5d8fb5;
+  color: #eef5fb;
+}
+.signal-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.signal-badge {
+  display: grid;
+  gap: 3px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid #314354;
+  background: #182532;
+  font-size: 11px;
+}
+.signal-badge strong { font-size: 12px; }
+.signal-badge span { color: #8fa1b3; font-size: 10px; }
+.signal-bullish { border-color: #6b3d42; background: #2c1e22; }
+.signal-bullish strong { color: #f08c8c; }
+.signal-bearish { border-color: #2f5a47; background: #182c24; }
+.signal-bearish strong { color: #72d5a2; }
+.signal-neutral { border-color: #465466; background: #1c2733; }
+.signal-neutral strong { color: #cddbe7; }

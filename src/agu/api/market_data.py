@@ -28,6 +28,7 @@ from agu.market_review_store import (
 )
 from agu.quality import daily_bar_coverage_report
 from agu.storage import open_database
+from agu.technical_analysis import calculate_technical_analysis
 from agu.technical_screen import calculate_technical_screen
 
 _CORE_TABLES = (
@@ -349,6 +350,88 @@ class TechnicalScreenResponse(BaseModel):
     universe_data_warnings: list[str]
     universe_basis: str
     items: list[TechnicalCandidateResponse]
+
+
+class TechnicalIndicatorPointResponse(BaseModel):
+    trade_date: date
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: int
+    turnover: float | None
+    change_pct: float | None
+    ma5: float | None
+    ma10: float | None
+    ma20: float | None
+    ma60: float | None
+    macd_dif: float | None
+    macd_dea: float | None
+    macd_hist: float | None
+    rsi14: float | None
+    kdj_k: float | None
+    kdj_d: float | None
+    kdj_j: float | None
+    boll_upper: float | None
+    boll_mid: float | None
+    boll_lower: float | None
+    boll_bandwidth_pct: float | None
+    atr14: float | None
+    atr14_pct: float | None
+    vol_ma5: float | None
+    vol_ma20: float | None
+    volume_ratio_20: float | None
+
+
+class TechnicalSignalResponse(BaseModel):
+    code: str
+    name: str
+    category: str
+    direction: str
+    evidence: dict[str, float | int | str | bool]
+
+
+class PriceLevelResponse(BaseModel):
+    kind: str
+    price: float
+    distance_pct: float
+    basis: str
+    reference_date: date | None
+
+
+class RelativeStrengthResponse(BaseModel):
+    benchmark_index_id: str | None
+    available: bool
+    aligned_sessions: int
+    rs_5d_pct: float | None
+    rs_20d_pct: float | None
+    rs_60d_pct: float | None
+    unavailable_reason: str | None
+
+
+class TechnicalAnalysisResponse(BaseModel):
+    instrument_id: str
+    instrument_name: str | None
+    exchange: str | None
+    source: str | None
+    requested_trade_date: date
+    latest_trade_date: date | None
+    asof: datetime
+    lookback_sessions: int
+    observed_bars: int
+    ambiguous_keys: int
+    data_quality: str
+    latest: TechnicalIndicatorPointResponse | None
+    return_5d_pct: float | None
+    return_20d_pct: float | None
+    return_60d_pct: float | None
+    relative_strength: RelativeStrengthResponse
+    signals: list[TechnicalSignalResponse]
+    support_levels: list[PriceLevelResponse]
+    resistance_levels: list[PriceLevelResponse]
+    series: list[TechnicalIndicatorPointResponse]
+    warnings: list[str]
+    disclaimer: str
 
 
 class MarketBreadthResponse(BaseModel):
@@ -727,6 +810,136 @@ def build_market_data_router(settings: Settings) -> APIRouter:
         finally:
             connection.close()
 
+
+    @router.get("/technical/analysis", response_model=TechnicalAnalysisResponse)
+    def technical_analysis(
+        instrument_id: Annotated[str, Query(min_length=1, max_length=40)],
+        trade_date: date,
+        asof: datetime,
+        lookback_sessions: int = Query(default=120, ge=20, le=250),
+        benchmark_index_id: str | None = Query(default="000300.SH"),
+        source: str | None = None,
+    ) -> TechnicalAnalysisResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            ) from exc
+        try:
+            try:
+                result = calculate_technical_analysis(
+                    connection,
+                    instrument_id,
+                    trade_date,
+                    asof=asof,
+                    lookback_sessions=lookback_sessions,
+                    benchmark_index_id=benchmark_index_id,
+                    source=source,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+            def _point_model(point) -> TechnicalIndicatorPointResponse:
+                return TechnicalIndicatorPointResponse(
+                    trade_date=point.trade_date,
+                    open=point.open,
+                    high=point.high,
+                    low=point.low,
+                    close=point.close,
+                    volume=point.volume,
+                    turnover=point.turnover,
+                    change_pct=point.change_pct,
+                    ma5=point.ma5,
+                    ma10=point.ma10,
+                    ma20=point.ma20,
+                    ma60=point.ma60,
+                    macd_dif=point.macd_dif,
+                    macd_dea=point.macd_dea,
+                    macd_hist=point.macd_hist,
+                    rsi14=point.rsi14,
+                    kdj_k=point.kdj_k,
+                    kdj_d=point.kdj_d,
+                    kdj_j=point.kdj_j,
+                    boll_upper=point.boll_upper,
+                    boll_mid=point.boll_mid,
+                    boll_lower=point.boll_lower,
+                    boll_bandwidth_pct=point.boll_bandwidth_pct,
+                    atr14=point.atr14,
+                    atr14_pct=point.atr14_pct,
+                    vol_ma5=point.vol_ma5,
+                    vol_ma20=point.vol_ma20,
+                    volume_ratio_20=point.volume_ratio_20,
+                )
+
+            rs = result.relative_strength
+            return TechnicalAnalysisResponse(
+                instrument_id=result.instrument_id,
+                instrument_name=result.instrument_name,
+                exchange=result.exchange,
+                source=result.source,
+                requested_trade_date=result.requested_trade_date,
+                latest_trade_date=result.latest_trade_date,
+                asof=result.asof,
+                lookback_sessions=result.lookback_sessions,
+                observed_bars=result.observed_bars,
+                ambiguous_keys=result.ambiguous_keys,
+                data_quality=result.data_quality,
+                latest=None if result.latest is None else _point_model(result.latest),
+                return_5d_pct=result.return_5d_pct,
+                return_20d_pct=result.return_20d_pct,
+                return_60d_pct=result.return_60d_pct,
+                relative_strength=RelativeStrengthResponse(
+                    benchmark_index_id=rs.benchmark_index_id,
+                    available=rs.available,
+                    aligned_sessions=rs.aligned_sessions,
+                    rs_5d_pct=rs.rs_5d_pct,
+                    rs_20d_pct=rs.rs_20d_pct,
+                    rs_60d_pct=rs.rs_60d_pct,
+                    unavailable_reason=rs.unavailable_reason,
+                ),
+                signals=[
+                    TechnicalSignalResponse(
+                        code=item.code,
+                        name=item.name,
+                        category=item.category,
+                        direction=item.direction,
+                        evidence=dict(item.evidence),
+                    )
+                    for item in result.signals
+                ],
+                support_levels=[
+                    PriceLevelResponse(
+                        kind=item.kind,
+                        price=item.price,
+                        distance_pct=item.distance_pct,
+                        basis=item.basis,
+                        reference_date=item.reference_date,
+                    )
+                    for item in result.support_levels
+                ],
+                resistance_levels=[
+                    PriceLevelResponse(
+                        kind=item.kind,
+                        price=item.price,
+                        distance_pct=item.distance_pct,
+                        basis=item.basis,
+                        reference_date=item.reference_date,
+                    )
+                    for item in result.resistance_levels
+                ],
+                series=[_point_model(point) for point in result.series],
+                warnings=list(result.warnings),
+                disclaimer=result.disclaimer,
+            )
+        finally:
+            connection.close()
 
     @router.get("/screening/technical", response_model=TechnicalScreenResponse)
     def technical_screen(

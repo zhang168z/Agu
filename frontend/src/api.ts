@@ -137,6 +137,88 @@ export interface TechnicalScreen {
   items: TechnicalCandidate[];
 }
 
+export interface TechnicalIndicatorPoint {
+  trade_date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  turnover: number | null;
+  change_pct: number | null;
+  ma5: number | null;
+  ma10: number | null;
+  ma20: number | null;
+  ma60: number | null;
+  macd_dif: number | null;
+  macd_dea: number | null;
+  macd_hist: number | null;
+  rsi14: number | null;
+  kdj_k: number | null;
+  kdj_d: number | null;
+  kdj_j: number | null;
+  boll_upper: number | null;
+  boll_mid: number | null;
+  boll_lower: number | null;
+  boll_bandwidth_pct: number | null;
+  atr14: number | null;
+  atr14_pct: number | null;
+  vol_ma5: number | null;
+  vol_ma20: number | null;
+  volume_ratio_20: number | null;
+}
+
+export interface TechnicalSignal {
+  code: string;
+  name: string;
+  category: string;
+  direction: "bullish" | "bearish" | "neutral" | string;
+  evidence: Record<string, number | string | boolean>;
+}
+
+export interface PriceLevel {
+  kind: "support" | "resistance" | string;
+  price: number;
+  distance_pct: number;
+  basis: string;
+  reference_date: string | null;
+}
+
+export interface RelativeStrength {
+  benchmark_index_id: string | null;
+  available: boolean;
+  aligned_sessions: number;
+  rs_5d_pct: number | null;
+  rs_20d_pct: number | null;
+  rs_60d_pct: number | null;
+  unavailable_reason: string | null;
+}
+
+export interface TechnicalAnalysisResult {
+  instrument_id: string;
+  instrument_name: string | null;
+  exchange: string | null;
+  source: string | null;
+  requested_trade_date: string;
+  latest_trade_date: string | null;
+  asof: string;
+  lookback_sessions: number;
+  observed_bars: number;
+  ambiguous_keys: number;
+  data_quality: string;
+  latest: TechnicalIndicatorPoint | null;
+  return_5d_pct: number | null;
+  return_20d_pct: number | null;
+  return_60d_pct: number | null;
+  relative_strength: RelativeStrength;
+  signals: TechnicalSignal[];
+  support_levels: PriceLevel[];
+  resistance_levels: PriceLevel[];
+  series: TechnicalIndicatorPoint[];
+  warnings: string[];
+  disclaimer: string;
+}
+
 export interface DailyReview {
   warnings: string[];
   breadth: MarketBreadth;
