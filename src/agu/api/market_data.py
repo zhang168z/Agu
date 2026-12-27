@@ -26,6 +26,7 @@ from agu.market_review_store import (
     list_market_review_snapshots,
     persist_market_review_snapshot,
 )
+from agu.market_scanner import MarketScanRequest, run_market_scan
 from agu.market_sentiment import (
     DEFAULT_OVERVIEW_INDICES,
     calculate_indices_overview,
@@ -399,6 +400,77 @@ class TechnicalCandidateResponse(BaseModel):
     score: int | None
     reasons: list[str]
     risk_flags: list[str]
+
+
+class MarketScanRequestPayload(BaseModel):
+    trade_date: date
+    asof: datetime
+    source: str | None = None
+    lookback_sessions: int = 120
+    benchmark_index_id: str | None = "000300.SH"
+    preset: str | None = None
+    exchanges: list[str] | None = None
+    min_close: float | None = None
+    max_close: float | None = None
+    min_change_pct: float | None = None
+    max_change_pct: float | None = None
+    min_return_5d_pct: float | None = None
+    max_return_5d_pct: float | None = None
+    min_return_20d_pct: float | None = None
+    max_return_20d_pct: float | None = None
+    min_rsi14: float | None = None
+    max_rsi14: float | None = None
+    min_volume_ratio_20: float | None = None
+    max_volume_ratio_20: float | None = None
+    min_atr14_pct: float | None = None
+    max_atr14_pct: float | None = None
+    min_rs_20d_pct: float | None = None
+    required_signals: list[str] = []
+    any_signals: list[str] = []
+    exclude_st: bool = True
+    min_bars: int = 20
+    sort_by: str = "score"
+    limit: int = 50
+
+
+class MarketScanCandidateResponse(BaseModel):
+    instrument_id: str
+    name: str
+    exchange: str
+    trade_date: date
+    close: float
+    change_pct: float | None
+    observed_bars: int
+    return_5d_pct: float | None
+    return_20d_pct: float | None
+    rs_20d_pct: float | None
+    ma20: float | None
+    ma60: float | None
+    rsi14: float | None
+    macd_dif: float | None
+    kdj_k: float | None
+    volume_ratio_20: float | None
+    atr14_pct: float | None
+    score: int
+    signals: list[str]
+    signal_codes: list[str]
+    risk_flags: list[str]
+
+
+class MarketScanResponse(BaseModel):
+    trade_date: date
+    asof: datetime
+    preset: str | None
+    benchmark_index_id: str | None
+    total_scanned: int
+    eligible_count: int
+    matched_count: int
+    excluded_st_count: int
+    insufficient_history_count: int
+    ambiguous_keys: int
+    items: list[MarketScanCandidateResponse]
+    warnings: list[str]
+    disclaimer: str
 
 
 class TechnicalScreenResponse(BaseModel):
@@ -998,6 +1070,102 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                     for item in result.resistance_levels
                 ],
                 series=[_point_model(point) for point in result.series],
+                warnings=list(result.warnings),
+                disclaimer=result.disclaimer,
+            )
+        finally:
+            connection.close()
+
+    @router.post("/screening/scan", response_model=MarketScanResponse)
+    def market_scan(payload: MarketScanRequestPayload) -> MarketScanResponse:
+        if payload.asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Storage is not initialized.",
+            ) from exc
+        try:
+            try:
+                result = run_market_scan(
+                    connection,
+                    MarketScanRequest(
+                        trade_date=payload.trade_date,
+                        asof=payload.asof,
+                        source=payload.source,
+                        lookback_sessions=payload.lookback_sessions,
+                        benchmark_index_id=payload.benchmark_index_id,
+                        preset=payload.preset,
+                        exchanges=(
+                            None if payload.exchanges is None else tuple(payload.exchanges)
+                        ),
+                        min_close=payload.min_close,
+                        max_close=payload.max_close,
+                        min_change_pct=payload.min_change_pct,
+                        max_change_pct=payload.max_change_pct,
+                        min_return_5d_pct=payload.min_return_5d_pct,
+                        max_return_5d_pct=payload.max_return_5d_pct,
+                        min_return_20d_pct=payload.min_return_20d_pct,
+                        max_return_20d_pct=payload.max_return_20d_pct,
+                        min_rsi14=payload.min_rsi14,
+                        max_rsi14=payload.max_rsi14,
+                        min_volume_ratio_20=payload.min_volume_ratio_20,
+                        max_volume_ratio_20=payload.max_volume_ratio_20,
+                        min_atr14_pct=payload.min_atr14_pct,
+                        max_atr14_pct=payload.max_atr14_pct,
+                        min_rs_20d_pct=payload.min_rs_20d_pct,
+                        required_signals=tuple(payload.required_signals),
+                        any_signals=tuple(payload.any_signals),
+                        exclude_st=payload.exclude_st,
+                        min_bars=payload.min_bars,
+                        sort_by=payload.sort_by,
+                        limit=payload.limit,
+                    ),
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            return MarketScanResponse(
+                trade_date=result.trade_date,
+                asof=result.asof,
+                preset=result.preset,
+                benchmark_index_id=result.benchmark_index_id,
+                total_scanned=result.total_scanned,
+                eligible_count=result.eligible_count,
+                matched_count=result.matched_count,
+                excluded_st_count=result.excluded_st_count,
+                insufficient_history_count=result.insufficient_history_count,
+                ambiguous_keys=result.ambiguous_keys,
+                items=[
+                    MarketScanCandidateResponse(
+                        instrument_id=item.instrument_id,
+                        name=item.name,
+                        exchange=item.exchange,
+                        trade_date=item.trade_date,
+                        close=item.close,
+                        change_pct=item.change_pct,
+                        observed_bars=item.observed_bars,
+                        return_5d_pct=item.return_5d_pct,
+                        return_20d_pct=item.return_20d_pct,
+                        rs_20d_pct=item.rs_20d_pct,
+                        ma20=item.ma20,
+                        ma60=item.ma60,
+                        rsi14=item.rsi14,
+                        macd_dif=item.macd_dif,
+                        kdj_k=item.kdj_k,
+                        volume_ratio_20=item.volume_ratio_20,
+                        atr14_pct=item.atr14_pct,
+                        score=item.score,
+                        signals=list(item.signals),
+                        signal_codes=list(item.signal_codes),
+                        risk_flags=list(item.risk_flags),
+                    )
+                    for item in result.items
+                ],
                 warnings=list(result.warnings),
                 disclaimer=result.disclaimer,
             )

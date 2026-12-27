@@ -264,6 +264,46 @@ export interface RelativeStrength {
   unavailable_reason: string | null;
 }
 
+export interface MarketScanCandidate {
+  instrument_id: string;
+  name: string;
+  exchange: string;
+  trade_date: string;
+  close: number;
+  change_pct: number | null;
+  observed_bars: number;
+  return_5d_pct: number | null;
+  return_20d_pct: number | null;
+  rs_20d_pct: number | null;
+  ma20: number | null;
+  ma60: number | null;
+  rsi14: number | null;
+  macd_dif: number | null;
+  kdj_k: number | null;
+  volume_ratio_20: number | null;
+  atr14_pct: number | null;
+  score: number;
+  signals: string[];
+  signal_codes: string[];
+  risk_flags: string[];
+}
+
+export interface MarketScanResult {
+  trade_date: string;
+  asof: string;
+  preset: string | null;
+  benchmark_index_id: string | null;
+  total_scanned: number;
+  eligible_count: number;
+  matched_count: number;
+  excluded_st_count: number;
+  insufficient_history_count: number;
+  ambiguous_keys: number;
+  items: MarketScanCandidate[];
+  warnings: string[];
+  disclaimer: string;
+}
+
 export interface TechnicalAnalysisResult {
   instrument_id: string;
   instrument_name: string | null;

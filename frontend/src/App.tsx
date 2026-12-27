@@ -24,6 +24,7 @@ import {
   type TechnicalAnalysisResult,
   type IndicesOverview,
   type SentimentTrend,
+  type MarketScanResult,
 } from "./api";
 
 interface DashboardData {
@@ -248,6 +249,15 @@ export default function App() {
   const [walkForwardResult, setWalkForwardResult] = useState<WalkForwardBacktestResult | null>(null);
   const [walkForwardError, setWalkForwardError] = useState("");
   const [sectorSortBy, setSectorSortBy] = useState("return_5d_pct");
+  const [scanPreset, setScanPreset] = useState("");
+  const [scanMinRet20, setScanMinRet20] = useState("");
+  const [scanMaxRsi, setScanMaxRsi] = useState("");
+  const [scanMinVolRatio, setScanMinVolRatio] = useState("");
+  const [scanSortBy, setScanSortBy] = useState("score");
+  const [scanExcludeSt, setScanExcludeSt] = useState(true);
+  const [scanBusy, setScanBusy] = useState(false);
+  const [scanResult, setScanResult] = useState<MarketScanResult | null>(null);
+  const [scanError, setScanError] = useState("");
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -429,6 +439,38 @@ export default function App() {
     transfer_fee_rate: "0.00001",
     slippage_bps: "10",
   });
+
+  const runMarketScanner = async (useLatestNow = false, overridePreset?: string) => {
+    const activePreset = overridePreset !== undefined ? overridePreset : scanPreset;
+    if (overridePreset !== undefined) setScanPreset(overridePreset);
+    setScanBusy(true);
+    setScanError("");
+    const effectiveAsof = useLatestNow
+      ? new Date().toISOString()
+      : `${tradeDate}T${asofTime}:00+08:00`;
+    try {
+      const result = await postJson<MarketScanResult>(
+        "/api/v1/market-data/screening/scan",
+        {
+          trade_date: tradeDate,
+          asof: effectiveAsof,
+          preset: activePreset || null,
+          min_return_20d_pct: scanMinRet20.trim() ? Number(scanMinRet20) : null,
+          max_rsi14: scanMaxRsi.trim() ? Number(scanMaxRsi) : null,
+          min_volume_ratio_20: scanMinVolRatio.trim() ? Number(scanMinVolRatio) : null,
+          exclude_st: scanExcludeSt,
+          sort_by: scanSortBy,
+          limit: 50,
+        },
+      );
+      setScanResult(result);
+    } catch (error) {
+      setScanResult(null);
+      setScanError(error instanceof Error ? error.message : "全市场扫描失败。");
+    } finally {
+      setScanBusy(false);
+    }
+  };
 
   const runTechnicalAnalysis = async (useLatestNow = false, overrideInstrument?: string) => {
     const targetInstrument = (overrideInstrument ?? taInstrumentId).trim().toUpperCase();
@@ -1130,6 +1172,135 @@ export default function App() {
         </div>
       </Panel>
 
+      <Panel
+        title="全市场多条件扫描选股器"
+        hint="预设策略 + 自由组合过滤 · 可一键跳转 K 线诊断"
+      >
+        <div className="quick-chips">
+          <span>快捷策略预设：</span>
+          {[
+            ["", "全部标的"],
+            ["trend_momentum", "均线多头趋势"],
+            ["breakout_20d", "突破20日新高"],
+            ["pullback_ma20", "回踩MA20"],
+            ["volume_surge", "放量上涨"],
+            ["macd_kdj_cross", "MACD/KDJ金叉"],
+            ["oversold_rebound", "超卖RSI≤35"],
+          ].map(([key, label]) => (
+            <button
+              key={key || "all"}
+              type="button"
+              className={scanPreset === key ? "active-chip" : ""}
+              onClick={() => void runMarketScanner(true, key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="sample-upload">
+          <label>最小20日涨幅%
+            <input inputMode="decimal" value={scanMinRet20} onChange={(e) => setScanMinRet20(e.target.value)} placeholder="可选" />
+          </label>
+          <label>最大 RSI(14)
+            <input inputMode="decimal" value={scanMaxRsi} onChange={(e) => setScanMaxRsi(e.target.value)} placeholder="可选" />
+          </label>
+          <label>最小20日量比
+            <input inputMode="decimal" value={scanMinVolRatio} onChange={(e) => setScanMinVolRatio(e.target.value)} placeholder="可选" />
+          </label>
+          <label>排序依据
+            <select value={scanSortBy} onChange={(e) => setScanSortBy(e.target.value)}>
+              <option value="score">综合评分</option>
+              <option value="return_20d_pct">20日涨幅</option>
+              <option value="return_5d_pct">5日涨幅</option>
+              <option value="rs_20d_pct">20日超额RS</option>
+              <option value="volume_ratio_20">20日量比</option>
+              <option value="rsi14">RSI(14)</option>
+            </select>
+          </label>
+          <div className="toggle-row">
+            <button type="button" disabled={scanBusy} onClick={() => void runMarketScanner(true)}>
+              {scanBusy ? "扫描中…" : "执行扫描（按最新已入库）"}
+            </button>
+            <button type="button" className="secondary-button" disabled={scanBusy} onClick={() => void runMarketScanner(false)}>
+              按页面截止扫描
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setScanExcludeSt((prev) => !prev)}
+            >
+              {scanExcludeSt ? "已排除 ST" : "包含 ST"}
+            </button>
+          </div>
+        </div>
+        {scanError && <div className="error-strip">{scanError}</div>}
+        {scanResult && (
+          <>
+            <div className="screen-summary">
+              <span>扫描 {scanResult.total_scanned} 只</span>
+              <span>合格 {scanResult.eligible_count} 只</span>
+              <span>命中 {scanResult.matched_count} 只</span>
+              <span>排除 ST {scanResult.excluded_st_count}</span>
+              <span>歧义剔除 {scanResult.ambiguous_keys}</span>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => downloadCsv(
+                  `agu_scan_${scanResult.trade_date}.csv`,
+                  ["代码", "名称", "交易所", "收盘", "日涨跌%", "5日%", "20日%", "RS20日%", "RSI14", "量比20", "评分", "信号"],
+                  scanResult.items.map((item) => [
+                    item.instrument_id, item.name, item.exchange, item.close,
+                    item.change_pct, item.return_5d_pct, item.return_20d_pct,
+                    item.rs_20d_pct, item.rsi14, item.volume_ratio_20,
+                    item.score, item.signals.join(" | "),
+                  ]),
+                )}
+              >
+                导出扫描结果 CSV
+              </button>
+            </div>
+            <div className="table-wrap">
+              <table className="screen-table">
+                <thead>
+                  <tr><th>股票</th><th>评分</th><th>收盘</th><th>5日</th><th>20日</th><th>RS20日</th><th>RSI14</th><th>量比20</th><th>信号</th><th>操作</th></tr>
+                </thead>
+                <tbody>
+                  {scanResult.items.map((item) => (
+                    <tr key={item.instrument_id}>
+                      <td><strong>{item.name}</strong><small>{item.instrument_id} · {item.exchange}</small></td>
+                      <td className={item.score >= 3 ? "positive-cell" : item.score < 0 ? "negative-cell" : ""}>{item.score}</td>
+                      <td>{item.close.toFixed(2)}</td>
+                      <td>{item.return_5d_pct == null ? "—" : `${formatNumber(item.return_5d_pct, 2)}%`}</td>
+                      <td>{item.return_20d_pct == null ? "—" : `${formatNumber(item.return_20d_pct, 2)}%`}</td>
+                      <td>{item.rs_20d_pct == null ? "—" : `${formatNumber(item.rs_20d_pct, 2)}%`}</td>
+                      <td>{formatNumber(item.rsi14, 2)}</td>
+                      <td>{formatNumber(item.volume_ratio_20, 2)}</td>
+                      <td><small>{item.signals.join(" · ") || "—"}</small></td>
+                      <td>
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          onClick={() => {
+                            void runTechnicalAnalysis(true, item.instrument_id);
+                            document.getElementById("ta-workbench-anchor")?.scrollIntoView({ behavior: "smooth" });
+                          }}
+                        >
+                          看K线
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {scanResult.items.length === 0 && (
+                    <tr><td colSpan={10}>当前筛选条件下无匹配股票。</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </Panel>
+
+      <div id="ta-workbench-anchor" />
       <Panel
         title="个股技术分析与形态诊断"
         hint="严格时点 OHLCV · 确定性指标与形态 · 非交易建议"
