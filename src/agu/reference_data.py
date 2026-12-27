@@ -12,6 +12,64 @@ from pathlib import Path
 
 import duckdb
 
+from agu.bulk_sql import execute_bulk_values
+
+_INSTRUMENT_TYPES = (
+    "VARCHAR",
+    "VARCHAR",
+    "VARCHAR",
+    "VARCHAR",
+    "VARCHAR",
+    "DATE",
+    "DATE",
+    "VARCHAR",
+    "TIMESTAMP",
+    "VARCHAR",
+)
+_INSTRUMENT_VERSION_TYPES = (
+    "VARCHAR",
+    "VARCHAR",
+    "VARCHAR",
+    "VARCHAR",
+    "VARCHAR",
+    "DATE",
+    "DATE",
+    "VARCHAR",
+    "VARCHAR",
+    "TIMESTAMP",
+    "VARCHAR",
+)
+_CALENDAR_TYPES = ("VARCHAR", "DATE", "BOOLEAN", "DATE", "TIMESTAMP", "VARCHAR")
+_CALENDAR_VERSION_TYPES = (
+    "VARCHAR",
+    "DATE",
+    "BOOLEAN",
+    "DATE",
+    "VARCHAR",
+    "TIMESTAMP",
+    "VARCHAR",
+)
+_ADJUSTMENT_TYPES = ("VARCHAR", "DATE", "DECIMAL(24, 12)", "TIMESTAMP", "VARCHAR")
+_ADJUSTMENT_VERSION_TYPES = (
+    "VARCHAR",
+    "DATE",
+    "DECIMAL(24, 12)",
+    "VARCHAR",
+    "TIMESTAMP",
+    "VARCHAR",
+)
+_CLASSIFICATION_TYPES = (
+    "VARCHAR",
+    "VARCHAR",
+    "VARCHAR",
+    "VARCHAR",
+    "DATE",
+    "DATE",
+    "DATE",
+    "TIMESTAMP",
+    "VARCHAR",
+)
+
 
 @dataclass(frozen=True, slots=True)
 class Instrument:
@@ -121,6 +179,8 @@ def _import_batch[T](
     version_builder: (
         Callable[[tuple[object, ...], str], tuple[object, ...] | None] | None
     ) = None,
+    column_types: tuple[str, ...],
+    version_column_types: tuple[str, ...] | None = None,
 ) -> ReferenceImportResult:
     source, batch_id = source.strip(), batch_id.strip()
     if not source or not batch_id:
@@ -154,8 +214,12 @@ def _import_batch[T](
                 if version_values is not None:
                     version_chunk[version_values] = version_values
                     if len(version_chunk) >= batch_size:
-                        connection.executemany(
-                            version_sql, list(version_chunk.values())
+                        assert version_column_types is not None
+                        execute_bulk_values(
+                            connection,
+                            version_sql,
+                            version_column_types,
+                            list(version_chunk.values()),
                         )
                         version_chunk.clear()
             if key_builder:
@@ -164,19 +228,29 @@ def _import_batch[T](
                 key = (values[0],) if dataset == "instrument_master" else tuple(values[:2])
             chunk[key] = values
             if len(chunk) >= batch_size:
-                connection.executemany(
-                    sql, [(*value, source) for value in chunk.values()]
+                execute_bulk_values(
+                    connection,
+                    sql,
+                    column_types,
+                    [(*value, source) for value in chunk.values()],
                 )
                 processed += len(chunk)
                 chunk.clear()
         if chunk:
-            connection.executemany(
-                sql, [(*value, source) for value in chunk.values()]
+            execute_bulk_values(
+                connection,
+                sql,
+                column_types,
+                [(*value, source) for value in chunk.values()],
             )
             processed += len(chunk)
         if version_chunk and version_sql is not None:
-            connection.executemany(
-                version_sql, list(version_chunk.values())
+            assert version_column_types is not None
+            execute_bulk_values(
+                connection,
+                version_sql,
+                version_column_types,
+                list(version_chunk.values()),
             )
         if processed == 0:
             raise ValueError(f"{dataset} batch is empty")
@@ -299,6 +373,8 @@ def import_instruments(connection, rows, *, source, batch_id, batch_size=5_000):
         sql=sql,
         version_sql=_INSTRUMENT_VERSION_SQL,
         version_builder=_instrument_version_values,
+        column_types=_INSTRUMENT_TYPES,
+        version_column_types=_INSTRUMENT_VERSION_TYPES,
     )
 
 
@@ -355,6 +431,8 @@ def import_trading_calendar(connection, rows, *, source, batch_id, batch_size=5_
         sql=sql,
         version_sql=_CALENDAR_VERSION_SQL,
         version_builder=_calendar_version_values,
+        column_types=_CALENDAR_TYPES,
+        version_column_types=_CALENDAR_VERSION_TYPES,
     )
 
 
@@ -394,6 +472,8 @@ def import_adjustment_factors(connection, rows, *, source, batch_id, batch_size=
         normalize=_adjustment_values, sql=sql,
         version_sql=_ADJUSTMENT_VERSION_SQL,
         version_builder=_adjustment_version_values,
+        column_types=_ADJUSTMENT_TYPES,
+        version_column_types=_ADJUSTMENT_VERSION_TYPES,
     )
 
 
@@ -449,6 +529,7 @@ def import_instrument_classifications(
         normalize=_classification_values,
         sql=sql,
         key_builder=lambda values: (values[0], values[5], values[7]),
+        column_types=_CLASSIFICATION_TYPES,
     )
 
 

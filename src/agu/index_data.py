@@ -12,6 +12,35 @@ from pathlib import Path
 
 import duckdb
 
+from agu.bulk_sql import execute_bulk_values
+
+_INDEX_BAR_TYPES = (
+    "VARCHAR",
+    "DATE",
+    "DECIMAL(20, 6)",
+    "DECIMAL(20, 6)",
+    "DECIMAL(20, 6)",
+    "DECIMAL(20, 6)",
+    "BIGINT",
+    "DECIMAL(24, 4)",
+    "VARCHAR",
+    "TIMESTAMP",
+)
+_INDEX_BAR_VERSION_TYPES = (
+    "VARCHAR",
+    "DATE",
+    "DECIMAL(20, 6)",
+    "DECIMAL(20, 6)",
+    "DECIMAL(20, 6)",
+    "DECIMAL(20, 6)",
+    "BIGINT",
+    "DECIMAL(24, 4)",
+    "VARCHAR",
+    "TIMESTAMP",
+    "VARCHAR",
+    "VARCHAR",
+)
+
 
 @dataclass(frozen=True, slots=True)
 class IndexBar:
@@ -171,21 +200,25 @@ def import_index_bars(
                 )
                 version_chunk[version_key] = versioned
             if len(chunk) >= batch_size:
-                connection.executemany(sql, list(chunk.values()))
+                execute_bulk_values(connection, sql, _INDEX_BAR_TYPES, list(chunk.values()))
                 processed += len(chunk)
                 chunk.clear()
             if len(version_chunk) >= batch_size:
-                connection.executemany(
+                execute_bulk_values(
+                    connection,
                     _INSERT_INDEX_BAR_VERSION,
+                    _INDEX_BAR_VERSION_TYPES,
                     list(version_chunk.values()),
                 )
                 version_chunk.clear()
         if chunk:
-            connection.executemany(sql, list(chunk.values()))
+            execute_bulk_values(connection, sql, _INDEX_BAR_TYPES, list(chunk.values()))
             processed += len(chunk)
         if version_chunk:
-            connection.executemany(
+            execute_bulk_values(
+                connection,
                 _INSERT_INDEX_BAR_VERSION,
+                _INDEX_BAR_VERSION_TYPES,
                 list(version_chunk.values()),
             )
         if not processed:

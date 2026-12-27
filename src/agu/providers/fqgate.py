@@ -781,7 +781,7 @@ class FqgateMarketDataProvider:
         self,
         *,
         catalogs: Sequence[str] = ("mainland_stock", "beijing_stock"),
-        page_size: int = 2_000,
+        page_size: int = 10_000,
     ) -> Iterator[Instrument]:
         """Yield stock master records from FQGate V2 ``GET /v2/instruments``.
 
@@ -800,14 +800,19 @@ class FqgateMarketDataProvider:
         for catalog in normalized_catalogs:
             offset = 0
             for _page in range(_MAX_CATALOG_PAGES):
-                data, fetched_at = self.client.get_json(
-                    "/v2/instruments",
-                    params={
-                        "catalog": catalog,
-                        "offset": str(offset),
-                        "limit": str(page_size),
-                    },
-                )
+                try:
+                    data, fetched_at = self.client.get_json(
+                        "/v2/instruments",
+                        params={
+                            "catalog": catalog,
+                            "offset": str(offset),
+                            "limit": str(page_size),
+                        },
+                    )
+                except FqgateApiError as exc:
+                    if offset > 0 and exc.http_status == 502:
+                        break
+                    raise
                 items = data.get("items") if isinstance(data, dict) else None
                 if not isinstance(items, list) or not items:
                     break

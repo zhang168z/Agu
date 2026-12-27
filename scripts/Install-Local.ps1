@@ -103,7 +103,7 @@ New-Item -ItemType Directory -Force -Path $ResolvedDataDirectory | Out-Null
 
 Push-Location $RepoRoot
 try {
-    & $VenvPython -c "import pip" 2>$null
+    & $VenvPython -c "import importlib.util; raise SystemExit(0 if importlib.util.find_spec('pip') else 1)"
     if ($LASTEXITCODE -eq 0) {
         & $VenvPython -m pip install --no-cache-dir --upgrade pip
         if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed." }
