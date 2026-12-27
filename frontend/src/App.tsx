@@ -30,6 +30,8 @@ import {
   type PaperAccount,
   type PaperAccountSummary,
   type PaperOrder,
+  type DailyReportFile,
+  type DailyReportContent,
 } from "./api";
 
 interface DashboardData {
@@ -285,6 +287,10 @@ export default function App() {
   const [paperOrderNotes, setPaperOrderNotes] = useState("");
   const [paperMessage, setPaperMessage] = useState("");
   const [paperBusy, setPaperBusy] = useState(false);
+  const [dailyReports, setDailyReports] = useState<DailyReportFile[]>([]);
+  const [selectedDailyReport, setSelectedDailyReport] = useState<DailyReportContent | null>(null);
+  const [dailyOpsBusy, setDailyOpsBusy] = useState(false);
+  const [dailyOpsMessage, setDailyOpsMessage] = useState("");
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -483,6 +489,48 @@ export default function App() {
     transfer_fee_rate: "0.00001",
     slippage_bps: "10",
   });
+
+  const loadDailyReports = useCallback(async () => {
+    try {
+      const items = await getJson<DailyReportFile[]>("/api/v1/research/daily-reports");
+      setDailyReports(items);
+    } catch {
+      // keep silent when uninitialized
+    }
+  }, []);
+
+  const generateDailyOpsReport = async () => {
+    setDailyOpsBusy(true);
+    setDailyOpsMessage("");
+    try {
+      const result = await postJson<DailyReportContent>(
+        "/api/v1/research/daily-reports/generate",
+        {
+          trade_date: tradeDate,
+          asof: new Date().toISOString(),
+          top_n: 3,
+        },
+      );
+      setSelectedDailyReport(result);
+      setDailyOpsMessage(`已生成日报：${result.filename}`);
+      await loadDailyReports();
+    } catch (error) {
+      setDailyOpsMessage(error instanceof Error ? error.message : "生成日报失败。");
+    } finally {
+      setDailyOpsBusy(false);
+    }
+  };
+
+  const openDailyReport = async (filename: string) => {
+    try {
+      const result = await getJson<DailyReportContent>(
+        `/api/v1/research/daily-reports/${encodeURIComponent(filename)}`,
+      );
+      setSelectedDailyReport(result);
+    } catch (error) {
+      setDailyOpsMessage(error instanceof Error ? error.message : "读取日报失败。");
+    }
+  };
 
   const loadPaperAccounts = useCallback(async (preferredId?: string) => {
     try {
@@ -2418,6 +2466,49 @@ export default function App() {
         )}
         <div className="subtle-note">相似形态检索使用已关联股票的本地日线 OHLCV；未关联代码/日期的图片仍只作为人工样本保存。相似度是形态距离指标，不是未来收益预测。</div>
       </Panel>
+      <Panel title="每日自动研报与运营中心" hint="本地生成 · 历史归档 · 定时脚本可配合计划任务">
+        <div className="screen-summary">
+          <button type="button" disabled={dailyOpsBusy} onClick={() => void generateDailyOpsReport()}>
+            {dailyOpsBusy ? "生成中…" : `生成每日综合研报（${tradeDate}）`}
+          </button>
+          <button type="button" className="secondary-button" onClick={() => void loadDailyReports()}>
+            刷新日报列表
+          </button>
+          {dailyOpsMessage && <span>{dailyOpsMessage}</span>}
+        </div>
+        {dailyReports.length > 0 && (
+          <div className="table-wrap" style={{ marginBottom: 12 }}>
+            <table>
+              <thead>
+                <tr><th>日报文件</th><th>交易日</th><th>大小(字节)</th><th>操作</th></tr>
+              </thead>
+              <tbody>
+                {dailyReports.map((item) => (
+                  <tr key={item.filename}>
+                    <td>{item.filename}</td>
+                    <td>{item.trade_date}</td>
+                    <td>{item.size_bytes.toLocaleString("zh-CN")}</td>
+                    <td>
+                      <button type="button" className="secondary-button" onClick={() => void openDailyReport(item.filename)}>
+                        预览
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {selectedDailyReport && (
+          <details open className="subtle-note">
+            <summary>日报预览：{selectedDailyReport.filename}</summary>
+            <pre style={{ whiteSpace: "pre-wrap", fontSize: 11, color: "#cddbe7", background: "#121c26", padding: 12, borderRadius: 8, overflowX: "auto" }}>
+              {selectedDailyReport.markdown_content}
+            </pre>
+          </details>
+        )}
+      </Panel>
+
       <Panel title="数据资产与质量" hint="本地 DuckDB · 只读概览">
         <div className="asset-summary">
           <div><span>日线起始日期</span><strong>{data.summary?.daily_bars_start ?? "—"}</strong></div>

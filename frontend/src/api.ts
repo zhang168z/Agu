@@ -264,6 +264,18 @@ export interface RelativeStrength {
   unavailable_reason: string | null;
 }
 
+export interface DailyReportFile {
+  filename: string;
+  trade_date: string;
+  size_bytes: number;
+  modified_at: string;
+}
+
+export interface DailyReportContent {
+  filename: string;
+  markdown_content: string;
+}
+
 export interface PaperAccount {
   account_id: string;
   name: string;

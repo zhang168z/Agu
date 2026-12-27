@@ -8,6 +8,11 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from agu.config import Settings
+from agu.daily_ops import (
+    generate_daily_ops_report,
+    list_daily_ops_reports,
+    read_daily_ops_report,
+)
 from agu.research_agents import generate_multi_agent_research_report
 from agu.storage import open_database
 
@@ -63,6 +68,25 @@ class EvidenceAuditResponse(BaseModel):
     cited_evidence_ids: int
     dangling_citations: list[str]
     numeric_integrity: str
+
+
+class DailyReportGenerateRequest(BaseModel):
+    trade_date: date
+    asof: datetime
+    top_n: int = 3
+    benchmark_index_id: str | None = "000300.SH"
+
+
+class DailyReportFileResponse(BaseModel):
+    filename: str
+    trade_date: str
+    size_bytes: int
+    modified_at: datetime
+
+
+class DailyReportContentResponse(BaseModel):
+    filename: str
+    markdown_content: str
 
 
 class ResearchReportResponse(BaseModel):
@@ -178,5 +202,53 @@ def build_research_router(settings: Settings) -> APIRouter:
             )
         finally:
             connection.close()
+
+    @router.post("/daily-reports/generate", response_model=DailyReportContentResponse)
+    def generate_daily_report(
+        request: DailyReportGenerateRequest,
+    ) -> DailyReportContentResponse:
+        if request.asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        try:
+            summary = generate_daily_ops_report(
+                settings,
+                trade_date=request.trade_date,
+                asof=request.asof,
+                top_n=request.top_n,
+                benchmark_index_id=request.benchmark_index_id,
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return DailyReportContentResponse(
+            filename=summary.markdown_filename,
+            markdown_content=summary.markdown_content,
+        )
+
+    @router.get("/daily-reports", response_model=list[DailyReportFileResponse])
+    def list_daily_reports() -> list[DailyReportFileResponse]:
+        return [
+            DailyReportFileResponse(
+                filename=item.filename,
+                trade_date=item.trade_date,
+                size_bytes=item.size_bytes,
+                modified_at=item.modified_at,
+            )
+            for item in list_daily_ops_reports(settings)
+        ]
+
+    @router.get("/daily-reports/{filename}", response_model=DailyReportContentResponse)
+    def get_daily_report(filename: str) -> DailyReportContentResponse:
+        try:
+            content = read_daily_ops_report(settings, filename)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return DailyReportContentResponse(filename=filename, markdown_content=content)
 
     return router
