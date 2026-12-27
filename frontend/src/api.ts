@@ -264,6 +264,64 @@ export interface RelativeStrength {
   unavailable_reason: string | null;
 }
 
+export interface ResearchEvidenceItem {
+  evidence_id: string;
+  source_module: string;
+  metric: string;
+  value: string;
+  asof: string;
+  note: string;
+}
+
+export interface AgentOpinionItem {
+  role_id: string;
+  role_name: string;
+  stance: string;
+  confidence: string;
+  summary: string;
+  key_points: string[];
+  evidence_ids: string[];
+}
+
+export interface MultiAgentResearchReport {
+  report_id: string;
+  instrument_id: string;
+  instrument_name: string | null;
+  trade_date: string;
+  asof: string;
+  benchmark_index_id: string | null;
+  mode: string;
+  overall_stance: string;
+  conviction_score: number;
+  executive_summary: string;
+  analyst_opinions: AgentOpinionItem[];
+  debate: {
+    bull_thesis: string[];
+    bear_thesis: string[];
+    bull_evidence_ids: string[];
+    bear_evidence_ids: string[];
+    balance_assessment: string;
+  };
+  risk_review: {
+    risk_level: string;
+    risk_flags: string[];
+    position_guidance: string;
+    blocking_issues: string[];
+    evidence_ids: string[];
+  };
+  evidence: ResearchEvidenceItem[];
+  audit: {
+    passed: boolean;
+    total_evidence_items: number;
+    cited_evidence_ids: number;
+    dangling_citations: string[];
+    numeric_integrity: string;
+  };
+  markdown_report: string;
+  warnings: string[];
+  disclaimer: string;
+}
+
 export interface MarketScanCandidate {
   instrument_id: string;
   name: string;

@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from agu.api.backtests import build_backtests_router
 from agu.api.market_data import build_market_data_router
 from agu.api.patterns import build_patterns_router
+from agu.api.research import build_research_router
 from agu.api.strategies import create_strategy_router
 from agu.api.system import build_system_router
 from agu.api.universe import build_universe_router
@@ -60,6 +61,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(build_backtests_router(runtime_settings))
     app.include_router(build_market_data_router(runtime_settings))
     app.include_router(build_patterns_router(runtime_settings))
+    app.include_router(build_research_router(runtime_settings))
     app.include_router(build_universe_router(runtime_settings))
     app.include_router(create_strategy_router(runtime_settings))
 
