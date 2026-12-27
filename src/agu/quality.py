@@ -115,27 +115,26 @@ def daily_bar_quality_report(connection: duckdb.DuckDBPyConnection) -> QualityRe
     return QualityReport("daily_bars", row_count, tuple(results))
 
 
-def _load_target_stocks(
+def _target_stocks_cte(
     connection: duckdb.DuckDBPyConnection,
     *,
     start_date: date,
     end_date: date,
     cutoff: datetime,
     exchanges: tuple[str, ...],
-) -> tuple[dict[str, tuple[str, date | None, date | None]], bool]:
+) -> tuple[str | None, list[object]]:
     has_versioned = int(
         connection.execute("SELECT COUNT(*) FROM instrument_master_versions").fetchone()[0]
     ) > 0
     if has_versioned:
-        rows = connection.execute(
-            """
-            WITH eligible AS (
+        cte = """
+            target_master_eligible AS (
                 SELECT instrument_id, exchange, instrument_type, list_date, delist_date,
                        source_asof, ingested_at, payload_hash
                 FROM instrument_master_versions
                 WHERE source_asof <= ? AND ingested_at <= ?
             ),
-            ranked AS (
+            target_master_ranked AS (
                 SELECT *,
                        COUNT(DISTINCT payload_hash) OVER (
                            PARTITION BY instrument_id, source_asof
@@ -144,63 +143,61 @@ def _load_target_stocks(
                            PARTITION BY instrument_id
                            ORDER BY source_asof DESC, ingested_at DESC, payload_hash
                        ) AS rn
-                FROM eligible
+                FROM target_master_eligible
+            ),
+            target_stocks AS (
+                SELECT instrument_id, exchange, list_date, delist_date
+                FROM target_master_ranked
+                WHERE rn = 1
+                  AND variants = 1
+                  AND instrument_type = 'stock'
+                  AND exchange IN (SELECT UNNEST(?))
+                  AND (list_date IS NULL OR list_date <= ?)
+                  AND (delist_date IS NULL OR delist_date >= ?)
             )
-            SELECT instrument_id, exchange, list_date, delist_date
-            FROM ranked
-            WHERE rn = 1
-              AND variants = 1
-              AND instrument_type = 'stock'
-              AND exchange IN (SELECT UNNEST(?))
-              AND (list_date IS NULL OR list_date <= ?)
-              AND (delist_date IS NULL OR delist_date >= ?)
-            """,
-            [cutoff, cutoff, list(exchanges), end_date, start_date],
-        ).fetchall()
-        return {r[0]: (r[1], r[2], r[3]) for r in rows}, True
+        """
+        return cte, [cutoff, cutoff, list(exchanges), end_date, start_date]
 
     has_canonical = int(
         connection.execute("SELECT COUNT(*) FROM instrument_master").fetchone()[0]
     ) > 0
     if has_canonical:
-        rows = connection.execute(
-            """
-            SELECT instrument_id, exchange, list_date, delist_date
-            FROM instrument_master
-            WHERE instrument_type = 'stock'
-              AND exchange IN (SELECT UNNEST(?))
-              AND (list_date IS NULL OR list_date <= ?)
-              AND (delist_date IS NULL OR delist_date >= ?)
-            """,
-            [list(exchanges), end_date, start_date],
-        ).fetchall()
-        return {r[0]: (r[1], r[2], r[3]) for r in rows}, True
+        cte = """
+            target_stocks AS (
+                SELECT instrument_id, exchange, list_date, delist_date
+                FROM instrument_master
+                WHERE instrument_type = 'stock'
+                  AND exchange IN (SELECT UNNEST(?))
+                  AND (list_date IS NULL OR list_date <= ?)
+                  AND (delist_date IS NULL OR delist_date >= ?)
+            )
+        """
+        return cte, [list(exchanges), end_date, start_date]
 
-    return {}, False
+    return None, []
 
 
-def _load_open_sessions_by_exchange(
+def _open_sessions_cte(
     connection: duckdb.DuckDBPyConnection,
     *,
     start_date: date,
     end_date: date,
     cutoff: datetime,
     exchanges: tuple[str, ...],
-) -> dict[str, tuple[date, ...]]:
+) -> tuple[str, list[object]]:
     has_versioned = int(
         connection.execute("SELECT COUNT(*) FROM trade_calendar_versions").fetchone()[0]
     ) > 0
     if has_versioned:
-        rows = connection.execute(
-            """
-            WITH eligible AS (
+        cte = """
+            cal_eligible AS (
                 SELECT exchange, trade_date, is_open, source_asof, ingested_at, payload_hash
                 FROM trade_calendar_versions
                 WHERE exchange IN (SELECT UNNEST(?))
                   AND trade_date BETWEEN ? AND ?
                   AND source_asof <= ? AND ingested_at <= ?
             ),
-            ranked AS (
+            cal_ranked AS (
                 SELECT *,
                        COUNT(DISTINCT payload_hash) OVER (
                            PARTITION BY exchange, trade_date, source_asof
@@ -209,32 +206,26 @@ def _load_open_sessions_by_exchange(
                            PARTITION BY exchange, trade_date
                            ORDER BY source_asof DESC, ingested_at DESC, payload_hash
                        ) AS rn
-                FROM eligible
+                FROM cal_eligible
+            ),
+            open_sessions AS (
+                SELECT exchange, trade_date
+                FROM cal_ranked
+                WHERE rn = 1 AND variants = 1 AND is_open = TRUE
             )
-            SELECT exchange, trade_date
-            FROM ranked
-            WHERE rn = 1 AND variants = 1 AND is_open = TRUE
-            ORDER BY exchange, trade_date
-            """,
-            [list(exchanges), start_date, end_date, cutoff, cutoff],
-        ).fetchall()
-    else:
-        rows = connection.execute(
-            """
+        """
+        return cte, [list(exchanges), start_date, end_date, cutoff, cutoff]
+
+    cte = """
+        open_sessions AS (
             SELECT exchange, trade_date
             FROM trade_calendar
             WHERE exchange IN (SELECT UNNEST(?))
               AND trade_date BETWEEN ? AND ?
               AND is_open = TRUE
-            ORDER BY exchange, trade_date
-            """,
-            [list(exchanges), start_date, end_date],
-        ).fetchall()
-
-    sessions: dict[str, list[date]] = {}
-    for exchange, trade_date in rows:
-        sessions.setdefault(str(exchange), []).append(trade_date)
-    return {exchange: tuple(dates) for exchange, dates in sessions.items()}
+        )
+    """
+    return cte, [list(exchanges), start_date, end_date]
 
 
 def daily_bar_coverage_report(
@@ -332,82 +323,90 @@ def daily_bar_coverage_report(
         for row in sample_rows
     )
 
-    stocks, has_master = _load_target_stocks(
+    target_cte, target_params = _target_stocks_cte(
         connection,
         start_date=start_date,
         end_date=end_date,
         cutoff=cutoff,
         exchanges=normalized_exchanges,
     )
-    sessions_by_exchange = _load_open_sessions_by_exchange(
+    sessions_cte, sessions_params = _open_sessions_cte(
         connection,
         start_date=start_date,
         end_date=end_date,
         cutoff=cutoff,
         exchanges=normalized_exchanges,
     )
-    all_open_sessions = sorted(
-        {d for dates in sessions_by_exchange.values() for d in dates}
-    )
-    calendar_open_sessions = len(all_open_sessions)
 
-    if has_master:
-        target_instruments = len(stocks)
+    expected_sessions: int | None = None
+    missing_sessions: int | None = None
+    session_coverage_pct: float | None = None
+
+    if target_cte is None:
+        calendar_open_sessions = int(
+            connection.execute(
+                f"WITH {sessions_cte} SELECT COUNT(DISTINCT trade_date) FROM open_sessions",
+                sessions_params,
+            ).fetchone()[0]
+        )
+        target_instruments = covered_instruments
+        instrument_coverage_pct = None
+    else:
+        (
+            target_instruments,
+            covered_in_target,
+            calendar_open_sessions,
+            expected_total,
+            observed_in_expected,
+        ) = connection.execute(
+            base_sql
+            + f", {target_cte}, {sessions_cte}"
+            + """
+            SELECT
+                (SELECT COUNT(*) FROM target_stocks) AS target_instruments,
+                (
+                    SELECT COUNT(DISTINCT ls.instrument_id)
+                    FROM latest_summary ls
+                    JOIN target_stocks ts ON ts.instrument_id = ls.instrument_id
+                    WHERE ls.variant_count = 1
+                ) AS covered_in_target,
+                (SELECT COUNT(DISTINCT trade_date) FROM open_sessions) AS calendar_open_sessions,
+                (
+                    SELECT COUNT(*)
+                    FROM target_stocks ts
+                    JOIN open_sessions os
+                      ON os.exchange = ts.exchange
+                     AND (ts.list_date IS NULL OR os.trade_date >= ts.list_date)
+                     AND (ts.delist_date IS NULL OR os.trade_date <= ts.delist_date)
+                ) AS expected_total,
+                (
+                    SELECT COUNT(*)
+                    FROM latest_summary ls
+                    JOIN target_stocks ts ON ts.instrument_id = ls.instrument_id
+                    JOIN open_sessions os
+                      ON os.exchange = ts.exchange
+                     AND os.trade_date = ls.trade_date
+                     AND (ts.list_date IS NULL OR os.trade_date >= ts.list_date)
+                     AND (ts.delist_date IS NULL OR os.trade_date <= ts.delist_date)
+                    WHERE ls.variant_count = 1
+                ) AS observed_in_expected
+            """,
+            [*bar_params, *target_params, *sessions_params],
+        ).fetchone()
+        target_instruments = int(target_instruments)
+        covered_in_target = int(covered_in_target)
+        calendar_open_sessions = int(calendar_open_sessions)
+        expected_total = int(expected_total)
+        observed_in_expected = int(observed_in_expected)
+
         if target_instruments > 0:
-            covered_in_target = int(
-                connection.execute(
-                    base_sql
-                    + """
-                    SELECT COUNT(DISTINCT instrument_id)
-                    FROM latest_summary
-                    WHERE variant_count = 1
-                      AND instrument_id IN (SELECT UNNEST(?))
-                    """,
-                    [*bar_params, list(stocks.keys())],
-                ).fetchone()[0]
-            )
             instrument_coverage_pct = round(
                 covered_in_target / target_instruments * 100.0, 4
             )
         else:
             instrument_coverage_pct = None
-    else:
-        target_instruments = covered_instruments
-        instrument_coverage_pct = None
 
-    expected_sessions: int | None = None
-    missing_sessions: int | None = None
-    session_coverage_pct: float | None = None
-    if has_master and calendar_open_sessions > 0:
-        expected_total = 0
-        observed_in_expected = 0
-        expected_by_instrument: dict[str, set[date]] = {}
-        for instrument_id, (exchange, list_date, delist_date) in stocks.items():
-            exchange_sessions = sessions_by_exchange.get(exchange, ())
-            active_dates = {
-                d
-                for d in exchange_sessions
-                if (list_date is None or d >= list_date)
-                and (delist_date is None or d <= delist_date)
-            }
-            if active_dates:
-                expected_by_instrument[instrument_id] = active_dates
-                expected_total += len(active_dates)
-
-        if expected_total > 0:
-            observed_rows = connection.execute(
-                base_sql
-                + """
-                SELECT instrument_id, trade_date
-                FROM latest_summary
-                WHERE variant_count = 1
-                  AND instrument_id IN (SELECT UNNEST(?))
-                """,
-                [*bar_params, list(expected_by_instrument.keys())],
-            ).fetchall()
-            for inst_id, t_date in observed_rows:
-                if t_date in expected_by_instrument.get(str(inst_id), set()):
-                    observed_in_expected += 1
+        if calendar_open_sessions > 0 and expected_total > 0:
             expected_sessions = expected_total
             missing_sessions = max(expected_total - observed_in_expected, 0)
             session_coverage_pct = round(
