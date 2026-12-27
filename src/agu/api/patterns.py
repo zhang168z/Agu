@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from agu.config import Settings
 from agu.pattern_forward import evaluate_forward_returns
+from agu.pattern_learning import scan_market_by_pattern_preferences
 from agu.pattern_matching import find_similar_patterns
 from agu.pattern_samples import (
     ChartSample,
@@ -125,6 +126,40 @@ class SimilarPatternResponse(BaseModel):
     limitations: list[str]
     matches: list[PatternMatchResponse]
     forward_evaluation: ForwardEvaluationResponse
+
+
+class SampleProfileSummaryResponse(BaseModel):
+    total_samples: int
+    preferred_samples: int
+    rejected_samples: int
+    neutral_samples: int
+    usable_preferred_signatures: int
+    usable_rejected_signatures: int
+    unusable_sample_ids: list[str]
+
+
+class PatternPreferenceMatchResponse(BaseModel):
+    instrument_id: str
+    name: str
+    exchange: str
+    start_date: date
+    end_date: date
+    best_preferred_similarity_pct: float | None
+    best_preferred_sample_id: str | None
+    best_rejected_similarity_pct: float | None
+    best_rejected_sample_id: str | None
+    preference_score: float
+
+
+class PatternPreferenceScanResponse(BaseModel):
+    trade_date: date
+    asof: datetime
+    window_sessions: int
+    profile: SampleProfileSummaryResponse
+    candidates_scanned: int
+    matches: list[PatternPreferenceMatchResponse]
+    warnings: list[str]
+    limitations: list[str]
 
 
 def _response(sample: ChartSample) -> ChartSampleResponse:
@@ -514,6 +549,65 @@ def build_patterns_router(settings: Settings) -> APIRouter:
                     )
                     for item in result.matches
                 ],
+            )
+        finally:
+            connection.close()
+
+    @router.get("/preference-scan", response_model=PatternPreferenceScanResponse)
+    def preference_scan(
+        trade_date: date,
+        asof: datetime,
+        limit: int = Query(default=20, ge=1, le=100),
+        min_preferred_similarity_pct: float = Query(default=0.0, ge=0.0, le=100.0),
+    ) -> PatternPreferenceScanResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        connection = _open_existing_database(read_only=True)
+        try:
+            try:
+                result = scan_market_by_pattern_preferences(
+                    connection,
+                    trade_date=trade_date,
+                    asof=asof,
+                    limit=limit,
+                    min_preferred_similarity_pct=min_preferred_similarity_pct,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            return PatternPreferenceScanResponse(
+                trade_date=result.trade_date,
+                asof=result.asof,
+                window_sessions=result.window_sessions,
+                profile=SampleProfileSummaryResponse(
+                    total_samples=result.profile.total_samples,
+                    preferred_samples=result.profile.preferred_samples,
+                    rejected_samples=result.profile.rejected_samples,
+                    neutral_samples=result.profile.neutral_samples,
+                    usable_preferred_signatures=result.profile.usable_preferred_signatures,
+                    usable_rejected_signatures=result.profile.usable_rejected_signatures,
+                    unusable_sample_ids=list(result.profile.unusable_sample_ids),
+                ),
+                candidates_scanned=result.candidates_scanned,
+                matches=[
+                    PatternPreferenceMatchResponse(
+                        instrument_id=item.instrument_id,
+                        name=item.name,
+                        exchange=item.exchange,
+                        start_date=item.start_date,
+                        end_date=item.end_date,
+                        best_preferred_similarity_pct=item.best_preferred_similarity_pct,
+                        best_preferred_sample_id=item.best_preferred_sample_id,
+                        best_rejected_similarity_pct=item.best_rejected_similarity_pct,
+                        best_rejected_sample_id=item.best_rejected_sample_id,
+                        preference_score=item.preference_score,
+                    )
+                    for item in result.matches
+                ],
+                warnings=list(result.warnings),
+                limitations=list(result.limitations),
             )
         finally:
             connection.close()

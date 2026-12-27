@@ -433,6 +433,36 @@ export interface SimilarPatternMatch {
   similarity_pct: number;
 }
 
+export interface PatternPreferenceScanResult {
+  trade_date: string;
+  asof: string;
+  window_sessions: number;
+  profile: {
+    total_samples: number;
+    preferred_samples: number;
+    rejected_samples: number;
+    neutral_samples: number;
+    usable_preferred_signatures: number;
+    usable_rejected_signatures: number;
+    unusable_sample_ids: string[];
+  };
+  candidates_scanned: number;
+  matches: Array<{
+    instrument_id: string;
+    name: string;
+    exchange: string;
+    start_date: string;
+    end_date: string;
+    best_preferred_similarity_pct: number | null;
+    best_preferred_sample_id: string | null;
+    best_rejected_similarity_pct: number | null;
+    best_rejected_sample_id: string | null;
+    preference_score: number;
+  }>;
+  warnings: string[];
+  limitations: string[];
+}
+
 export interface SimilarPatternResult {
   sample_id: string;
   sample_label: "preferred" | "rejected" | "neutral";
