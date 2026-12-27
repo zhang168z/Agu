@@ -37,6 +37,20 @@ def _split_csv_arg(value: str | None) -> list[str]:
     return [item.strip().upper() for item in value.split(",") if item.strip()]
 
 
+def _load_instruments_file(path_value: str) -> list[str]:
+    from pathlib import Path
+
+    path = Path(path_value).expanduser().resolve()
+    if not path.is_file():
+        raise SystemExit(f"--instruments-file not found: {path}")
+    items: list[str] = []
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if line:
+            items.append(line.upper())
+    return list(dict.fromkeys(items))
+
+
 def _build_settings(args: argparse.Namespace) -> FqgateSettings:
     base = FqgateSettings.from_env()
     return FqgateSettings(
@@ -102,6 +116,11 @@ def main() -> int:
         help="Comma-separated exchanges for --sync-calendar",
     )
     parser.add_argument("--instruments", default=None, help="Comma-separated stock IDs")
+    parser.add_argument(
+        "--instruments-file",
+        default=None,
+        help="Path to text file containing one SYMBOL.EXCHANGE per line (# comments allowed)",
+    )
     parser.add_argument("--from-master", action="store_true")
     parser.add_argument("--max-instruments", type=int, default=200)
     parser.add_argument("--indices", default=None, help="Comma-separated index IDs")
@@ -169,6 +188,10 @@ def main() -> int:
         return 0
 
     instrument_ids = _split_csv_arg(args.instruments)
+    if args.instruments_file:
+        instrument_ids = list(
+            dict.fromkeys([*instrument_ids, *_load_instruments_file(args.instruments_file)])
+        )
     index_ids = _split_csv_arg(args.indices)
     if not (
         args.sync_instruments
