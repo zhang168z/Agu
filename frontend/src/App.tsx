@@ -17,6 +17,7 @@ import {
   type ChartSample,
   type ChartSampleList,
   type SimilarPatternResult,
+  type PatternPreferenceScanResult,
   type TechnicalMomentumBacktestResult,
   type CostSensitivityResult,
   type WalkForwardBacktestResult,
@@ -219,6 +220,9 @@ export default function App() {
   const [sampleMessage, setSampleMessage] = useState("");
   const [patternResults, setPatternResults] = useState<Record<string, SimilarPatternResult>>({});
   const [patternBusyId, setPatternBusyId] = useState<string | null>(null);
+  const [prefScanBusy, setPrefScanBusy] = useState(false);
+  const [prefScanResult, setPrefScanResult] = useState<PatternPreferenceScanResult | null>(null);
+  const [prefScanError, setPrefScanError] = useState("");
   const [fundamentalInstrumentId, setFundamentalInstrumentId] = useState("");
   const [fundamentalSource, setFundamentalSource] = useState("");
   const [fundamentalBusy, setFundamentalBusy] = useState(false);
@@ -392,6 +396,23 @@ export default function App() {
     }
   };
 
+
+  const runPreferenceScan = async () => {
+    setPrefScanBusy(true);
+    setPrefScanError("");
+    const effectiveAsof = new Date().toISOString();
+    try {
+      const result = await getJson<PatternPreferenceScanResult>(
+        `/api/v1/patterns/preference-scan?trade_date=${tradeDate}&asof=${encodeURIComponent(effectiveAsof)}&limit=20`,
+      );
+      setPrefScanResult(result);
+    } catch (error) {
+      setPrefScanResult(null);
+      setPrefScanError(error instanceof Error ? error.message : "偏好扫描失败。");
+    } finally {
+      setPrefScanBusy(false);
+    }
+  };
 
   const findSampleMatches = async (sample: ChartSample) => {
     if (!sample.instrument_id || !sample.trade_date) {
@@ -2139,6 +2160,56 @@ export default function App() {
           ))}
           {data.samples.length === 0 && <div className="empty-state sample-empty">尚无图形样本。上传图表并标记反馈后，会出现在这里。</div>}
         </div>
+        <div className="screen-summary">
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={prefScanBusy}
+            onClick={() => void runPreferenceScan()}
+          >
+            {prefScanBusy ? "偏好扫描中…" : "按个人偏好扫描全市场"}
+          </button>
+          {prefScanResult && (
+            <>
+              <span>可用喜欢样本 {prefScanResult.profile.usable_preferred_signatures}</span>
+              <span>可用不喜欢样本 {prefScanResult.profile.usable_rejected_signatures}</span>
+              <span>扫描窗口 {prefScanResult.candidates_scanned}</span>
+            </>
+          )}
+        </div>
+        {prefScanError && <div className="error-strip">{prefScanError}</div>}
+        {prefScanResult && prefScanResult.matches.length > 0 && (
+          <div className="table-wrap" style={{ marginBottom: 14 }}>
+            <table>
+              <thead>
+                <tr><th>股票</th><th>窗口区间</th><th>最高喜欢相似度</th><th>最高不喜欢相似度</th><th>净偏好分</th><th>操作</th></tr>
+              </thead>
+              <tbody>
+                {prefScanResult.matches.map((m) => (
+                  <tr key={m.instrument_id}>
+                    <td><strong>{m.name}</strong><small> {m.instrument_id}</small></td>
+                    <td>{m.start_date}—{m.end_date}</td>
+                    <td>{m.best_preferred_similarity_pct == null ? "—" : `${m.best_preferred_similarity_pct.toFixed(1)}%`}</td>
+                    <td>{m.best_rejected_similarity_pct == null ? "—" : `${m.best_rejected_similarity_pct.toFixed(1)}%`}</td>
+                    <td className={m.preference_score >= 0 ? "positive-cell" : "negative-cell"}>{m.preference_score.toFixed(2)}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => {
+                          void runTechnicalAnalysis(true, m.instrument_id);
+                          document.getElementById("ta-workbench-anchor")?.scrollIntoView({ behavior: "smooth" });
+                        }}
+                      >
+                        看K线
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
         <div className="subtle-note">相似形态检索使用已关联股票的本地日线 OHLCV；未关联代码/日期的图片仍只作为人工样本保存。相似度是形态距离指标，不是未来收益预测。</div>
       </Panel>
       <Panel title="数据资产与质量" hint="本地 DuckDB · 只读概览">
