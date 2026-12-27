@@ -93,6 +93,7 @@ def calculate_technical_screen(
         decision_session=decision_session,
     )
     members = universe.members
+    allowed_exchanges: set[str] | None = None
     if exchanges is not None:
         allowed_exchanges = {
             exchange.strip().upper() for exchange in exchanges if exchange.strip()
@@ -127,8 +128,14 @@ def calculate_technical_screen(
             items=(),
         )
 
+    exchange_filter = ""
+    extra_params: list[object] = []
+    if allowed_exchanges is not None:
+        exchange_filter = "\n              AND i.exchange IN (SELECT UNNEST(?))"
+        extra_params.append(sorted(allowed_exchanges))
+
     rows = connection.execute(
-        """
+        f"""
         WITH master_ranked AS (
             SELECT *,
                    COUNT(DISTINCT payload_hash) OVER (
@@ -189,8 +196,7 @@ def calculate_technical_screen(
             JOIN session_bounds bounds ON bounds.exchange = i.exchange
             WHERE b.source_asof <= ? AND b.ingested_at <= ?
               AND b.trade_date >= bounds.start_date
-              AND b.trade_date <= ?
-              AND b.instrument_id IN (SELECT UNNEST(?))
+              AND b.trade_date <= ?{exchange_filter}
         ),
         bar_snapshot AS (
             SELECT * FROM bar_ranked
@@ -296,9 +302,11 @@ def calculate_technical_screen(
             cutoff,
             cutoff,
             trade_date,
-            universe_ids,
+            *extra_params,
         ],
     ).fetchall()
+
+    rows = [row for row in rows if row[0] in member_by_id]
 
     candidates: list[TechnicalCandidate] = []
     eligible = 0
