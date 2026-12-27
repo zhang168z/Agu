@@ -13,6 +13,36 @@ from typing import Any
 
 import duckdb
 
+from agu.bulk_sql import execute_bulk_values
+
+_DAILY_BAR_TYPES = (
+    "VARCHAR",
+    "DATE",
+    "DECIMAL(20, 6)",
+    "DECIMAL(20, 6)",
+    "DECIMAL(20, 6)",
+    "DECIMAL(20, 6)",
+    "BIGINT",
+    "DECIMAL(24, 4)",
+    "VARCHAR",
+    "TIMESTAMP",
+    "VARCHAR",
+)
+_DAILY_BAR_VERSION_TYPES = (
+    "VARCHAR",
+    "DATE",
+    "DECIMAL(20, 6)",
+    "DECIMAL(20, 6)",
+    "DECIMAL(20, 6)",
+    "DECIMAL(20, 6)",
+    "BIGINT",
+    "DECIMAL(24, 4)",
+    "VARCHAR",
+    "TIMESTAMP",
+    "VARCHAR",
+    "VARCHAR",
+)
+
 
 @dataclass(frozen=True, slots=True)
 class DailyBar:
@@ -244,21 +274,31 @@ def ingest_daily_bars(
                 )
                 version_chunk[version_key] = versioned
             if len(chunk) >= batch_size:
-                connection.executemany(_UPSERT_DAILY_BAR, list(chunk.values()))
+                execute_bulk_values(
+                    connection, _UPSERT_DAILY_BAR, _DAILY_BAR_TYPES, list(chunk.values())
+                )
                 processed += len(chunk)
                 chunk.clear()
             if len(version_chunk) >= batch_size:
-                connection.executemany(
-                    _INSERT_DAILY_BAR_VERSION, list(version_chunk.values())
+                execute_bulk_values(
+                    connection,
+                    _INSERT_DAILY_BAR_VERSION,
+                    _DAILY_BAR_VERSION_TYPES,
+                    list(version_chunk.values()),
                 )
                 version_chunk.clear()
 
         if chunk:
-            connection.executemany(_UPSERT_DAILY_BAR, list(chunk.values()))
+            execute_bulk_values(
+                connection, _UPSERT_DAILY_BAR, _DAILY_BAR_TYPES, list(chunk.values())
+            )
             processed += len(chunk)
         if version_chunk:
-            connection.executemany(
-                _INSERT_DAILY_BAR_VERSION, list(version_chunk.values())
+            execute_bulk_values(
+                connection,
+                _INSERT_DAILY_BAR_VERSION,
+                _DAILY_BAR_VERSION_TYPES,
+                list(version_chunk.values()),
             )
         if processed == 0:
             raise ValueError("daily-bar batch is empty")
