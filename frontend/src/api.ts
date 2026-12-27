@@ -264,6 +264,65 @@ export interface RelativeStrength {
   unavailable_reason: string | null;
 }
 
+export interface PaperAccount {
+  account_id: string;
+  name: string;
+  initial_cash: string;
+  cash: string;
+  realized_pnl_total: string;
+  total_fees_paid: string;
+  max_single_position_pct: string;
+  max_total_exposure_pct: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PaperPosition {
+  instrument_id: string;
+  quantity: number;
+  avg_cost: string;
+  market_price: string;
+  price_source: string;
+  market_value: string;
+  unrealized_pnl: string;
+  unrealized_pnl_pct: string | null;
+  weight_pct: string | null;
+  last_buy_date: string | null;
+}
+
+export interface PaperOrder {
+  order_id: string;
+  account_id: string;
+  trade_date: string;
+  instrument_id: string;
+  side: string;
+  quantity: number;
+  price: string;
+  status: string;
+  reason: string | null;
+  gross_notional: string;
+  commission: string;
+  stamp_tax: string;
+  transfer_fee: string;
+  total_fees: string;
+  realized_pnl: string | null;
+  strategy_ref: string | null;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface PaperAccountSummary {
+  account: PaperAccount;
+  market_value: string;
+  total_equity: string;
+  total_return_pct: string | null;
+  exposure_pct: string | null;
+  filled_orders: number;
+  rejected_orders: number;
+  positions: PaperPosition[];
+  warnings: string[];
+}
+
 export interface ResearchEvidenceItem {
   evidence_id: string;
   source_module: string;

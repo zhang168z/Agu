@@ -10,7 +10,7 @@ import duckdb
 
 from agu.config import Settings
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 
 class InsufficientDiskSpaceError(RuntimeError):
@@ -719,6 +719,68 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
             """)
             connection.execute(
                 "INSERT INTO agu_schema_migrations (version) VALUES (16)"
+            )
+
+        if current_version < 17:
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS paper_accounts (
+                    account_id VARCHAR PRIMARY KEY,
+                    name VARCHAR NOT NULL,
+                    initial_cash DECIMAL(20, 4) NOT NULL,
+                    cash DECIMAL(20, 4) NOT NULL,
+                    realized_pnl_total DECIMAL(20, 4) NOT NULL DEFAULT 0,
+                    total_fees_paid DECIMAL(20, 4) NOT NULL DEFAULT 0,
+                    max_single_position_pct DECIMAL(6, 4) NOT NULL DEFAULT 0.25,
+                    max_total_exposure_pct DECIMAL(6, 4) NOT NULL DEFAULT 0.90,
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    CHECK (initial_cash > 0),
+                    CHECK (cash >= 0),
+                    CHECK (max_single_position_pct > 0 AND max_single_position_pct <= 1),
+                    CHECK (max_total_exposure_pct > 0 AND max_total_exposure_pct <= 1)
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS paper_positions (
+                    account_id VARCHAR NOT NULL,
+                    instrument_id VARCHAR NOT NULL,
+                    quantity INTEGER NOT NULL,
+                    avg_cost DECIMAL(20, 6) NOT NULL,
+                    last_buy_date DATE,
+                    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (account_id, instrument_id),
+                    CHECK (quantity >= 0),
+                    CHECK (avg_cost >= 0)
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS paper_orders (
+                    order_id VARCHAR PRIMARY KEY,
+                    account_id VARCHAR NOT NULL,
+                    trade_date DATE NOT NULL,
+                    instrument_id VARCHAR NOT NULL,
+                    side VARCHAR NOT NULL,
+                    quantity INTEGER NOT NULL,
+                    price DECIMAL(20, 6) NOT NULL,
+                    status VARCHAR NOT NULL,
+                    reason VARCHAR,
+                    gross_notional DECIMAL(20, 4) NOT NULL DEFAULT 0,
+                    commission DECIMAL(20, 4) NOT NULL DEFAULT 0,
+                    stamp_tax DECIMAL(20, 4) NOT NULL DEFAULT 0,
+                    transfer_fee DECIMAL(20, 4) NOT NULL DEFAULT 0,
+                    total_fees DECIMAL(20, 4) NOT NULL DEFAULT 0,
+                    realized_pnl DECIMAL(20, 4),
+                    strategy_ref VARCHAR,
+                    notes VARCHAR,
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    CHECK (side IN ('buy', 'sell')),
+                    CHECK (status IN ('filled', 'rejected')),
+                    CHECK (quantity > 0),
+                    CHECK (price > 0)
+                )
+            """)
+            connection.execute(
+                "INSERT INTO agu_schema_migrations (version) VALUES (17)"
             )
 
         connection.execute("COMMIT")
