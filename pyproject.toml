@@ -23,6 +23,10 @@ dev = [
   "httpx>=0.27,<1.0",
   "ruff>=0.8,<1.0",
 ]
+free-data = [
+  "baostock>=0.8",
+  "akshare>=1.16",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agu"]
