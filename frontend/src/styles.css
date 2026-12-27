@@ -182,3 +182,27 @@ footer { color: #627487; font-size: 10px; line-height: 1.6; padding: 6px 2px; }
 .signal-bearish strong { color: #72d5a2; }
 .signal-neutral { border-color: #465466; background: #1c2733; }
 .signal-neutral strong { color: #cddbe7; }
+.agent-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.agent-card {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 9px;
+  border: 1px solid #2b3c4d;
+  background: #172330;
+}
+.agent-card-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+}
+.agent-card-head span { color: #8da1b5; font-size: 10px; }
+.agent-card p { margin: 0; font-size: 12px; color: #dbe6f0; line-height: 1.5; }
+.agent-card small { color: #90a3b6; font-size: 11px; line-height: 1.45; }
+@media (max-width: 760px) { .agent-grid { grid-template-columns: 1fr; } }

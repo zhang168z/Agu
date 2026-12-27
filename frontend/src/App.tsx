@@ -25,6 +25,7 @@ import {
   type IndicesOverview,
   type SentimentTrend,
   type MarketScanResult,
+  type MultiAgentResearchReport,
 } from "./api";
 
 interface DashboardData {
@@ -258,6 +259,12 @@ export default function App() {
   const [scanBusy, setScanBusy] = useState(false);
   const [scanResult, setScanResult] = useState<MarketScanResult | null>(null);
   const [scanError, setScanError] = useState("");
+  const [agentInstrumentId, setAgentInstrumentId] = useState("600519.SH");
+  const [agentBenchmarkId, setAgentBenchmarkId] = useState("000300.SH");
+  const [agentFundamentalSource, setAgentFundamentalSource] = useState("");
+  const [agentBusy, setAgentBusy] = useState(false);
+  const [agentReport, setAgentReport] = useState<MultiAgentResearchReport | null>(null);
+  const [agentError, setAgentError] = useState("");
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -439,6 +446,50 @@ export default function App() {
     transfer_fee_rate: "0.00001",
     slippage_bps: "10",
   });
+
+  const runMultiAgentResearch = async (useLatestNow = false) => {
+    const target = agentInstrumentId.trim().toUpperCase();
+    if (!target) {
+      setAgentError("请输入证券代码。");
+      setAgentReport(null);
+      return;
+    }
+    setAgentBusy(true);
+    setAgentError("");
+    const effectiveAsof = useLatestNow
+      ? new Date().toISOString()
+      : `${tradeDate}T${asofTime}:00+08:00`;
+    try {
+      const result = await postJson<MultiAgentResearchReport>(
+        "/api/v1/research/reports/generate",
+        {
+          instrument_id: target,
+          trade_date: tradeDate,
+          asof: effectiveAsof,
+          benchmark_index_id: agentBenchmarkId.trim().toUpperCase() || null,
+          fundamental_source: agentFundamentalSource.trim() || null,
+        },
+      );
+      setAgentReport(result);
+    } catch (error) {
+      setAgentReport(null);
+      setAgentError(error instanceof Error ? error.message : "生成投研报告失败。");
+    } finally {
+      setAgentBusy(false);
+    }
+  };
+
+  const downloadMarkdownReport = (report: MultiAgentResearchReport) => {
+    const blob = new Blob([report.markdown_report], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `agu_research_${report.instrument_id}_${report.trade_date}.md`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
 
   const runMarketScanner = async (useLatestNow = false, overridePreset?: string) => {
     const activePreset = overridePreset !== undefined ? overridePreset : scanPreset;
@@ -1469,6 +1520,100 @@ export default function App() {
               </div>
             )}
             <div className="subtle-note">{taResult.disclaimer}</div>
+          </>
+        )}
+      </Panel>
+
+      <Panel
+        title="AI 多智能体投研工作台"
+        hint="确定性计算 · 多角色协作 · 多空辩论 · 证据核验"
+      >
+        <div className="sample-upload">
+          <label>研究标的
+            <input value={agentInstrumentId} onChange={(e) => setAgentInstrumentId(e.target.value.toUpperCase())} placeholder="600519.SH" />
+          </label>
+          <label>基准指数
+            <input value={agentBenchmarkId} onChange={(e) => setAgentBenchmarkId(e.target.value.toUpperCase())} placeholder="000300.SH" />
+          </label>
+          <label>财报数据源（可选）
+            <input value={agentFundamentalSource} onChange={(e) => setAgentFundamentalSource(e.target.value)} placeholder="留空则标记数据不足" />
+          </label>
+          <div className="toggle-row">
+            <button type="button" disabled={agentBusy} onClick={() => void runMultiAgentResearch(true)}>
+              {agentBusy ? "生成中…" : "生成多智能体研报（最新已入库）"}
+            </button>
+            <button type="button" className="secondary-button" disabled={agentBusy} onClick={() => void runMultiAgentResearch(false)}>
+              按页面截止生成
+            </button>
+          </div>
+        </div>
+        {agentError && <div className="error-strip">{agentError}</div>}
+        {agentReport && (
+          <>
+            <div className="screen-summary">
+              <span><strong>{agentReport.instrument_name ?? agentReport.instrument_id}</strong>（{agentReport.instrument_id}）</span>
+              <span>综合立场：{agentReport.overall_stance}</span>
+              <span>确定性评分：{agentReport.conviction_score} / -100~100</span>
+              <span>风险等级：{agentReport.risk_review.risk_level}</span>
+              <span className={agentReport.audit.passed ? "positive-cell" : "risk-text"}>
+                证据核验：{agentReport.audit.passed ? "通过" : "未通过"}（{agentReport.audit.cited_evidence_ids}/{agentReport.audit.total_evidence_items}）
+              </span>
+              <button type="button" className="secondary-button" onClick={() => downloadMarkdownReport(agentReport)}>
+                下载 Markdown 研报
+              </button>
+            </div>
+            <div className="subtle-note">{agentReport.executive_summary}</div>
+            <div className="agent-grid">
+              {agentReport.analyst_opinions.map((op) => (
+                <article className="agent-card" key={op.role_id}>
+                  <div className="agent-card-head">
+                    <strong>{op.role_name}</strong>
+                    <span>{op.stance} · {op.confidence}</span>
+                  </div>
+                  <p>{op.summary}</p>
+                  {op.key_points.map((pt) => <small key={pt}>· {pt}</small>)}
+                </article>
+              ))}
+            </div>
+            <div className="content-grid">
+              <div className="agent-card">
+                <strong>多空辩论 · 多头论据</strong>
+                {agentReport.debate.bull_thesis.length > 0
+                  ? agentReport.debate.bull_thesis.map((t) => <small key={t}>+ {t}</small>)
+                  : <small>暂无显著多头论据。</small>}
+              </div>
+              <div className="agent-card">
+                <strong>多空辩论 · 空头论据</strong>
+                {agentReport.debate.bear_thesis.length > 0
+                  ? agentReport.debate.bear_thesis.map((t) => <small key={t}>- {t}</small>)
+                  : <small>暂无显著空头论据。</small>}
+              </div>
+            </div>
+            <div className="subtle-note">
+              <strong>平衡评估：</strong>{agentReport.debate.balance_assessment} ·{" "}
+              <strong>风控参考：</strong>{agentReport.risk_review.position_guidance}
+            </div>
+            <details className="subtle-note">
+              <summary>展开证据溯源表（{agentReport.evidence.length} 条）</summary>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>编号</th><th>来源模块</th><th>指标</th><th>数值</th><th>说明</th></tr>
+                  </thead>
+                  <tbody>
+                    {agentReport.evidence.map((ev) => (
+                      <tr key={ev.evidence_id}>
+                        <td>{ev.evidence_id}</td>
+                        <td>{ev.source_module}</td>
+                        <td>{ev.metric}</td>
+                        <td>{ev.value}</td>
+                        <td>{ev.note}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
           </>
         )}
       </Panel>
