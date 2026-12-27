@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -384,3 +385,184 @@ def test_api_endpoints_expose_fqgate_status_and_coverage_report(tmp_path: Path) 
         },
     )
     assert naive_resp.status_code == 422
+
+
+def test_coverage_report_handles_full_market_scale_and_list_delist_bounds(tmp_path: Path) -> None:
+    db = initialize_database(_make_settings(tmp_path))
+    asof = datetime(2026, 12, 15, 8, 0, tzinfo=UTC)
+    try:
+        instruments: list[Instrument] = []
+        for idx in range(4998):
+            exchange = "SH" if idx < 2500 else "SZ"
+            symbol = f"{600000 + idx:06d}" if exchange == "SH" else f"{idx:06d}"
+            instruments.append(
+                Instrument(
+                    f"{symbol}.{exchange}",
+                    symbol,
+                    exchange,
+                    f"Stock {idx}",
+                    "stock",
+                    "active",
+                    asof,
+                    list_date=date(2020, 1, 1),
+                )
+            )
+        instruments.append(
+            Instrument(
+                "688901.SH",
+                "688901",
+                "SH",
+                "Mid Window Listed",
+                "stock",
+                "active",
+                asof,
+                list_date=date(2026, 12, 17),
+            )
+        )
+        instruments.append(
+            Instrument(
+                "688902.SH",
+                "688902",
+                "SH",
+                "Mid Window Delisted",
+                "stock",
+                "delisted",
+                asof,
+                list_date=date(2020, 1, 1),
+                delist_date=date(2026, 12, 17),
+            )
+        )
+        instruments.append(
+            Instrument(
+                "920001.BJ",
+                "920001",
+                "BJ",
+                "Beijing Stock",
+                "stock",
+                "active",
+                asof,
+                list_date=date(2020, 1, 1),
+            )
+        )
+        import_instruments(db, instruments, source="ref", batch_id="scale-inst")
+
+        sessions = [date(2026, 12, 16), date(2026, 12, 17), date(2026, 12, 18)]
+        cal_rows = [
+            TradingSession(exchange, d, True, None, asof)
+            for exchange in ("SH", "SZ")
+            for d in sessions
+        ]
+        import_trading_calendar(db, cal_rows, source="ref", batch_id="scale-cal")
+
+        bar_asof = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
+        ingest_daily_bars(
+            db,
+            [
+                _bar("600000.SH", date(2026, 12, 16), "10.0", bar_asof),
+                _bar("600000.SH", date(2026, 12, 17), "10.1", bar_asof),
+                _bar("600000.SH", date(2026, 12, 18), "10.2", bar_asof),
+                # 12-16 is before list_date (2026-12-17): excluded from observed_in_expected.
+                _bar("688901.SH", date(2026, 12, 16), "20.0", bar_asof),
+                _bar("688901.SH", date(2026, 12, 17), "20.1", bar_asof),
+                # BJ stock is outside default ("SH", "SZ") exchanges.
+                _bar("920001.BJ", date(2026, 12, 16), "5.0", bar_asof),
+                _bar("920001.BJ", date(2026, 12, 17), "5.1", bar_asof),
+                _bar("920001.BJ", date(2026, 12, 18), "5.2", bar_asof),
+            ],
+            source="fqgate",
+            batch_id="scale-bars",
+        )
+
+        started = time.perf_counter()
+        report = daily_bar_coverage_report(
+            db,
+            source="fqgate",
+            start_date=date(2026, 12, 16),
+            end_date=date(2026, 12, 18),
+            asof=datetime.now(UTC) + timedelta(minutes=1),
+        )
+        elapsed = time.perf_counter() - started
+
+        expected_total = 4998 * 3 + 2 + 2
+        assert elapsed < 2.0
+        assert report.target_instruments == 5000
+        assert report.covered_instruments == 3
+        assert report.instrument_coverage_pct == round(2 / 5000 * 100.0, 4)
+        assert report.calendar_open_sessions == 3
+        assert report.expected_instrument_sessions == expected_total
+        assert report.observed_unambiguous_bars == 8
+        assert report.missing_instrument_sessions == expected_total - 4
+        assert report.session_coverage_pct == round(4 / expected_total * 100.0, 4)
+        assert report.ambiguous_key_count == 0
+    finally:
+        db.close()
+
+
+def test_coverage_report_canonical_fallback_without_versions(tmp_path: Path) -> None:
+    db = initialize_database(_make_settings(tmp_path))
+    try:
+        db.execute(
+            """
+            INSERT INTO instrument_master (
+                instrument_id, symbol, exchange, name, instrument_type,
+                list_date, delist_date, status, source, source_asof
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                "600000.SH",
+                "600000",
+                "SH",
+                "SPDB",
+                "stock",
+                date(2020, 1, 1),
+                None,
+                "active",
+                "legacy",
+                datetime(2026, 12, 15, 8, 0),
+            ],
+        )
+        db.execute(
+            """
+            INSERT INTO trade_calendar (
+                exchange, trade_date, is_open, previous_trade_date, source
+            ) VALUES (?, ?, ?, ?, ?), (?, ?, ?, ?, ?)
+            """,
+            [
+                "SH",
+                date(2026, 12, 16),
+                True,
+                date(2026, 12, 15),
+                "legacy",
+                "SH",
+                date(2026, 12, 17),
+                True,
+                date(2026, 12, 16),
+                "legacy",
+            ],
+        )
+        bar_asof = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
+        ingest_daily_bars(
+            db,
+            [_bar("600000.SH", date(2026, 12, 16), "10.0", bar_asof)],
+            source="fqgate",
+            batch_id="legacy-bar",
+        )
+
+        report = daily_bar_coverage_report(
+            db,
+            source="fqgate",
+            start_date=date(2026, 12, 16),
+            end_date=date(2026, 12, 17),
+            asof=datetime.now(UTC) + timedelta(minutes=1),
+        )
+        assert report.target_instruments == 1
+        assert report.covered_instruments == 1
+        assert report.instrument_coverage_pct == 100.0
+        assert report.calendar_open_sessions == 2
+        assert report.expected_instrument_sessions == 2
+        assert report.observed_unambiguous_bars == 1
+        assert report.missing_instrument_sessions == 1
+        assert report.session_coverage_pct == 50.0
+        assert report.ambiguous_key_count == 0
+    finally:
+        db.close()
