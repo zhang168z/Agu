@@ -22,6 +22,8 @@ import {
   type WalkForwardBacktestResult,
   type FundamentalSnapshotResult,
   type TechnicalAnalysisResult,
+  type IndicesOverview,
+  type SentimentTrend,
 } from "./api";
 
 interface DashboardData {
@@ -33,6 +35,8 @@ interface DashboardData {
   ladder: LimitLadder | null;
   regime: MarketRegime | null;
   sectors: SectorRotationItem[];
+  indicesOverview: IndicesOverview | null;
+  sentimentTrend: SentimentTrend | null;
   technical: TechnicalScreen | null;
   reviewWarnings: string[];
   samples: ChartSample[];
@@ -47,6 +51,8 @@ const emptyData: DashboardData = {
   ladder: null,
   regime: null,
   sectors: [],
+  indicesOverview: null,
+  sentimentTrend: null,
   technical: null,
   reviewWarnings: [],
   samples: [],
@@ -241,6 +247,7 @@ export default function App() {
   const [walkForwardBusy, setWalkForwardBusy] = useState(false);
   const [walkForwardResult, setWalkForwardResult] = useState<WalkForwardBacktestResult | null>(null);
   const [walkForwardError, setWalkForwardError] = useState("");
+  const [sectorSortBy, setSectorSortBy] = useState("return_5d_pct");
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -249,12 +256,14 @@ export default function App() {
     const requests = await Promise.allSettled([
       getJson<MarketDataSummary>("/api/v1/market-data/summary"),
       getJson<DailyReview>(`/api/v1/market-data/daily-review?index_id=${encodeURIComponent(indexId)}&trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`),
-      getJson<{ items: SectorRotationItem[] }>(`/api/v1/market-data/sectors/rotation?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&limit=20`),
+      getJson<{ items: SectorRotationItem[] }>(`/api/v1/market-data/sectors/rotation?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&limit=20&sort_by=${encodeURIComponent(sectorSortBy)}`),
       getJson<TechnicalScreen>(`/api/v1/market-data/screening/technical?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&limit=50&lookback_sessions=120`),
       getJson<ChartSampleList>("/api/v1/patterns/samples?limit=50"),
+      getJson<IndicesOverview>(`/api/v1/market-data/indices/overview?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`),
+      getJson<SentimentTrend>(`/api/v1/market-data/sentiment/trend?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&lookback_sessions=20`),
     ]);
     const next: DashboardData = { ...emptyData };
-    const labels = ["存储概览", "每日综合复盘", "行业轮动", "技术初筛", "图形样本库"];
+    const labels = ["存储概览", "每日综合复盘", "行业轮动", "技术初筛", "图形样本库", "多指数全景", "情绪趋势"];
     const failures: string[] = [];
     const assign = <T,>(index: number, setter: (value: T) => void) => {
       const result = requests[index];
@@ -274,10 +283,12 @@ export default function App() {
     assign<{ items: SectorRotationItem[] }>(2, (value) => { next.sectors = value.items; });
     assign<TechnicalScreen>(3, (value) => { next.technical = value; });
     assign<ChartSampleList>(4, (value) => { next.samples = value.items; });
+    assign<IndicesOverview>(5, (value) => { next.indicesOverview = value; });
+    assign<SentimentTrend>(6, (value) => { next.sentimentTrend = value; });
     setData(next);
     setErrors(failures);
     setLoading(false);
-  }, [tradeDate, asofTime, indexId]);
+  }, [tradeDate, asofTime, indexId, sectorSortBy]);
 
   useEffect(() => {
     void refresh();
@@ -768,6 +779,56 @@ export default function App() {
     };
   }, [taResult, taSubchart]);
 
+  const sentimentTrendOption = useMemo<EChartsOption>(() => {
+    const items = data.sentimentTrend?.items ?? [];
+    return {
+      tooltip: { trigger: "axis" },
+      legend: { top: 0, textStyle: { color: "#9aa8b8", fontSize: 11 } },
+      grid: { left: 52, right: 58, top: 32, bottom: 36 },
+      xAxis: {
+        type: "category",
+        data: items.map((item) => item.trade_date),
+        axisLabel: { color: "#9aa8b8" },
+        axisLine: { lineStyle: { color: "#344354" } },
+      },
+      yAxis: [
+        {
+          type: "value",
+          name: "上涨%",
+          min: 0,
+          max: 100,
+          axisLabel: { color: "#9aa8b8", formatter: "{value}%" },
+          splitLine: { lineStyle: { color: "#263544" } },
+        },
+        {
+          type: "value",
+          name: "成交额(亿)",
+          axisLabel: { color: "#9aa8b8" },
+          splitLine: { show: false },
+        },
+      ],
+      series: [
+        {
+          type: "bar",
+          name: "成交额(亿)",
+          yAxisIndex: 1,
+          itemStyle: { color: "#325270" },
+          data: items.map((item) => item.total_turnover == null
+            ? null
+            : Number((Number(item.total_turnover) / 100_000_000).toFixed(2))),
+        },
+        {
+          type: "line",
+          name: "上涨占比%",
+          smooth: true,
+          showSymbol: false,
+          lineStyle: { width: 2, color: "#f6c95e" },
+          data: items.map((item) => item.advance_ratio_pct),
+        },
+      ],
+    };
+  }, [data.sentimentTrend]);
+
   const sectorOption = useMemo<EChartsOption>(() => ({
     tooltip: { trigger: "axis", formatter: "{b}<br/>{a}: {c}%" },
     grid: { left: 58, right: 24, top: 24, bottom: 56 },
@@ -915,10 +976,99 @@ export default function App() {
           </div>
         </Panel>
 
-        <Panel title="行业轮动" hint="按 5 日涨跌幅排序">
-          {data.sectors.length > 0
-            ? <ReactECharts option={sectorOption} style={{ height: 330 }} notMerge />
-            : <div className="empty-state">暂无可用行业数据。需先导入行业主表、历史成分和行业日线。</div>}
+        <Panel title="行业轮动" hint="多周期相对强弱 · 严格时点版本">
+          <div className="quick-chips">
+            <span>排序依据：</span>
+            {[
+              ["return_5d_pct", "5日涨幅"],
+              ["return_1d_pct", "1日涨幅"],
+              ["return_20d_pct", "20日涨幅"],
+              ["rs_5d_pct", "5日超额RS"],
+              ["rank_change", "排名跃升"],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={sectorSortBy === key ? "active-chip" : ""}
+                onClick={() => setSectorSortBy(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {data.sectors.length > 0 ? (
+            <>
+              <ReactECharts option={sectorOption} style={{ height: 260 }} notMerge />
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>行业</th><th>1日</th><th>5日</th><th>10日</th><th>20日</th><th>RS5日</th><th>阶段</th></tr>
+                  </thead>
+                  <tbody>
+                    {data.sectors.slice(0, 12).map((item) => (
+                      <tr key={item.sector_id}>
+                        <td>{item.sector_name}</td>
+                        <td>{item.return_1d_pct == null ? "—" : `${formatNumber(item.return_1d_pct)}%`}</td>
+                        <td>{item.return_5d_pct == null ? "—" : `${formatNumber(item.return_5d_pct)}%`}</td>
+                        <td>{item.return_10d_pct == null ? "—" : `${formatNumber(item.return_10d_pct)}%`}</td>
+                        <td>{item.return_20d_pct == null ? "—" : `${formatNumber(item.return_20d_pct)}%`}</td>
+                        <td>{item.rs_5d_pct == null ? "—" : `${formatNumber(item.rs_5d_pct)}%`}</td>
+                        <td>{item.rotation_stage ?? "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : (
+            <div className="empty-state">暂无可用行业数据。需先导入行业主表、历史成分和行业日线。</div>
+          )}
+        </Panel>
+      </section>
+
+      <section className="content-grid">
+        <Panel title="多指数全景与风格分化" hint="大盘 vs 成长">
+          <div className="screen-summary">
+            <span>多头 {data.indicesOverview?.bullish_count ?? 0}</span>
+            <span>震荡 {data.indicesOverview?.mixed_count ?? 0}</span>
+            <span>空头 {data.indicesOverview?.bearish_count ?? 0}</span>
+            <span>风格倾向：{data.indicesOverview?.style_divergence.style_bias ?? "—"}</span>
+            <span>5日成长-大盘：{data.indicesOverview?.style_divergence.growth_vs_large_5d_pct == null ? "—" : `${formatNumber(data.indicesOverview.style_divergence.growth_vs_large_5d_pct, 2)}%`}</span>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>指数</th><th>收盘</th><th>5日</th><th>20日</th><th>年化波动</th><th>趋势</th></tr>
+              </thead>
+              <tbody>
+                {(data.indicesOverview?.items ?? []).map((item) => (
+                  <tr key={item.index_id}>
+                    <td>{item.index_id}</td>
+                    <td>{formatNumber(item.latest_close, 2)}</td>
+                    <td>{item.return_5d_pct == null ? "—" : `${formatNumber(item.return_5d_pct, 2)}%`}</td>
+                    <td>{item.return_20d_pct == null ? "—" : `${formatNumber(item.return_20d_pct, 2)}%`}</td>
+                    <td>{item.annualized_volatility_20d_pct == null ? "—" : `${formatNumber(item.annualized_volatility_20d_pct, 2)}%`}</td>
+                    <td>{item.trend_signal}</td>
+                  </tr>
+                ))}
+                {!(data.indicesOverview?.items.length) && (
+                  <tr><td colSpan={6}>暂无指数数据。</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+
+        <Panel title="市场情绪时序趋势（近 20 交易日）" hint="上涨占比与已观测成交额">
+          <div className="screen-summary">
+            <span>有效交易日 {data.sentimentTrend?.sessions_count ?? 0}</span>
+            <span>偏强日(≥60%) {data.sentimentTrend?.strong_breadth_sessions ?? 0}</span>
+            <span>偏弱日(≤40%) {data.sentimentTrend?.weak_breadth_sessions ?? 0}</span>
+            <span>最新净强势(±5%) {data.sentimentTrend?.latest_net_strong_count ?? "—"}</span>
+          </div>
+          {data.sentimentTrend?.items.length
+            ? <ReactECharts option={sentimentTrendOption} style={{ height: 260 }} notMerge />
+            : <div className="empty-state">暂无情绪时序数据。</div>}
         </Panel>
       </section>
 

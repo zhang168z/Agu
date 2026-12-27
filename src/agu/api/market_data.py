@@ -26,7 +26,13 @@ from agu.market_review_store import (
     list_market_review_snapshots,
     persist_market_review_snapshot,
 )
+from agu.market_sentiment import (
+    DEFAULT_OVERVIEW_INDICES,
+    calculate_indices_overview,
+    calculate_sentiment_trend,
+)
 from agu.quality import daily_bar_coverage_report
+from agu.sector_rotation import calculate_sector_rotation
 from agu.storage import open_database
 from agu.technical_analysis import calculate_technical_analysis
 from agu.technical_screen import calculate_technical_screen
@@ -200,15 +206,72 @@ class SectorRotationItem(BaseModel):
     sector_type: str
     latest_trade_date: date | None
     latest_close: Decimal | None
+    return_1d_pct: float | None = None
     return_5d_pct: float | None
+    return_10d_pct: float | None = None
     return_20d_pct: float | None
+    rs_5d_pct: float | None = None
+    rs_20d_pct: float | None = None
+    turnover_ratio_5d: float | None = None
+    rank_5d: int | None = None
+    rank_20d: int | None = None
+    rank_change: int | None = None
+    rotation_stage: str = "insufficient_history"
     member_count: int | None
 
 
 class SectorRotationResponse(BaseModel):
     trade_date: date
     asof: datetime
+    benchmark_index_id: str | None = None
+    sort_by: str = "return_5d_pct"
+    sector_type: str | None = None
     items: list[SectorRotationItem]
+
+
+class StyleDivergenceResponse(BaseModel):
+    large_cap_index_id: str
+    growth_index_id: str
+    growth_vs_large_5d_pct: float | None
+    growth_vs_large_20d_pct: float | None
+    style_bias: str
+
+
+class IndicesOverviewResponse(BaseModel):
+    trade_date: date
+    asof: datetime
+    bullish_count: int
+    mixed_count: int
+    bearish_count: int
+    unavailable_count: int
+    style_divergence: StyleDivergenceResponse
+    items: list[IndexRegimeResponse]
+
+
+class SentimentTrendPointResponse(BaseModel):
+    trade_date: date
+    observed_count: int
+    advancers: int
+    decliners: int
+    unchanged: int
+    advance_ratio_pct: float | None
+    median_return_pct: float | None
+    total_turnover: Decimal | None
+    up_5pct_count: int
+    down_5pct_count: int
+    net_strong_count: int
+
+
+class SentimentTrendResponse(BaseModel):
+    trade_date: date
+    asof: datetime
+    lookback_sessions: int
+    sessions_count: int
+    strong_breadth_sessions: int
+    weak_breadth_sessions: int
+    latest_advance_ratio_pct: float | None
+    latest_net_strong_count: int | None
+    items: list[SentimentTrendPointResponse]
 
 
 class IndexRegimeResponse(BaseModel):
@@ -1406,6 +1469,9 @@ def build_market_data_router(settings: Settings) -> APIRouter:
         trade_date: date,
         asof: datetime,
         limit: int = Query(default=30, ge=1, le=200),
+        sector_type: str | None = None,
+        sort_by: str = Query(default="return_5d_pct"),
+        benchmark_index_id: str | None = Query(default="000300.SH"),
     ) -> SectorRotationResponse:
         if asof.tzinfo is None:
             raise HTTPException(status_code=422, detail="asof must include a timezone offset")
@@ -1414,99 +1480,149 @@ def build_market_data_router(settings: Settings) -> APIRouter:
         except FileNotFoundError as exc:
             raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
         try:
-            cutoff = asof.astimezone(UTC).replace(tzinfo=None)
-            rows = connection.execute(
-                """
-                WITH bar_candidates AS (
-                    SELECT *, COUNT(DISTINCT payload_hash) OVER (
-                        PARTITION BY sector_id, trade_date, source_asof
-                    ) AS version_conflicts
-                    FROM sector_daily_bar_versions
-                    WHERE trade_date <= ? AND source_asof <= ? AND ingested_at <= ?
-                ),
-                bar_versions AS (
-                    SELECT * FROM bar_candidates WHERE version_conflicts = 1
-                    QUALIFY ROW_NUMBER() OVER (
-                        PARTITION BY sector_id, trade_date
-                        ORDER BY source_asof DESC, ingested_at DESC, source, payload_hash
-                    ) = 1
-                ),
-                ranked AS (
-                    SELECT sector_id, trade_date, close,
-                           ROW_NUMBER() OVER (
-                               PARTITION BY sector_id ORDER BY trade_date DESC
-                           ) AS rn
-                    FROM bar_versions
-                ),
-                performance AS (
-                    SELECT sector_id,
-                           MAX(trade_date) FILTER (WHERE rn=1) AS latest_trade_date,
-                           MAX(close) FILTER (WHERE rn=1) AS latest_close,
-                           MAX(close) FILTER (WHERE rn=6) AS close_5d_ago,
-                           MAX(close) FILTER (WHERE rn=21) AS close_20d_ago
-                    FROM ranked WHERE rn <= 21 GROUP BY sector_id
-                ),
-                sector_candidates AS (
-                    SELECT *, COUNT(DISTINCT payload_hash) OVER (
-                        PARTITION BY sector_id, source_asof
-                    ) AS version_conflicts
-                    FROM sector_master_versions
-                    WHERE source_asof <= ? AND ingested_at <= ?
-                ),
-                sectors AS (
-                    SELECT * FROM sector_candidates WHERE version_conflicts = 1
-                    QUALIFY ROW_NUMBER() OVER (
-                        PARTITION BY sector_id
-                        ORDER BY source_asof DESC, ingested_at DESC, source, payload_hash
-                    ) = 1
-                ),
-                membership_candidates AS (
-                    SELECT *, COUNT(DISTINCT payload_hash) OVER (
-                        PARTITION BY sector_id, instrument_id, effective_from, source_asof
-                    ) AS version_conflicts
-                    FROM sector_membership_versions
-                    WHERE source_asof <= ? AND ingested_at <= ?
-                ),
-                memberships AS (
-                    SELECT * FROM membership_candidates WHERE version_conflicts = 1
-                    QUALIFY ROW_NUMBER() OVER (
-                        PARTITION BY sector_id, instrument_id, effective_from
-                        ORDER BY source_asof DESC, ingested_at DESC, source, payload_hash
-                    ) = 1
+            try:
+                result = calculate_sector_rotation(
+                    connection,
+                    trade_date,
+                    asof=asof,
+                    limit=limit,
+                    sector_type=sector_type,
+                    sort_by=sort_by,
+                    benchmark_index_id=benchmark_index_id,
                 )
-                SELECT s.sector_id, s.sector_name, s.sector_type,
-                       p.latest_trade_date, p.latest_close,
-                       CASE WHEN p.close_5d_ago IS NOT NULL
-                            THEN (p.latest_close / p.close_5d_ago - 1) * 100 END,
-                       CASE WHEN p.close_20d_ago IS NOT NULL
-                            THEN (p.latest_close / p.close_20d_ago - 1) * 100 END,
-                       (SELECT COUNT(*) FROM memberships m
-                        WHERE m.sector_id=s.sector_id
-                          AND m.effective_from <= ?
-                          AND (m.effective_to IS NULL OR m.effective_to >= ?))
-                FROM sectors s
-                LEFT JOIN performance p ON p.sector_id=s.sector_id
-                ORDER BY CASE WHEN p.close_5d_ago IS NULL THEN 1 ELSE 0 END,
-                         (p.latest_close / NULLIF(p.close_5d_ago, 0) - 1) DESC NULLS LAST,
-                         s.sector_id
-                LIMIT ?
-                """,
-                [
-                    trade_date, cutoff, cutoff, cutoff, cutoff, cutoff,
-                    cutoff, trade_date, trade_date, limit,
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            return SectorRotationResponse(
+                trade_date=result.trade_date,
+                asof=result.asof,
+                benchmark_index_id=result.benchmark_index_id,
+                sort_by=result.sort_by,
+                sector_type=result.sector_type,
+                items=[
+                    SectorRotationItem(
+                        sector_id=item.sector_id,
+                        sector_name=item.sector_name,
+                        sector_type=item.sector_type,
+                        latest_trade_date=item.latest_trade_date,
+                        latest_close=item.latest_close,
+                        return_1d_pct=item.return_1d_pct,
+                        return_5d_pct=item.return_5d_pct,
+                        return_10d_pct=item.return_10d_pct,
+                        return_20d_pct=item.return_20d_pct,
+                        rs_5d_pct=item.rs_5d_pct,
+                        rs_20d_pct=item.rs_20d_pct,
+                        turnover_ratio_5d=item.turnover_ratio_5d,
+                        rank_5d=item.rank_5d,
+                        rank_20d=item.rank_20d,
+                        rank_change=item.rank_change,
+                        rotation_stage=item.rotation_stage,
+                        member_count=item.member_count,
+                    )
+                    for item in result.items
                 ],
-            ).fetchall()
-            items = [
-                SectorRotationItem(
-                    sector_id=row[0], sector_name=row[1], sector_type=row[2],
-                    latest_trade_date=row[3], latest_close=row[4],
-                    return_5d_pct=None if row[5] is None else float(row[5]),
-                    return_20d_pct=None if row[6] is None else float(row[6]),
-                    member_count=None if row[7] == 0 else int(row[7]),
+            )
+        finally:
+            connection.close()
+
+    @router.get("/indices/overview", response_model=IndicesOverviewResponse)
+    def indices_overview(
+        trade_date: date,
+        asof: datetime,
+        index_ids: str | None = None,
+    ) -> IndicesOverviewResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(status_code=422, detail="asof must include a timezone offset")
+        parsed_ids = (
+            tuple(item.strip() for item in index_ids.split(",") if item.strip())
+            if index_ids is not None and index_ids.strip()
+            else DEFAULT_OVERVIEW_INDICES
+        )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
+        try:
+            try:
+                overview = calculate_indices_overview(
+                    connection, trade_date, asof=asof, index_ids=parsed_ids
                 )
-                for row in rows
-            ]
-            return SectorRotationResponse(trade_date=trade_date, asof=cutoff, items=items)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            return IndicesOverviewResponse(
+                trade_date=overview.trade_date,
+                asof=overview.asof,
+                bullish_count=overview.bullish_count,
+                mixed_count=overview.mixed_count,
+                bearish_count=overview.bearish_count,
+                unavailable_count=overview.unavailable_count,
+                style_divergence=StyleDivergenceResponse(
+                    large_cap_index_id=overview.style_divergence.large_cap_index_id,
+                    growth_index_id=overview.style_divergence.growth_index_id,
+                    growth_vs_large_5d_pct=overview.style_divergence.growth_vs_large_5d_pct,
+                    growth_vs_large_20d_pct=overview.style_divergence.growth_vs_large_20d_pct,
+                    style_bias=overview.style_divergence.style_bias,
+                ),
+                items=[
+                    IndexRegimeResponse(
+                        **{
+                            field: getattr(item, field)
+                            for field in IndexRegimeResponse.model_fields
+                        }
+                    )
+                    for item in overview.items
+                ],
+            )
+        finally:
+            connection.close()
+
+    @router.get("/sentiment/trend", response_model=SentimentTrendResponse)
+    def sentiment_trend(
+        trade_date: date,
+        asof: datetime,
+        lookback_sessions: int = Query(default=20, ge=5, le=60),
+    ) -> SentimentTrendResponse:
+        if asof.tzinfo is None:
+            raise HTTPException(status_code=422, detail="asof must include a timezone offset")
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
+        try:
+            try:
+                trend = calculate_sentiment_trend(
+                    connection,
+                    trade_date,
+                    asof=asof,
+                    lookback_sessions=lookback_sessions,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            return SentimentTrendResponse(
+                trade_date=trend.trade_date,
+                asof=trend.asof,
+                lookback_sessions=trend.lookback_sessions,
+                sessions_count=trend.sessions_count,
+                strong_breadth_sessions=trend.strong_breadth_sessions,
+                weak_breadth_sessions=trend.weak_breadth_sessions,
+                latest_advance_ratio_pct=trend.latest_advance_ratio_pct,
+                latest_net_strong_count=trend.latest_net_strong_count,
+                items=[
+                    SentimentTrendPointResponse(
+                        trade_date=item.trade_date,
+                        observed_count=item.observed_count,
+                        advancers=item.advancers,
+                        decliners=item.decliners,
+                        unchanged=item.unchanged,
+                        advance_ratio_pct=item.advance_ratio_pct,
+                        median_return_pct=item.median_return_pct,
+                        total_turnover=item.total_turnover,
+                        up_5pct_count=item.up_5pct_count,
+                        down_5pct_count=item.down_5pct_count,
+                        net_strong_count=item.net_strong_count,
+                    )
+                    for item in trend.items
+                ],
+            )
         finally:
             connection.close()
 

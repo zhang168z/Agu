@@ -85,9 +85,79 @@ export interface SectorRotationItem {
   sector_type: string;
   latest_trade_date: string | null;
   latest_close: string | null;
+  return_1d_pct?: number | null;
+  return_5d_pct: number | null;
+  return_10d_pct?: number | null;
+  return_20d_pct: number | null;
+  rs_5d_pct?: number | null;
+  rs_20d_pct?: number | null;
+  turnover_ratio_5d?: number | null;
+  rank_5d?: number | null;
+  rank_20d?: number | null;
+  rank_change?: number | null;
+  rotation_stage?: string;
+  member_count: number | null;
+}
+
+export interface IndexRegimeItem {
+  index_id: string;
+  requested_trade_date: string;
+  asof: string;
+  latest_trade_date: string | null;
+  observed_bars: number;
+  latest_close: number | null;
   return_5d_pct: number | null;
   return_20d_pct: number | null;
-  member_count: number | null;
+  sma20: number | null;
+  sma60: number | null;
+  annualized_volatility_20d_pct: number | null;
+  max_drawdown_60d_pct: number | null;
+  trend_signal: string;
+}
+
+export interface StyleDivergence {
+  large_cap_index_id: string;
+  growth_index_id: string;
+  growth_vs_large_5d_pct: number | null;
+  growth_vs_large_20d_pct: number | null;
+  style_bias: string;
+}
+
+export interface IndicesOverview {
+  trade_date: string;
+  asof: string;
+  bullish_count: number;
+  mixed_count: number;
+  bearish_count: number;
+  unavailable_count: number;
+  style_divergence: StyleDivergence;
+  items: IndexRegimeItem[];
+}
+
+export interface SentimentTrendPoint {
+  trade_date: string;
+  observed_count: number;
+  advancers: number;
+  decliners: number;
+  unchanged: number;
+  advance_ratio_pct: number | null;
+  median_return_pct: number | null;
+  total_turnover: string | null;
+  up_5pct_count: number;
+  down_5pct_count: number;
+  net_strong_count: number;
+}
+
+export interface SentimentTrend {
+  trade_date: string;
+  asof: string;
+  lookback_sessions: number;
+  sessions_count: number;
+  strong_breadth_sessions: number;
+  weak_breadth_sessions: number;
+  latest_advance_ratio_pct: number | null;
+  latest_net_strong_count: number | null;
+  items: SentimentTrendPoint[];
 }
 
 export async function getJson<T>(path: string): Promise<T> {
