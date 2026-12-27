@@ -27,6 +27,9 @@ import {
   type SentimentTrend,
   type MarketScanResult,
   type MultiAgentResearchReport,
+  type PaperAccount,
+  type PaperAccountSummary,
+  type PaperOrder,
 } from "./api";
 
 interface DashboardData {
@@ -269,6 +272,19 @@ export default function App() {
   const [agentBusy, setAgentBusy] = useState(false);
   const [agentReport, setAgentReport] = useState<MultiAgentResearchReport | null>(null);
   const [agentError, setAgentError] = useState("");
+  const [paperAccounts, setPaperAccounts] = useState<PaperAccount[]>([]);
+  const [paperSelectedId, setPaperSelectedId] = useState("");
+  const [paperSummary, setPaperSummary] = useState<PaperAccountSummary | null>(null);
+  const [paperOrders, setPaperOrders] = useState<PaperOrder[]>([]);
+  const [paperNewName, setPaperNewName] = useState("主研究模拟账户");
+  const [paperNewCash, setPaperNewCash] = useState("1000000");
+  const [paperOrderInst, setPaperOrderInst] = useState("600519.SH");
+  const [paperOrderSide, setPaperOrderSide] = useState<"buy" | "sell">("buy");
+  const [paperOrderQty, setPaperOrderQty] = useState("100");
+  const [paperOrderPrice, setPaperOrderPrice] = useState("1500");
+  const [paperOrderNotes, setPaperOrderNotes] = useState("");
+  const [paperMessage, setPaperMessage] = useState("");
+  const [paperBusy, setPaperBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -467,6 +483,77 @@ export default function App() {
     transfer_fee_rate: "0.00001",
     slippage_bps: "10",
   });
+
+  const loadPaperAccounts = useCallback(async (preferredId?: string) => {
+    try {
+      const list = await getJson<PaperAccount[]>("/api/v1/paper-trading/accounts");
+      setPaperAccounts(list);
+      const targetId = preferredId || paperSelectedId || list[0]?.account_id || "";
+      if (targetId) {
+        setPaperSelectedId(targetId);
+        const [sum, ords] = await Promise.all([
+          getJson<PaperAccountSummary>(`/api/v1/paper-trading/accounts/${targetId}`),
+          getJson<PaperOrder[]>(`/api/v1/paper-trading/accounts/${targetId}/orders?limit=50`),
+        ]);
+        setPaperSummary(sum);
+        setPaperOrders(ords);
+      } else {
+        setPaperSummary(null);
+        setPaperOrders([]);
+      }
+    } catch (error) {
+      setPaperMessage(error instanceof Error ? error.message : "模拟账户读取失败。");
+    }
+  }, [paperSelectedId]);
+
+  const createPaperAccount = async () => {
+    setPaperBusy(true);
+    setPaperMessage("");
+    try {
+      const acc = await postJson<PaperAccount>("/api/v1/paper-trading/accounts", {
+        name: paperNewName.trim() || "模拟账户",
+        initial_cash: paperNewCash.trim() || "1000000",
+      });
+      setPaperMessage(`已创建模拟账户：${acc.name}（${acc.account_id}）`);
+      await loadPaperAccounts(acc.account_id);
+    } catch (error) {
+      setPaperMessage(error instanceof Error ? error.message : "创建模拟账户失败。");
+    } finally {
+      setPaperBusy(false);
+    }
+  };
+
+  const submitPaperOrder = async () => {
+    if (!paperSelectedId) {
+      setPaperMessage("请先创建或选择一个模拟账户。");
+      return;
+    }
+    setPaperBusy(true);
+    setPaperMessage("");
+    try {
+      const ord = await postJson<PaperOrder>(
+        `/api/v1/paper-trading/accounts/${paperSelectedId}/orders`,
+        {
+          trade_date: tradeDate,
+          instrument_id: paperOrderInst.trim().toUpperCase(),
+          side: paperOrderSide,
+          quantity: Number(paperOrderQty),
+          price: paperOrderPrice.trim(),
+          notes: paperOrderNotes.trim() || null,
+        },
+      );
+      setPaperMessage(
+        ord.status === "filled"
+          ? `模拟成交：${ord.side} ${ord.instrument_id} ${ord.quantity}股 @ ${ord.price}（费用 ${ord.total_fees}）`
+          : `风控拒单：${ord.reason ?? "未通过校验"}`,
+      );
+      await loadPaperAccounts(paperSelectedId);
+    } catch (error) {
+      setPaperMessage(error instanceof Error ? error.message : "下单失败。");
+    } finally {
+      setPaperBusy(false);
+    }
+  };
 
   const runMultiAgentResearch = async (useLatestNow = false) => {
     const target = agentInstrumentId.trim().toUpperCase();
@@ -2075,6 +2162,125 @@ export default function App() {
               <summary>查看 Walk-forward 假设与限制</summary>
               <ul>{walkForwardResult.assumptions.map((item) => <li key={item}>{item}</li>)}</ul>
             </details>
+          </>
+        )}
+      </Panel>
+
+      <Panel
+        title="模拟交易与风控工作台"
+        hint="虚拟账户 · A 股 T+1 与仓位风控 · 绝不连接券商实盘"
+      >
+        <div className="sample-upload">
+          <label>新模拟账户名
+            <input value={paperNewName} onChange={(e) => setPaperNewName(e.target.value)} />
+          </label>
+          <label>初始资金（元）
+            <input inputMode="decimal" value={paperNewCash} onChange={(e) => setPaperNewCash(e.target.value)} />
+          </label>
+          <div className="toggle-row">
+            <button type="button" disabled={paperBusy} onClick={() => void createPaperAccount()}>
+              创建模拟账户
+            </button>
+            <button type="button" className="secondary-button" disabled={paperBusy} onClick={() => void loadPaperAccounts()}>
+              刷新账户
+            </button>
+          </div>
+          {paperAccounts.length > 0 && (
+            <label>当前账户
+              <select
+                value={paperSelectedId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setPaperSelectedId(id);
+                  void loadPaperAccounts(id);
+                }}
+              >
+                {paperAccounts.map((acc) => (
+                  <option key={acc.account_id} value={acc.account_id}>
+                    {acc.name}（{acc.account_id}）
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+        {paperMessage && <div className="subtle-note">{paperMessage}</div>}
+        {paperSummary && (
+          <>
+            <div className="metric-grid" style={{ marginTop: 12 }}>
+              <Metric label="总资产" value={formatMoney(paperSummary.total_equity)} detail={`收益率 ${formatPercentText(paperSummary.total_return_pct)}`} />
+              <Metric label="可用现金" value={formatMoney(paperSummary.account.cash)} detail={`仓位占比 ${formatPercentText(paperSummary.exposure_pct)}`} />
+              <Metric label="持仓市值" value={formatMoney(paperSummary.market_value)} detail={`已实现盈亏 ${formatMoney(paperSummary.account.realized_pnl_total)}`} />
+              <Metric label="成交 / 拒单" value={`${paperSummary.filled_orders} / ${paperSummary.rejected_orders}`} detail={`累计费用 ${formatMoney(paperSummary.account.total_fees_paid)}`} />
+            </div>
+            <div className="sample-upload" style={{ marginTop: 14 }}>
+              <label>证券代码
+                <input value={paperOrderInst} onChange={(e) => setPaperOrderInst(e.target.value.toUpperCase())} />
+              </label>
+              <label>方向
+                <select value={paperOrderSide} onChange={(e) => setPaperOrderSide(e.target.value as "buy" | "sell")}>
+                  <option value="buy">买入</option>
+                  <option value="sell">卖出</option>
+                </select>
+              </label>
+              <label>数量（股）
+                <input inputMode="numeric" value={paperOrderQty} onChange={(e) => setPaperOrderQty(e.target.value)} />
+              </label>
+              <label>模拟价格
+                <input inputMode="decimal" value={paperOrderPrice} onChange={(e) => setPaperOrderPrice(e.target.value)} />
+              </label>
+              <label className="sample-wide">交易备注
+                <input value={paperOrderNotes} onChange={(e) => setPaperOrderNotes(e.target.value)} placeholder="记录买入逻辑或退出计划" />
+              </label>
+              <button type="button" disabled={paperBusy} onClick={() => void submitPaperOrder()}>
+                提交模拟委托（{tradeDate}）
+              </button>
+            </div>
+            <h3 className="subsection-title">模拟持仓（{paperSummary.positions.length}）</h3>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>代码</th><th>数量</th><th>成本均价</th><th>最新价</th><th>市值</th><th>浮盈亏</th><th>占比</th></tr>
+                </thead>
+                <tbody>
+                  {paperSummary.positions.map((pos) => (
+                    <tr key={pos.instrument_id}>
+                      <td>{pos.instrument_id}</td>
+                      <td>{pos.quantity}</td>
+                      <td>{Number(pos.avg_cost).toFixed(2)}</td>
+                      <td>{Number(pos.market_price).toFixed(2)}</td>
+                      <td>{formatMoney(pos.market_value)}</td>
+                      <td>{formatMoney(pos.unrealized_pnl)} ({formatPercentText(pos.unrealized_pnl_pct)})</td>
+                      <td>{formatPercentText(pos.weight_pct)}</td>
+                    </tr>
+                  ))}
+                  {paperSummary.positions.length === 0 && <tr><td colSpan={7}>暂无持仓。</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            <h3 className="subsection-title">委托与风控日志（{paperOrders.length}）</h3>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>日期</th><th>代码</th><th>方向</th><th>数量</th><th>价格</th><th>状态 / 原因</th><th>费用</th><th>已实现盈亏</th></tr>
+                </thead>
+                <tbody>
+                  {paperOrders.map((ord) => (
+                    <tr key={ord.order_id}>
+                      <td>{ord.trade_date}</td>
+                      <td>{ord.instrument_id}</td>
+                      <td>{ord.side}</td>
+                      <td>{ord.quantity}</td>
+                      <td>{Number(ord.price).toFixed(2)}</td>
+                      <td className={ord.status === "filled" ? "positive-cell" : "negative-cell"}>{ord.status === "filled" ? "成交" : `拒单: ${ord.reason ?? ""}`}</td>
+                      <td>{ord.total_fees}</td>
+                      <td>{ord.realized_pnl == null ? "—" : ord.realized_pnl}</td>
+                    </tr>
+                  ))}
+                  {paperOrders.length === 0 && <tr><td colSpan={8}>暂无模拟委托记录。</td></tr>}
+                </tbody>
+              </table>
+            </div>
           </>
         )}
       </Panel>
