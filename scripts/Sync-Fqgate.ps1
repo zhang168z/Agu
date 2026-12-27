@@ -8,6 +8,7 @@ param(
     [switch]$SyncCalendar,
     [string]$Exchanges,
     [string]$Instruments,
+    [string]$InstrumentsFile,
     [switch]$FromMaster,
     [ValidateRange(1, 1000)]
     [int]$MaxInstruments = 200,
@@ -29,7 +30,7 @@ if (-not (Test-Path $PythonPath)) {
 }
 
 $NeedsWrite = [bool](
-    $SyncInstruments -or $SyncCalendar -or $Instruments -or $FromMaster -or $Indices
+    $SyncInstruments -or $SyncCalendar -or $Instruments -or $InstrumentsFile -or $FromMaster -or $Indices
 )
 $NeedsDatabase = [bool]($NeedsWrite -or $CoverageReport)
 
@@ -57,6 +58,7 @@ if ($Catalogs) { $ArgsList += @("--catalogs", $Catalogs) }
 if ($SyncCalendar) { $ArgsList += "--sync-calendar" }
 if ($Exchanges) { $ArgsList += @("--exchanges", $Exchanges) }
 if ($Instruments) { $ArgsList += @("--instruments", $Instruments) }
+if ($InstrumentsFile) { $ArgsList += @("--instruments-file", $InstrumentsFile) }
 if ($FromMaster) { $ArgsList += "--from-master" }
 if ($MaxInstruments) { $ArgsList += @("--max-instruments", [string]$MaxInstruments) }
 if ($Indices) { $ArgsList += @("--indices", $Indices) }

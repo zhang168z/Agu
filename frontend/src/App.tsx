@@ -32,6 +32,9 @@ import {
   type PaperOrder,
   type DailyReportFile,
   type DailyReportContent,
+  type MagpieStatus,
+  type MagpiePromptTemplate,
+  type MagpieReviewResult,
 } from "./api";
 
 interface DashboardData {
@@ -291,6 +294,16 @@ export default function App() {
   const [selectedDailyReport, setSelectedDailyReport] = useState<DailyReportContent | null>(null);
   const [dailyOpsBusy, setDailyOpsBusy] = useState(false);
   const [dailyOpsMessage, setDailyOpsMessage] = useState("");
+  const [magpieUrl, setMagpieUrl] = useState("http://127.0.0.1:3425/v1");
+  const [magpieModels, setMagpieModels] = useState<string[]>([]);
+  const [magpieModel, setMagpieModel] = useState("");
+  const [magpieReviewType, setMagpieReviewType] = useState<"daily_market" | "stock_deep">("daily_market");
+  const [magpieInst, setMagpieInst] = useState("600519.SH");
+  const [magpieCustom, setMagpieCustom] = useState("");
+  const [magpiePrompts, setMagpiePrompts] = useState<MagpiePromptTemplate[]>([]);
+  const [magpieResult, setMagpieResult] = useState<MagpieReviewResult | null>(null);
+  const [magpieMessage, setMagpieMessage] = useState("");
+  const [magpieBusy, setMagpieBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -489,6 +502,55 @@ export default function App() {
     transfer_fee_rate: "0.00001",
     slippage_bps: "10",
   });
+
+  const probeMagpie = async () => {
+    setMagpieBusy(true);
+    setMagpieMessage("");
+    try {
+      const [status, prompts] = await Promise.all([
+        getJson<MagpieStatus>(`/api/v1/research/magpie/status?probe=true&base_url=${encodeURIComponent(magpieUrl)}`),
+        getJson<MagpiePromptTemplate[]>("/api/v1/research/magpie/prompts"),
+      ]);
+      setMagpiePrompts(prompts);
+      if (status.reachable) {
+        setMagpieModels(status.models);
+        if (!magpieModel && status.models.length > 0) setMagpieModel(status.models[0]);
+        setMagpieMessage(`已连接 Magpie，发现 ${status.models.length} 个可用模型。`);
+      } else {
+        setMagpieMessage(`Magpie 暂不可达：${status.error ?? "请确认本地 Magpie 已启动"}`);
+      }
+    } catch (error) {
+      setMagpieMessage(error instanceof Error ? error.message : "探测 Magpie 失败。");
+    } finally {
+      setMagpieBusy(false);
+    }
+  };
+
+  const runMagpieLlmReview = async () => {
+    setMagpieBusy(true);
+    setMagpieMessage("");
+    setMagpieResult(null);
+    try {
+      const result = await postJson<MagpieReviewResult>(
+        "/api/v1/research/magpie/review",
+        {
+          trade_date: tradeDate,
+          asof: new Date().toISOString(),
+          review_type: magpieReviewType,
+          model: magpieModel.trim() || null,
+          instrument_id: magpieReviewType === "stock_deep" ? magpieInst.trim().toUpperCase() : null,
+          custom_instructions: magpieCustom.trim() || null,
+          base_url: magpieUrl.trim() || null,
+        },
+      );
+      setMagpieResult(result);
+      setMagpieMessage(`复盘完成（模型 ${result.model}），已保存为 ${result.saved_filename}`);
+    } catch (error) {
+      setMagpieMessage(error instanceof Error ? error.message : "大模型复盘失败。");
+    } finally {
+      setMagpieBusy(false);
+    }
+  };
 
   const loadDailyReports = useCallback(async () => {
     try {
@@ -2466,6 +2528,68 @@ export default function App() {
         )}
         <div className="subtle-note">相似形态检索使用已关联股票的本地日线 OHLCV；未关联代码/日期的图片仍只作为人工样本保存。相似度是形态距离指标，不是未来收益预测。</div>
       </Panel>
+      <Panel
+        title="Magpie 大模型复盘工作台"
+        hint="OpenAI 兼容本地网关（默认 127.0.0.1:3425/v1）· 严格基于本地证据与已保存提示词"
+      >
+        <div className="sample-upload">
+          <label>Magpie 网关地址
+            <input value={magpieUrl} onChange={(e) => setMagpieUrl(e.target.value)} />
+          </label>
+          <label>复盘模型
+            {magpieModels.length > 0 ? (
+              <select value={magpieModel} onChange={(e) => setMagpieModel(e.target.value)}>
+                {magpieModels.map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
+            ) : (
+              <input value={magpieModel} onChange={(e) => setMagpieModel(e.target.value)} placeholder="留空自动选首个可用模型" />
+            )}
+          </label>
+          <label>复盘模式
+            <select value={magpieReviewType} onChange={(e) => setMagpieReviewType(e.target.value as "daily_market" | "stock_deep")}>
+              <option value="daily_market">每日大盘与扫描复盘</option>
+              <option value="stock_deep">个股深度复盘</option>
+            </select>
+          </label>
+          {magpieReviewType === "stock_deep" && (
+            <label>标的股票代码
+              <input value={magpieInst} onChange={(e) => setMagpieInst(e.target.value.toUpperCase())} />
+            </label>
+          )}
+          <label className="sample-wide">补充要求（可选）
+            <input value={magpieCustom} onChange={(e) => setMagpieCustom(e.target.value)} placeholder="例如：重点分析成交量变化与明日防回撤条件" />
+          </label>
+          <div className="toggle-row">
+            <button type="button" className="secondary-button" disabled={magpieBusy} onClick={() => void probeMagpie()}>
+              探测 Magpie 模型
+            </button>
+            <button type="button" disabled={magpieBusy} onClick={() => void runMagpieLlmReview()}>
+              {magpieBusy ? "复盘生成中…" : "执行大模型复盘"}
+            </button>
+          </div>
+        </div>
+        {magpieMessage && <div className="subtle-note">{magpieMessage}</div>}
+        {magpieResult && (
+          <details open className="subtle-note">
+            <summary>复盘结果：{magpieResult.saved_filename}（{magpieResult.model} · 提示词 {magpieResult.prompt_name}）</summary>
+            <pre style={{ whiteSpace: "pre-wrap", fontSize: 12, color: "#e0eaf3", background: "#121c26", padding: 14, borderRadius: 8, overflowX: "auto", lineHeight: 1.6 }}>
+              {magpieResult.markdown_content}
+            </pre>
+          </details>
+        )}
+        {magpiePrompts.length > 0 && (
+          <details className="subtle-note">
+            <summary>查看已保存的复盘提示词模板（{magpiePrompts.length} 份）</summary>
+            {magpiePrompts.map((p) => (
+              <div key={p.name} style={{ marginTop: 8 }}>
+                <strong>{p.name}</strong>（{p.source}）
+                <pre style={{ whiteSpace: "pre-wrap", fontSize: 11, color: "#a8bacb", background: "#111a23", padding: 10, borderRadius: 6 }}>{p.content}</pre>
+              </div>
+            ))}
+          </details>
+        )}
+      </Panel>
+
       <Panel title="每日自动研报与运营中心" hint="本地生成 · 历史归档 · 定时脚本可配合计划任务">
         <div className="screen-summary">
           <button type="button" disabled={dailyOpsBusy} onClick={() => void generateDailyOpsReport()}>

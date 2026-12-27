@@ -264,6 +264,38 @@ export interface RelativeStrength {
   unavailable_reason: string | null;
 }
 
+export interface MagpieStatus {
+  enabled: boolean;
+  base_url: string;
+  default_model: string | null;
+  has_api_key: boolean;
+  reachable: boolean | null;
+  models: string[];
+  error: string | null;
+  prompt_templates: string[];
+}
+
+export interface MagpiePromptTemplate {
+  review_type: string;
+  name: string;
+  source: string;
+  content: string;
+}
+
+export interface MagpieReviewResult {
+  review_type: string;
+  trade_date: string;
+  asof: string;
+  model: string;
+  prompt_name: string;
+  prompt_source: string;
+  saved_filename: string;
+  saved_path: string;
+  markdown_content: string;
+  usage: Record<string, unknown>;
+  context_summary: Record<string, unknown>;
+}
+
 export interface DailyReportFile {
   filename: string;
   trade_date: string;

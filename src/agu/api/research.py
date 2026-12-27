@@ -13,6 +13,15 @@ from agu.daily_ops import (
     list_daily_ops_reports,
     read_daily_ops_report,
 )
+from agu.llm_magpie import (
+    MagpieApiError,
+    MagpieSettings,
+    MagpieUnavailableError,
+    list_magpie_models,
+    list_prompt_templates,
+    normalize_magpie_base_url,
+    run_magpie_review,
+)
 from agu.research_agents import generate_multi_agent_research_report
 from agu.storage import open_database
 
@@ -87,6 +96,49 @@ class DailyReportFileResponse(BaseModel):
 class DailyReportContentResponse(BaseModel):
     filename: str
     markdown_content: str
+
+
+class MagpiePromptTemplateResponse(BaseModel):
+    review_type: str
+    name: str
+    source: str
+    content: str
+
+
+class MagpieStatusResponse(BaseModel):
+    enabled: bool
+    base_url: str
+    default_model: str | None
+    has_api_key: bool
+    reachable: bool | None
+    models: list[str]
+    error: str | None
+    prompt_templates: list[str]
+
+
+class MagpieReviewRequest(BaseModel):
+    trade_date: date
+    asof: datetime
+    review_type: str = "daily_market"
+    model: str | None = None
+    instrument_id: str | None = None
+    benchmark_index_id: str | None = "000300.SH"
+    custom_instructions: str | None = None
+    base_url: str | None = None
+
+
+class MagpieReviewResponse(BaseModel):
+    review_type: str
+    trade_date: date
+    asof: datetime
+    model: str
+    prompt_name: str
+    prompt_source: str
+    saved_filename: str
+    saved_path: str
+    markdown_content: str
+    usage: dict[str, object]
+    context_summary: dict[str, object]
 
 
 class ResearchReportResponse(BaseModel):
@@ -250,5 +302,114 @@ def build_research_router(settings: Settings) -> APIRouter:
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return DailyReportContentResponse(filename=filename, markdown_content=content)
+
+    @router.get("/magpie/status", response_model=MagpieStatusResponse)
+    def magpie_status(
+        probe: bool = False,
+        base_url: str | None = None,
+    ) -> MagpieStatusResponse:
+        env_cfg = MagpieSettings.from_env()
+        effective_url = env_cfg.base_url
+        if base_url and base_url.strip():
+            try:
+                effective_url = normalize_magpie_base_url(base_url)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        cfg = MagpieSettings(
+            enabled=env_cfg.enabled,
+            base_url=effective_url,
+            api_key=env_cfg.api_key,
+            default_model=env_cfg.default_model,
+            timeout_seconds=env_cfg.timeout_seconds,
+        )
+        prompts = [item["name"] for item in list_prompt_templates(settings)]
+        reachable: bool | None = None
+        models: list[str] = []
+        error_msg: str | None = None
+        if probe:
+            try:
+                models = list(list_magpie_models(cfg))
+                reachable = True
+            except (MagpieUnavailableError, MagpieApiError) as exc:
+                reachable = False
+                error_msg = str(exc)
+        return MagpieStatusResponse(
+            enabled=cfg.enabled,
+            base_url=cfg.base_url,
+            default_model=cfg.default_model,
+            has_api_key=cfg.api_key is not None,
+            reachable=reachable,
+            models=models,
+            error=error_msg,
+            prompt_templates=prompts,
+        )
+
+    @router.get("/magpie/prompts", response_model=list[MagpiePromptTemplateResponse])
+    def magpie_prompts() -> list[MagpiePromptTemplateResponse]:
+        return [
+            MagpiePromptTemplateResponse(**item)
+            for item in list_prompt_templates(settings)
+        ]
+
+    @router.post("/magpie/review", response_model=MagpieReviewResponse)
+    def magpie_review(request: MagpieReviewRequest) -> MagpieReviewResponse:
+        if request.asof.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail="asof must include a timezone offset",
+            )
+        env_cfg = MagpieSettings.from_env()
+        effective_url = env_cfg.base_url
+        if request.base_url and request.base_url.strip():
+            try:
+                effective_url = normalize_magpie_base_url(request.base_url)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        cfg = MagpieSettings(
+            enabled=True,
+            base_url=effective_url,
+            api_key=env_cfg.api_key,
+            default_model=env_cfg.default_model,
+            timeout_seconds=env_cfg.timeout_seconds,
+        )
+        try:
+            connection = open_database(settings, read_only=True)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
+        try:
+            try:
+                result = run_magpie_review(
+                    connection,
+                    settings,
+                    cfg,
+                    trade_date=request.trade_date,
+                    asof=request.asof,
+                    review_type=request.review_type,
+                    model=request.model,
+                    instrument_id=request.instrument_id,
+                    custom_instructions=request.custom_instructions,
+                    benchmark_index_id=request.benchmark_index_id,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            except MagpieUnavailableError as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+            except MagpieApiError as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            return MagpieReviewResponse(
+                review_type=result.review_type,
+                trade_date=result.trade_date,
+                asof=result.asof,
+                model=result.model,
+                prompt_name=result.prompt_name,
+                prompt_source=result.prompt_source,
+                saved_filename=result.saved_filename,
+                saved_path=result.saved_path,
+                markdown_content=result.markdown_content,
+                usage=result.usage,
+                context_summary=result.context_summary,
+            )
+        finally:
+            connection.close()
 
     return router
