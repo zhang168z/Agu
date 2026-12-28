@@ -89,8 +89,16 @@ Historical signal replay requires event-time ingestion snapshots; a backfill imp
 - [ ] Explicit user consent before any image or personal context leaves the device.
 
 ## Gate 6 — Research agents and scheduled workflows
-- [ ] Market, technical, fundamentals, industry/news, capital-flow, and risk roles.
+- [x] Deterministic Fact Pack evidence engine (`src/agu/research_agents.py`) and optional OpenAI-compatible Magpie LLM review adapter (`src/agu/llm_magpie.py`).
+- [x] Authoritative handover & operations guide (`docs/HANDOVER.md`).
+- [ ] Market, technical, fundamentals, industry/news, capital-flow, and risk roles (expanded LLM debate).
 - [ ] Supervisor validates evidence, timestamps, contradictions, and missing inputs.
 - [ ] Pre-market, intraday watchlist, post-market, and weekly review jobs.
+
+## Phase 1–4 Workbench Enhancements (Completed)
+- [x] Phase 1: Decoupled trade date vs `asof` mode (latest snapshot vs strict PIT), sample-pool coverage badge (`<20%`), two-layer board classification (`inferred_code_rule` + `agu_master_rules`).
+- [x] Phase 2: Scanner liquidity floor & risk flags, sentiment proxies & sector turnover share, lot-level FIFO T+1 paper trading (STAR 200-share min), R-multiple position size calculator.
+- [x] Phase 3: SQLite WAL metadata store (`agu_meta.sqlite3`) separating mutable operational state from DuckDB, `/api/v1/workbench/*` APIs, and 6-module workflow sidebar.
+- [x] Phase 4: Trade journal tagging & win-rate/profit-factor attribution API, AI architecture documentation, and `docs/HANDOVER.md`.
 
 A gate is complete only when implementation, tests, and evidence are committed. A checklist item is not complete merely because a design document describes it.

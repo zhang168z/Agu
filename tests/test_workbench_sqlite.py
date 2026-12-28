@@ -128,5 +128,35 @@ def test_duckdb_paper_state_migration_to_sqlite(tmp_path: Path) -> None:
             assert row["discipline_tag"] == "followed_plan"
         finally:
             meta.close()
+
+        # Verify journal tagging & attribution API over filled sell orders
+        sell = submit_paper_order(
+            duck,
+            account_id=acc.account_id,
+            trade_date=date(2026, 12, 23),
+            instrument_id="600519.SH",
+            side="sell",
+            quantity=100,
+            price=Decimal("110"),
+            strategy_ref="momentum_pullback",
+        )
     finally:
         duck.close()
+
+    client = TestClient(create_app(settings))
+    t_resp = client.put(
+        f"/api/v1/workbench/journal/orders/{sell.order_id}/tags",
+        json={
+            "strategy_tag": "momentum_pullback",
+            "discipline_tag": "followed_plan",
+            "emotion_tag": "calm",
+        },
+    )
+    assert t_resp.status_code == 200
+    attr = client.get("/api/v1/workbench/journal/attribution")
+    assert attr.status_code == 200
+    payload = attr.json()
+    assert payload["closed_trades"] == 1
+    assert payload["by_strategy"][0]["label"] == "momentum_pullback"
+    assert payload["by_strategy"][0]["win_rate_pct"] == 100.0
+    assert payload["by_discipline"][0]["label"] == "followed_plan"
