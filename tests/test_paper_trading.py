@@ -136,3 +136,87 @@ def test_paper_trading_t_plus_1_risk_caps_and_pnl(tmp_path: Path) -> None:
     assert created.status_code == 200
     acc_id = created.json()["account_id"]
     assert client.get(f"/api/v1/paper-trading/accounts/{acc_id}").status_code == 200
+
+    # STAR market 200-share minimum initial buy
+    star_reject = client.post(
+        f"/api/v1/paper-trading/accounts/{acc_id}/orders",
+        json={
+            "trade_date": "2026-12-21",
+            "instrument_id": "688981.SH",
+            "side": "buy",
+            "quantity": 100,
+            "price": "50",
+        },
+    )
+    assert star_reject.status_code == 200
+    assert star_reject.json()["status"] == "rejected"
+    assert star_reject.json()["reason"] == "star_market_min_200_shares"
+
+    # Lot-level FIFO T+1: buy 200 on D1, buy 100 on D2, sell 200 on D2 succeeds
+    b1 = client.post(
+        f"/api/v1/paper-trading/accounts/{acc_id}/orders",
+        json={
+            "trade_date": "2026-12-21",
+            "instrument_id": "600000.SH",
+            "side": "buy",
+            "quantity": 200,
+            "price": "10",
+        },
+    )
+    assert b1.json()["status"] == "filled"
+    b2 = client.post(
+        f"/api/v1/paper-trading/accounts/{acc_id}/orders",
+        json={
+            "trade_date": "2026-12-22",
+            "instrument_id": "600000.SH",
+            "side": "buy",
+            "quantity": 100,
+            "price": "11",
+        },
+    )
+    assert b2.json()["status"] == "filled"
+    # Can sell old 200 shares on D2 (doing T)
+    s_old = client.post(
+        f"/api/v1/paper-trading/accounts/{acc_id}/orders",
+        json={
+            "trade_date": "2026-12-22",
+            "instrument_id": "600000.SH",
+            "side": "sell",
+            "quantity": 200,
+            "price": "11.5",
+        },
+    )
+    assert s_old.json()["status"] == "filled"
+    # Cannot sell the newly bought 100 shares on D2
+    s_new = client.post(
+        f"/api/v1/paper-trading/accounts/{acc_id}/orders",
+        json={
+            "trade_date": "2026-12-22",
+            "instrument_id": "600000.SH",
+            "side": "sell",
+            "quantity": 100,
+            "price": "11.5",
+        },
+    )
+    assert s_new.json()["status"] == "rejected"
+    assert s_new.json()["reason"] == "t_plus_1_sell_restriction"
+
+    # R-multiple position size calculator
+    ps = client.post(
+        "/api/v1/paper-trading/position-size",
+        json={
+            "instrument_id": "600519.SH",
+            "total_equity": "1000000",
+            "risk_pct": "0.01",
+            "entry_price": "100",
+            "stop_loss_price": "95",
+            "target_price": "115",
+            "max_single_position_pct": "0.25",
+        },
+    )
+    assert ps.status_code == 200
+    plan = ps.json()
+    assert plan["risk_budget"] == "10000.00"
+    assert plan["recommended_shares"] == 2000
+    assert plan["reward_risk_ratio"] == "3.00"
+    assert plan["estimated_max_loss"] == "10000.00"

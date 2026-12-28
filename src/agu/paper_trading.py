@@ -9,9 +9,11 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
 import duckdb
+
+from agu.execution import PositionLot
 
 _QUANT_MONEY = Decimal("0.01")
 _QUANT_PCT = Decimal("0.0001")
@@ -82,6 +84,169 @@ class PaperAccountSummary:
     rejected_orders: int
     positions: tuple[PaperPositionSummary, ...]
     warnings: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PositionSizePlan:
+    instrument_id: str
+    is_star_market: bool
+    total_equity: Decimal
+    risk_pct: Decimal
+    risk_budget: Decimal
+    entry_price: Decimal
+    stop_loss_price: Decimal
+    stop_distance: Decimal
+    target_price: Decimal | None
+    reward_risk_ratio: Decimal | None
+    recommended_shares: int
+    position_notional: Decimal
+    position_weight_pct: Decimal
+    estimated_max_loss: Decimal
+    capped_by_position_limit: bool
+    warnings: tuple[str, ...]
+
+
+def is_star_market_instrument(instrument_id: str) -> bool:
+    code = instrument_id.strip().upper()
+    return code.endswith(".SH") and code.startswith(("688", "689"))
+
+
+def calculate_position_size(
+    *,
+    instrument_id: str,
+    total_equity: Decimal,
+    risk_pct: Decimal,
+    entry_price: Decimal,
+    stop_loss_price: Decimal,
+    target_price: Decimal | None = None,
+    max_single_position_pct: Decimal = Decimal("0.25"),
+) -> PositionSizePlan:
+    """Compute risk-based (R-multiple) A-share position size respecting board lot minimums."""
+    clean_inst = instrument_id.strip().upper()
+    if not clean_inst:
+        raise ValueError("instrument_id cannot be empty")
+    if total_equity <= 0:
+        raise ValueError("total_equity must be positive")
+    if not (Decimal("0") < risk_pct <= Decimal("0.20")):
+        raise ValueError("risk_pct must be between 0 (exclusive) and 0.20")
+    if entry_price <= 0 or stop_loss_price <= 0:
+        raise ValueError("entry_price and stop_loss_price must be positive")
+    if stop_loss_price >= entry_price:
+        raise ValueError("stop_loss_price must be below entry_price for long positions")
+    if not (Decimal("0") < max_single_position_pct <= Decimal("1")):
+        raise ValueError("max_single_position_pct must be in (0, 1]")
+
+    star = is_star_market_instrument(clean_inst)
+    min_shares = 200 if star else 100
+    stop_distance = entry_price - stop_loss_price
+    risk_budget = _money(total_equity * risk_pct)
+    raw_shares_by_risk = int(
+        (risk_budget / stop_distance).to_integral_value(rounding=ROUND_FLOOR)
+    )
+    max_notional = total_equity * max_single_position_pct
+    raw_shares_by_cap = int(
+        (max_notional / entry_price).to_integral_value(rounding=ROUND_FLOOR)
+    )
+    capped = raw_shares_by_cap < raw_shares_by_risk
+    raw_shares = min(raw_shares_by_risk, raw_shares_by_cap)
+    recommended = (raw_shares // 100) * 100
+
+    warnings: list[str] = []
+    if recommended < min_shares:
+        warnings.append(
+            f"below_min_lot_{min_shares}"
+            + ("_star_market" if star else "")
+        )
+        recommended = 0
+    if capped:
+        warnings.append("capped_by_max_single_position_pct")
+
+    reward_risk_ratio: Decimal | None = None
+    if target_price is not None:
+        if target_price <= entry_price:
+            warnings.append("target_not_above_entry")
+        else:
+            reward_risk_ratio = (
+                (target_price - entry_price) / stop_distance
+            ).quantize(_QUANT_MONEY, rounding=ROUND_HALF_UP)
+
+    notional = _money(entry_price * Decimal(recommended))
+    weight_pct = (
+        (notional / total_equity * Decimal("100")).quantize(_QUANT_MONEY, rounding=ROUND_HALF_UP)
+        if total_equity > 0
+        else Decimal("0.00")
+    )
+    est_loss = _money(stop_distance * Decimal(recommended))
+    return PositionSizePlan(
+        instrument_id=clean_inst,
+        is_star_market=star,
+        total_equity=_money(total_equity),
+        risk_pct=risk_pct,
+        risk_budget=risk_budget,
+        entry_price=_money(entry_price),
+        stop_loss_price=_money(stop_loss_price),
+        stop_distance=_money(stop_distance),
+        target_price=None if target_price is None else _money(target_price),
+        reward_risk_ratio=reward_risk_ratio,
+        recommended_shares=recommended,
+        position_notional=notional,
+        position_weight_pct=weight_pct,
+        estimated_max_loss=est_loss,
+        capped_by_position_limit=capped,
+        warnings=tuple(warnings),
+    )
+
+
+def _available_to_sell_qty_fifo(
+    connection: duckdb.DuckDBPyConnection,
+    *,
+    account_id: str,
+    instrument_id: str,
+    sell_date: date,
+) -> int:
+    """Replay filled orders using FIFO PositionLot entries to enforce per-lot T+1."""
+    rows = connection.execute(
+        """
+        SELECT trade_date, side, quantity, price
+        FROM paper_orders
+        WHERE account_id = ? AND instrument_id = ? AND status = 'filled'
+        ORDER BY trade_date ASC, created_at ASC, order_id ASC
+        """,
+        [account_id, instrument_id],
+    ).fetchall()
+    lots: list[PositionLot] = []
+    for t_date, side, qty, px in rows:
+        qty_i = int(qty)
+        if str(side) == "buy":
+            lots.append(
+                PositionLot(
+                    instrument_id=instrument_id,
+                    acquired_date=t_date,
+                    quantity=qty_i,
+                    cost_basis_per_share=Decimal(str(px)),
+                )
+            )
+        else:
+            remaining = qty_i
+            next_lots: list[PositionLot] = []
+            for lot in lots:
+                if remaining <= 0 or lot.acquired_date >= t_date:
+                    next_lots.append(lot)
+                    continue
+                if lot.quantity <= remaining:
+                    remaining -= lot.quantity
+                else:
+                    next_lots.append(
+                        PositionLot(
+                            instrument_id=lot.instrument_id,
+                            acquired_date=lot.acquired_date,
+                            quantity=lot.quantity - remaining,
+                            cost_basis_per_share=lot.cost_basis_per_share,
+                        )
+                    )
+                    remaining = 0
+            lots = next_lots
+    return sum(lot.quantity for lot in lots if lot.acquired_date < sell_date)
 
 
 def _money(value: Decimal) -> Decimal:
@@ -331,7 +496,6 @@ def submit_paper_order(
         ).fetchone()
         cur_qty = int(pos_row[0]) if pos_row else 0
         cur_avg_cost = Decimal(str(pos_row[1])) if pos_row else Decimal("0")
-        last_buy_date: date | None = pos_row[2] if pos_row else None
 
         def _reject(reason: str) -> PaperOrder:
             order = _record_order(
@@ -357,6 +521,8 @@ def submit_paper_order(
             return order
 
         if clean_side == "buy":
+            if is_star_market_instrument(clean_inst) and cur_qty == 0 and quantity < 200:
+                return _reject("star_market_min_200_shares")
             if quantity % 100 != 0:
                 return _reject("buy_quantity_must_be_multiple_of_100")
             commission, stamp_tax, transfer_fee, total_fees = _compute_fees(
@@ -437,12 +603,18 @@ def submit_paper_order(
             connection.execute("COMMIT")
             return order
 
-        # Sell path
+        # Sell path (Lot-level FIFO T+1 allows selling old shares even after buying today)
         if cur_qty < quantity:
             return _reject("insufficient_position")
         if quantity != cur_qty and quantity % 100 != 0:
             return _reject("partial_sell_must_be_multiple_of_100")
-        if last_buy_date is not None and trade_date <= last_buy_date:
+        sellable_qty = _available_to_sell_qty_fifo(
+            connection,
+            account_id=account_id,
+            instrument_id=clean_inst,
+            sell_date=trade_date,
+        )
+        if sellable_qty < quantity:
             return _reject("t_plus_1_sell_restriction")
 
         commission, stamp_tax, transfer_fee, total_fees = _compute_fees(

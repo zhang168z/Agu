@@ -107,6 +107,7 @@ export interface SectorRotationItem {
   rank_change?: number | null;
   rotation_stage?: string;
   member_count: number | null;
+  turnover_share_pct?: number | null;
 }
 
 export interface IndexRegimeItem {
@@ -156,6 +157,12 @@ export interface SentimentTrendPoint {
   up_5pct_count: number;
   down_5pct_count: number;
   net_strong_count: number;
+  limit_up_proxy_count?: number;
+  limit_down_proxy_count?: number;
+  big_drawdown_count?: number;
+  volume_ratio_5d?: number | null;
+  volume_ratio_20d?: number | null;
+  prev_limit_up_premium_pct?: number | null;
 }
 
 export interface SentimentTrend {
