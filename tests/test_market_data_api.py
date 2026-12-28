@@ -55,8 +55,14 @@ def test_market_data_summary_and_daily_bars_are_read_only_queries(tmp_path: Path
     client = TestClient(create_app(settings))
     summary = client.get("/api/v1/market-data/summary")
     assert summary.status_code == 200
-    assert summary.json()["row_counts"]["daily_bars"] == 1
-    assert summary.json()["daily_bars_start"] == "2026-12-16"
+    payload = summary.json()
+    assert payload["row_counts"]["daily_bars"] == 1
+    assert payload["daily_bars_start"] == "2026-12-16"
+    assert payload["daily_bars_end"] == "2026-12-16"
+    assert payload["latest_trade_date"] == "2026-12-16"
+    assert payload["latest_source_asof"] is not None
+    assert payload["instrument_coverage"]["covered_daily_bar_instruments"] == 1
+    assert payload["instrument_coverage"]["is_sample_pool"] is True
 
     bars = client.get(
         "/api/v1/market-data/daily-bars",

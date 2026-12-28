@@ -55,11 +55,21 @@ _CORE_TABLES = (
 )
 
 
+class InstrumentCoverageSummary(BaseModel):
+    covered_daily_bar_instruments: int
+    total_master_instruments: int
+    coverage_pct: float | None
+    is_sample_pool: bool
+
+
 class MarketDataSummaryResponse(BaseModel):
     database_path: str
     row_counts: dict[str, int]
     daily_bars_start: date | None
     daily_bars_end: date | None
+    latest_trade_date: date | None = None
+    latest_source_asof: datetime | None = None
+    instrument_coverage: InstrumentCoverageSummary | None = None
 
 
 class DailyBarItem(BaseModel):
@@ -934,13 +944,45 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 for table in _CORE_TABLES
             }
             date_range = connection.execute(
-                "SELECT MIN(trade_date), MAX(trade_date) FROM daily_bars"
+                "SELECT MIN(trade_date), MAX(trade_date), MAX(source_asof) FROM daily_bars"
             ).fetchone()
+            latest_trade_date = date_range[1]
+            raw_latest_asof = date_range[2]
+            latest_source_asof = (
+                raw_latest_asof.replace(tzinfo=UTC)
+                if raw_latest_asof is not None and raw_latest_asof.tzinfo is None
+                else raw_latest_asof
+            )
+            covered_inst = int(
+                connection.execute(
+                    "SELECT COUNT(DISTINCT instrument_id) FROM daily_bars"
+                ).fetchone()[0]
+            )
+            total_inst = int(
+                connection.execute(
+                    "SELECT COUNT(*) FROM instrument_master WHERE instrument_type = 'stock'"
+                ).fetchone()[0]
+            )
+            coverage_pct = (
+                round(covered_inst / total_inst * 100.0, 2) if total_inst > 0 else None
+            )
+            is_sample_pool = (
+                (coverage_pct is not None and coverage_pct < 20.0)
+                or (total_inst == 0 and covered_inst > 0)
+            )
             return MarketDataSummaryResponse(
                 database_path=str(settings.data_dir / "agu.duckdb"),
                 row_counts=row_counts,
                 daily_bars_start=date_range[0],
-                daily_bars_end=date_range[1],
+                daily_bars_end=latest_trade_date,
+                latest_trade_date=latest_trade_date,
+                latest_source_asof=latest_source_asof,
+                instrument_coverage=InstrumentCoverageSummary(
+                    covered_daily_bar_instruments=covered_inst,
+                    total_master_instruments=total_inst,
+                    coverage_pct=coverage_pct,
+                    is_sample_pool=is_sample_pool,
+                ),
             )
         finally:
             connection.close()

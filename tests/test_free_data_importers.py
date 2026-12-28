@@ -7,6 +7,7 @@ from pathlib import Path
 from agu.config import Settings
 from agu.financial_reports import query_financial_reports_asof
 from agu.free_data_importers import (
+    board_effective_start_date,
     classify_board_and_status,
     normalize_baostock_quarter_records,
     seed_price_limit_rules_and_classifications,
@@ -89,6 +90,8 @@ def test_seed_rules_and_classifications_enables_limit_report(tmp_path: Path) -> 
         )
         assert res["rules_imported"] == 15
         assert res["classifications_imported"] == 1
+        assert res["historical_board_classifications_imported"] == 1
+        assert res["historical_board_source"] == "inferred_code_rule"
         assert Path(str(res["rules_archive"])).is_file()
 
         report = calculate_market_limit_report(
@@ -96,6 +99,12 @@ def test_seed_rules_and_classifications_enables_limit_report(tmp_path: Path) -> 
         )
         assert report.classified_count == 1
         assert report.summary.one_word_limit_up_count == 1
+
+        # Verify historical board backfill keeps limit classification available before capture_date
+        assert board_effective_start_date("SH", "STAR", None) == date(2019, 7, 22)
+        assert board_effective_start_date("SZ", "CHINEXT", None) == date(2020, 8, 24)
+        assert board_effective_start_date("BJ", "BSE", None) == date(2021, 11, 15)
+        assert board_effective_start_date("SH", "MAIN", date(2025, 1, 2)) == date(2025, 1, 2)
     finally:
         db.close()
 

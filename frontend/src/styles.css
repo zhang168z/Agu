@@ -94,6 +94,11 @@ footer { color: #627487; font-size: 10px; line-height: 1.6; padding: 6px 2px; }
 
 .warning-strip { background: #302d21; border: 1px solid #655735; color: #e5d39b; padding: 12px 17px; border-radius: 9px; margin: 0 0 16px; font-size: 11px; }
 .warning-strip ul { margin: 7px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.info-strip { background: #192b3a; border: 1px solid #355875; color: #c7e0f5; padding: 11px 17px; border-radius: 9px; margin: 0 0 14px; font-size: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.scope-badge { display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 600; background: #3a3019; border: 1px solid #7d6731; color: #f2d388; }
+.asof-mode-toggle { display: inline-flex; border: 1px solid #344657; border-radius: 7px; overflow: hidden; height: 37px; }
+.asof-mode-toggle button { height: 100%; border: 0; border-radius: 0; background: #15212c; color: #9aabbb; padding: 0 11px; font-size: 11px; font-weight: 600; cursor: pointer; }
+.asof-mode-toggle button.active { background: #2c4a63; color: #e8f3fb; }
 
 .sample-upload { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 11px; align-items: end; margin-bottom: 18px; }
 .sample-upload label { display: grid; gap: 6px; color: #91a3b4; font-size: 11px; min-width: 0; }
