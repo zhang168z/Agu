@@ -72,6 +72,7 @@ def calculate_technical_screen(
     lookback_sessions: int = 120,
     exchanges: Sequence[str] | None = None,
     decision_session: date | None = None,
+    allow_late_snapshot: bool = False,
 ) -> TechnicalScreen:
     """Calculate indicators only for an event-date universe known by the decision cutoff.
 
@@ -91,6 +92,7 @@ def calculate_technical_screen(
         trade_date=trade_date,
         asof=asof,
         decision_session=decision_session,
+        allow_late_snapshot=allow_late_snapshot,
     )
     members = universe.members
     allowed_exchanges: set[str] | None = None

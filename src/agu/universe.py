@@ -63,21 +63,18 @@ def resolve_point_in_time_universe(
     trade_date: date,
     asof: datetime,
     decision_session: date | None = None,
+    allow_late_snapshot: bool = False,
 ) -> PointInTimeUniverse:
     """Resolve listed stocks using only source and ingestion versions known by asof.
 
     asof must be timezone-aware and no later than the event date, unless an
-    explicit next-session decision date is supplied. In that case, the cutoff
-    must be no later than 09:00 Asia/Shanghai on that decision date; callers
-    must separately verify that the next session was known and open.
-    Missing or ambiguous exchange-calendar coverage blocks the entire result.
-    Instruments with unknown listing dates or classifications are excluded and
-    counted rather than silently treated as eligible.
+    explicit next-session decision date is supplied (or ``allow_late_snapshot=True``
+    is explicitly opted into for post-hoc daily review of backfilled bars).
     """
     if asof.tzinfo is None:
         raise ValueError("asof must be timezone-aware")
     if decision_session is None:
-        if asof.date() > trade_date:
+        if not allow_late_snapshot and asof.date() > trade_date:
             raise ValueError("asof must be on or before trade_date")
     else:
         if decision_session <= trade_date:
