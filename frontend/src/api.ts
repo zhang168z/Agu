@@ -1,8 +1,18 @@
+export interface InstrumentCoverageSummary {
+  covered_daily_bar_instruments: number;
+  total_master_instruments: number;
+  coverage_pct: number | null;
+  is_sample_pool: boolean;
+}
+
 export interface MarketDataSummary {
   database_path: string;
   row_counts: Record<string, number>;
   daily_bars_start: string | null;
   daily_bars_end: string | null;
+  latest_trade_date?: string | null;
+  latest_source_asof?: string | null;
+  instrument_coverage?: InstrumentCoverageSummary | null;
 }
 
 export interface MarketBreadth {

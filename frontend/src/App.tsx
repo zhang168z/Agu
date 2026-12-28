@@ -211,7 +211,11 @@ function Panel({
 
 export default function App() {
   const [tradeDate, setTradeDate] = useState(shanghaiToday);
+  const [asofMode, setAsofMode] = useState<"latest" | "pit">("latest");
+  const [asofDate, setAsofDate] = useState(shanghaiToday);
   const [asofTime, setAsofTime] = useState("15:30");
+  const [autoLandedNotice, setAutoLandedNotice] = useState("");
+  const [didAutoLand, setDidAutoLand] = useState(false);
   const [indexId, setIndexId] = useState("000001.SH");
   const [data, setData] = useState<DashboardData>(emptyData);
   const [errors, setErrors] = useState<string[]>([]);
@@ -305,29 +309,59 @@ export default function App() {
   const [magpieMessage, setMagpieMessage] = useState("");
   const [magpieBusy, setMagpieBusy] = useState(false);
 
+  const resolveAsof = useCallback(
+    (summarySnapshot?: MarketDataSummary | null): string => {
+      if (asofMode === "pit") {
+        return `${asofDate}T${asofTime}:00+08:00`;
+      }
+      const latest = summarySnapshot?.latest_source_asof ?? data.summary?.latest_source_asof;
+      return latest ?? new Date().toISOString();
+    },
+    [asofMode, asofDate, asofTime, data.summary?.latest_source_asof],
+  );
+
   const refresh = useCallback(async () => {
     setLoading(true);
     setErrors([]);
-    const asof = `${tradeDate}T${asofTime}:00+08:00`;
-    const requests = await Promise.allSettled([
-      getJson<MarketDataSummary>("/api/v1/market-data/summary"),
-      getJson<DailyReview>(`/api/v1/market-data/daily-review?index_id=${encodeURIComponent(indexId)}&trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`),
-      getJson<{ items: SectorRotationItem[] }>(`/api/v1/market-data/sectors/rotation?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&limit=20&sort_by=${encodeURIComponent(sectorSortBy)}`),
-      getJson<TechnicalScreen>(`/api/v1/market-data/screening/technical?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&limit=50&lookback_sessions=120`),
-      getJson<ChartSampleList>("/api/v1/patterns/samples?limit=50"),
-      getJson<IndicesOverview>(`/api/v1/market-data/indices/overview?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`),
-      getJson<SentimentTrend>(`/api/v1/market-data/sentiment/trend?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&lookback_sessions=20`),
-    ]);
-    const next: DashboardData = { ...emptyData };
-    const labels = ["存储概览", "每日综合复盘", "行业轮动", "技术初筛", "图形样本库", "多指数全景", "情绪趋势"];
+    let summaryData: MarketDataSummary | null = null;
     const failures: string[] = [];
+    try {
+      summaryData = await getJson<MarketDataSummary>("/api/v1/market-data/summary");
+    } catch (err) {
+      failures.push(`存储概览：${err instanceof Error ? err.message : "请求失败"}`);
+    }
+
+    let effectiveTradeDate = tradeDate;
+    const latestTradeDate = summaryData?.latest_trade_date ?? summaryData?.daily_bars_end ?? null;
+    if (!didAutoLand && latestTradeDate) {
+      setDidAutoLand(true);
+      if (latestTradeDate !== tradeDate) {
+        effectiveTradeDate = latestTradeDate;
+        setTradeDate(latestTradeDate);
+        setAsofDate(latestTradeDate);
+        setAutoLandedNotice(
+          `当前交易日（${tradeDate}）暂无行情，已自动定位至最新可用交易日 ${latestTradeDate}。`,
+        );
+      }
+    }
+
+    const asof = resolveAsof(summaryData);
+    const requests = await Promise.allSettled([
+      getJson<DailyReview>(`/api/v1/market-data/daily-review?index_id=${encodeURIComponent(indexId)}&trade_date=${effectiveTradeDate}&asof=${encodeURIComponent(asof)}`),
+      getJson<{ items: SectorRotationItem[] }>(`/api/v1/market-data/sectors/rotation?trade_date=${effectiveTradeDate}&asof=${encodeURIComponent(asof)}&limit=20&sort_by=${encodeURIComponent(sectorSortBy)}`),
+      getJson<TechnicalScreen>(`/api/v1/market-data/screening/technical?trade_date=${effectiveTradeDate}&asof=${encodeURIComponent(asof)}&limit=50&lookback_sessions=120`),
+      getJson<ChartSampleList>("/api/v1/patterns/samples?limit=50"),
+      getJson<IndicesOverview>(`/api/v1/market-data/indices/overview?trade_date=${effectiveTradeDate}&asof=${encodeURIComponent(asof)}`),
+      getJson<SentimentTrend>(`/api/v1/market-data/sentiment/trend?trade_date=${effectiveTradeDate}&asof=${encodeURIComponent(asof)}&lookback_sessions=20`),
+    ]);
+    const next: DashboardData = { ...emptyData, summary: summaryData };
+    const labels = ["每日综合复盘", "行业轮动", "技术初筛", "图形样本库", "多指数全景", "情绪趋势"];
     const assign = <T,>(index: number, setter: (value: T) => void) => {
       const result = requests[index];
       if (result.status === "fulfilled") setter(result.value as T);
       else failures.push(`${labels[index]}：${result.reason instanceof Error ? result.reason.message : "请求失败"}`);
     };
-    assign<MarketDataSummary>(0, (value) => { next.summary = value; });
-    assign<DailyReview>(1, (value) => {
+    assign<DailyReview>(0, (value) => {
       next.breadth = value.breadth;
       next.activity = value.activity;
       next.expansion = value.turnover_expansion;
@@ -336,15 +370,15 @@ export default function App() {
       next.regime = value.regime;
       next.reviewWarnings = value.warnings;
     });
-    assign<{ items: SectorRotationItem[] }>(2, (value) => { next.sectors = value.items; });
-    assign<TechnicalScreen>(3, (value) => { next.technical = value; });
-    assign<ChartSampleList>(4, (value) => { next.samples = value.items; });
-    assign<IndicesOverview>(5, (value) => { next.indicesOverview = value; });
-    assign<SentimentTrend>(6, (value) => { next.sentimentTrend = value; });
+    assign<{ items: SectorRotationItem[] }>(1, (value) => { next.sectors = value.items; });
+    assign<TechnicalScreen>(2, (value) => { next.technical = value; });
+    assign<ChartSampleList>(3, (value) => { next.samples = value.items; });
+    assign<IndicesOverview>(4, (value) => { next.indicesOverview = value; });
+    assign<SentimentTrend>(5, (value) => { next.sentimentTrend = value; });
     setData(next);
     setErrors(failures);
     setLoading(false);
-  }, [tradeDate, asofTime, indexId, sectorSortBy]);
+  }, [tradeDate, indexId, sectorSortBy, didAutoLand, resolveAsof]);
 
   useEffect(() => {
     void refresh();
@@ -355,7 +389,7 @@ export default function App() {
   const saveDailyReview = useCallback(async () => {
     setSnapshotBusy(true);
     setSnapshotMessage("");
-    const asof = `${tradeDate}T${asofTime}:00+08:00`;
+    const asof = resolveAsof();
     const query = `index_id=${encodeURIComponent(indexId)}&trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`;
     try {
       const report = await getJson<Record<string, unknown>>(
@@ -377,7 +411,7 @@ export default function App() {
     } finally {
       setSnapshotBusy(false);
     }
-  }, [tradeDate, asofTime, indexId]);
+  }, [tradeDate, indexId, resolveAsof]);
 
   const uploadSample = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -456,7 +490,7 @@ export default function App() {
     }
     setPatternBusyId(sample.sample_id);
     setSampleMessage("");
-    const asof = `${tradeDate}T${asofTime}:00+08:00`;
+    const asof = resolveAsof();
     try {
       const response = await fetch(
         `/api/v1/patterns/samples/${sample.sample_id}/similar?asof=${encodeURIComponent(asof)}&lookback_sessions=120&limit=10`,
@@ -1237,14 +1271,56 @@ export default function App() {
           <p>所有指标按指定交易日与信息截止时间计算；缺失数据不自动填零。</p>
         </div>
         <form className="query-bar" onSubmit={(event) => { event.preventDefault(); void refresh(); }}>
-          <label>交易日<input type="date" value={tradeDate} onChange={(event) => setTradeDate(event.target.value)} /></label>
-          <label>信息截止<input type="time" value={asofTime} onChange={(event) => setAsofTime(event.target.value)} /></label>
+          <label>
+            查询模式
+            <div className="asof-mode-toggle" role="group" aria-label="查询模式">
+              <button
+                type="button"
+                className={asofMode === "latest" ? "active" : ""}
+                onClick={() => setAsofMode("latest")}
+              >
+                日常复盘
+              </button>
+              <button
+                type="button"
+                className={asofMode === "pit" ? "active" : ""}
+                onClick={() => setAsofMode("pit")}
+              >
+                严格 PIT
+              </button>
+            </div>
+          </label>
+          <label>交易日<input type="date" value={tradeDate} onChange={(event) => { setTradeDate(event.target.value); setAutoLandedNotice(""); }} /></label>
+          {asofMode === "pit" && (
+            <>
+              <label>截止日期<input type="date" value={asofDate} onChange={(event) => setAsofDate(event.target.value)} /></label>
+              <label>截止时间<input type="time" value={asofTime} onChange={(event) => setAsofTime(event.target.value)} /></label>
+            </>
+          )}
           <label>基准指数<input value={indexId} onChange={(event) => setIndexId(event.target.value.toUpperCase())} /></label>
           <button type="submit" disabled={loading}>{loading ? "更新中…" : "刷新数据"}</button>
           <button type="button" className="secondary-button" disabled={snapshotBusy || loading} onClick={() => void saveDailyReview()}>{snapshotBusy ? "保存中…" : "保存复盘"}</button>
           {snapshotMessage && <p className="snapshot-status">{snapshotMessage}</p>}
         </form>
       </section>
+
+      {autoLandedNotice && (
+        <div className="info-strip">
+          <strong>自动定位</strong>
+          <span>{autoLandedNotice}</span>
+        </div>
+      )}
+
+      {data.summary?.instrument_coverage?.is_sample_pool && (
+        <div className="info-strip">
+          <span className="scope-badge">样本池口径</span>
+          <span>
+            当前日线覆盖 {data.summary.instrument_coverage.covered_daily_bar_instruments} / {data.summary.instrument_coverage.total_master_instruments} 只标的
+            （{data.summary.instrument_coverage.coverage_pct == null ? "—" : `${formatNumber(data.summary.instrument_coverage.coverage_pct)}%`}），
+            以下广度与成交额仅反映已同步样本池，不代表全市场。
+          </span>
+        </div>
+      )}
 
       {errors.length > 0 && (
         <div className="error-strip">
@@ -1264,7 +1340,7 @@ export default function App() {
         <Metric label="市场环境（实验规则）" value={regimeLabel} detail={data.regime?.explanation} tone={regimeTone} />
         <Metric label="上涨家数" value={formatNumber(data.breadth?.advancers, 0)} detail={`下跌 ${formatNumber(data.breadth?.decliners, 0)} · 平盘 ${formatNumber(data.breadth?.unchanged, 0)}`} tone="positive" />
         <Metric label="上涨比例" value={data.breadth?.advance_ratio_pct == null ? "—" : `${formatNumber(data.breadth.advance_ratio_pct)}%`} detail={`统计样本 ${formatNumber(data.breadth?.observed_count, 0)}`} />
-        <Metric label="全市场成交额（已观测）" value={formatMoney(data.activity?.total_turnover)} detail={`成交额覆盖 ${formatNumber(data.activity?.turnover_coverage_pct)}%`} />
+        <Metric label={data.summary?.instrument_coverage?.is_sample_pool ? "成交额（样本池口径）" : "全市场成交额（已观测）"} value={formatMoney(data.activity?.total_turnover)} detail={`成交额覆盖 ${formatNumber(data.activity?.turnover_coverage_pct)}%`} />
         <Metric label="成交额扩张" value={data.expansion?.expansion_pct == null ? "—" : `${formatNumber(Number(data.expansion.expansion_pct))}%`} detail={`匹配样本 ${formatNumber(data.expansion?.matched_turnover_instruments, 0)}`} tone={data.expansion?.expansion_pct == null ? "normal" : Number(data.expansion.expansion_pct) >= 0 ? "positive" : "negative"} />
         <Metric label="涨停 / 跌停" value={`${formatNumber(data.limits?.limit_up_count, 0)} / ${formatNumber(data.limits?.limit_down_count, 0)}`} detail={`涨跌停分类覆盖 ${formatNumber(data.limits?.coverage_pct)}%`} />
         <Metric label="最高已知连板" value={data.ladder?.max_known_board_height == null ? "—" : `${data.ladder.max_known_board_height} 板`} detail={`连板计算覆盖 ${formatNumber(data.ladder?.streak_coverage_pct)}%`} />

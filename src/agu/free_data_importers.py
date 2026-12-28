@@ -151,14 +151,48 @@ def build_standard_a_share_price_limit_rules(source_asof: datetime) -> list[Pric
     return rules
 
 
+def board_effective_start_date(
+    exchange: str,
+    board: str,
+    listing_date: date | None = None,
+) -> date:
+    """Return the earliest structurally valid effective date for a static code-rule board.
+
+    Uses the exchange board's modern price-limit regime start date, clamped forward to
+    ``listing_date`` when known. Only board affiliation is inferred here; dynamic ST/*ST
+    risk-warning status is kept strictly in the current-date snapshot row.
+    """
+    ex = exchange.strip().upper()
+    bd = board.strip().upper()
+    if ex == "SH" and bd == "STAR":
+        base = date(2019, 7, 22)
+    elif ex == "SZ" and bd == "CHINEXT":
+        base = date(2020, 8, 24)
+    elif ex == "BJ" and bd == "BSE":
+        base = date(2021, 11, 15)
+    else:
+        base = date(1996, 12, 16)
+    if listing_date is not None and listing_date > base:
+        return listing_date
+    return base
+
+
 def seed_price_limit_rules_and_classifications(
     connection: duckdb.DuckDBPyConnection,
     settings: Settings,
     *,
     effective_from: date | None = None,
+    backfill_historical_boards: bool = True,
     batch_id_prefix: str | None = None,
 ) -> dict[str, object]:
-    """Archive and import standard price-limit rules plus current master classifications."""
+    """Archive and import standard price-limit rules plus current master classifications.
+
+    When ``backfill_historical_boards`` is True (default), static code-rule board
+    memberships (MAIN/STAR/CHINEXT/BSE) are also recorded for
+    ``[board_effective_start_date, capture_date - 1]`` with ``security_status='NORMAL'``
+    and source ``inferred_code_rule``. Dynamic ST/*ST status is stored only starting at
+    ``capture_date`` under source ``agu_master_rules``.
+    """
     now_utc = datetime.now(UTC)
     capture_date = effective_from or now_utc.astimezone(_SHANGHAI_TZ).date()
     prefix = batch_id_prefix or now_utc.strftime("rules-%Y%m%dT%H%M%SZ")
@@ -212,12 +246,14 @@ def seed_price_limit_rules_and_classifications(
         """
     ).fetchall()
     classifications: list[InstrumentClassification] = []
+    historical_board_classifications: list[InstrumentClassification] = []
     for inst_id, exchange, name, list_date in master_rows:
-        board, sec_status = classify_board_and_status(str(inst_id), str(exchange), str(name))
+        ex_str = str(exchange).upper()
+        board, sec_status = classify_board_and_status(str(inst_id), ex_str, str(name))
         classifications.append(
             InstrumentClassification(
                 instrument_id=str(inst_id),
-                exchange=str(exchange).upper(),
+                exchange=ex_str,
                 board=board,
                 security_status=sec_status,
                 effective_from=capture_date,
@@ -226,6 +262,22 @@ def seed_price_limit_rules_and_classifications(
                 effective_to=None,
             )
         )
+        if backfill_historical_boards:
+            hist_start = board_effective_start_date(ex_str, board, list_date)
+            hist_end = capture_date - timedelta(days=1)
+            if hist_start <= hist_end:
+                historical_board_classifications.append(
+                    InstrumentClassification(
+                        instrument_id=str(inst_id),
+                        exchange=ex_str,
+                        board=board,
+                        security_status="NORMAL",
+                        effective_from=hist_start,
+                        source_asof=now_utc,
+                        listing_date=list_date,
+                        effective_to=hist_end,
+                    )
+                )
 
     cls_csv = _archive_csv(
         archive_dir,
@@ -239,6 +291,7 @@ def seed_price_limit_rules_and_classifications(
             "effective_to",
             "listing_date",
             "source_asof",
+            "source",
         ),
         [
             (
@@ -247,11 +300,26 @@ def seed_price_limit_rules_and_classifications(
                 c.board,
                 c.security_status,
                 c.effective_from.isoformat(),
-                "",
+                "" if c.effective_to is None else c.effective_to.isoformat(),
                 "" if c.listing_date is None else c.listing_date.isoformat(),
                 c.source_asof.isoformat(),
+                "agu_master_rules",
             )
             for c in classifications
+        ]
+        + [
+            (
+                c.instrument_id,
+                c.exchange,
+                c.board,
+                c.security_status,
+                c.effective_from.isoformat(),
+                "" if c.effective_to is None else c.effective_to.isoformat(),
+                "" if c.listing_date is None else c.listing_date.isoformat(),
+                c.source_asof.isoformat(),
+                "inferred_code_rule",
+            )
+            for c in historical_board_classifications
         ],
     )
     cls_count = 0
@@ -264,10 +332,22 @@ def seed_price_limit_rules_and_classifications(
         )
         cls_count = cls_res.rows_processed
 
+    hist_cls_count = 0
+    if historical_board_classifications:
+        hist_cls_res = import_instrument_classifications(
+            connection,
+            historical_board_classifications,
+            source="inferred_code_rule",
+            batch_id=f"{prefix}-classifications-inferred-board",
+        )
+        hist_cls_count = hist_cls_res.rows_processed
+
     return {
         "rules_imported": rules_count,
         "rules_archive": rules_csv,
         "classifications_imported": cls_count,
+        "historical_board_classifications_imported": hist_cls_count,
+        "historical_board_source": "inferred_code_rule",
         "classifications_effective_from": capture_date.isoformat(),
         "classifications_archive": cls_csv,
     }
