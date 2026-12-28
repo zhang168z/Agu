@@ -41,6 +41,7 @@ class SectorRotationEntry:
     rank_change: int | None
     rotation_stage: str
     member_count: int | None
+    turnover_share_pct: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +205,9 @@ def calculate_sector_rotation(
         bench_20d = bench.return_20d_pct
 
     raw_items: list[dict[str, object]] = []
+    total_sector_turnover = sum(
+        float(row[9]) for row in rows if row[9] is not None and float(row[9]) > 0
+    )
     for row in rows:
         latest_close: Decimal | None = row[4]
         ret_1d = _pct_return(latest_close, row[5])
@@ -220,6 +224,11 @@ def calculate_sector_rotation(
             else None
         )
         member_count = None if row[11] == 0 else int(row[11])
+        turnover_share_pct = (
+            round(float(latest_to) / total_sector_turnover * 100.0, 2)
+            if latest_to is not None and float(latest_to) > 0 and total_sector_turnover > 0
+            else None
+        )
         raw_items.append(
             {
                 "sector_id": str(row[0]),
@@ -234,6 +243,7 @@ def calculate_sector_rotation(
                 "rs_5d_pct": rs_5d,
                 "rs_20d_pct": rs_20d,
                 "turnover_ratio_5d": None if turnover_ratio is None else round(turnover_ratio, 4),
+                "turnover_share_pct": turnover_share_pct,
                 "rotation_stage": _rotation_stage(ret_5d, ret_20d),
                 "member_count": member_count,
             }
@@ -276,6 +286,7 @@ def calculate_sector_rotation(
                 rank_change=rank_change,
                 rotation_stage=str(item["rotation_stage"]),
                 member_count=item["member_count"],
+                turnover_share_pct=item["turnover_share_pct"],
             )
         )
 

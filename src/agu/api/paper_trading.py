@@ -12,6 +12,7 @@ from agu.config import Settings
 from agu.paper_trading import (
     PaperAccount,
     PaperOrder,
+    calculate_position_size,
     create_paper_account,
     get_paper_account_summary,
     list_paper_accounts,
@@ -73,6 +74,35 @@ class PaperAccountSummaryResponse(BaseModel):
     filled_orders: int
     rejected_orders: int
     positions: list[PaperPositionResponse]
+    warnings: list[str]
+
+
+class PositionSizeRequest(BaseModel):
+    instrument_id: str
+    total_equity: Decimal
+    risk_pct: Decimal = Decimal("0.01")
+    entry_price: Decimal
+    stop_loss_price: Decimal
+    target_price: Decimal | None = None
+    max_single_position_pct: Decimal = Decimal("0.25")
+
+
+class PositionSizeResponse(BaseModel):
+    instrument_id: str
+    is_star_market: bool
+    total_equity: Decimal
+    risk_pct: Decimal
+    risk_budget: Decimal
+    entry_price: Decimal
+    stop_loss_price: Decimal
+    stop_distance: Decimal
+    target_price: Decimal | None
+    reward_risk_ratio: Decimal | None
+    recommended_shares: int
+    position_notional: Decimal
+    position_weight_pct: Decimal
+    estimated_max_loss: Decimal
+    capped_by_position_limit: bool
     warnings: list[str]
 
 
@@ -243,6 +273,39 @@ def build_paper_trading_router(settings: Settings) -> APIRouter:
             return _ord_resp(order)
         finally:
             connection.close()
+
+    @router.post("/position-size", response_model=PositionSizeResponse)
+    def position_size(request: PositionSizeRequest) -> PositionSizeResponse:
+        try:
+            plan = calculate_position_size(
+                instrument_id=request.instrument_id,
+                total_equity=request.total_equity,
+                risk_pct=request.risk_pct,
+                entry_price=request.entry_price,
+                stop_loss_price=request.stop_loss_price,
+                target_price=request.target_price,
+                max_single_position_pct=request.max_single_position_pct,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return PositionSizeResponse(
+            instrument_id=plan.instrument_id,
+            is_star_market=plan.is_star_market,
+            total_equity=plan.total_equity,
+            risk_pct=plan.risk_pct,
+            risk_budget=plan.risk_budget,
+            entry_price=plan.entry_price,
+            stop_loss_price=plan.stop_loss_price,
+            stop_distance=plan.stop_distance,
+            target_price=plan.target_price,
+            reward_risk_ratio=plan.reward_risk_ratio,
+            recommended_shares=plan.recommended_shares,
+            position_notional=plan.position_notional,
+            position_weight_pct=plan.position_weight_pct,
+            estimated_max_loss=plan.estimated_max_loss,
+            capped_by_position_limit=plan.capped_by_position_limit,
+            warnings=list(plan.warnings),
+        )
 
     @router.get("/accounts/{account_id}/orders", response_model=list[PaperOrderResponse])
     def list_orders(

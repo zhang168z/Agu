@@ -48,6 +48,12 @@ class SentimentTrendPoint:
     up_5pct_count: int
     down_5pct_count: int
     net_strong_count: int
+    limit_up_proxy_count: int = 0
+    limit_down_proxy_count: int = 0
+    big_drawdown_count: int = 0
+    volume_ratio_5d: float | None = None
+    volume_ratio_20d: float | None = None
+    prev_limit_up_premium_pct: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,6 +180,7 @@ def calculate_sentiment_trend(
         current_bars AS (
             SELECT b.trade_date,
                    b.instrument_id,
+                   b.high AS current_high,
                    b.close AS current_close,
                    b.turnover,
                    c.previous_trade_date
@@ -188,13 +195,18 @@ def calculate_sentiment_trend(
         ),
         comparable AS (
             SELECT cb.trade_date,
+                   cb.current_high,
                    cb.current_close,
                    cb.turnover,
                    prev.close AS previous_close,
                    CASE
                      WHEN prev.close IS NOT NULL AND prev.close > 0
                      THEN (cb.current_close / prev.close - 1) * 100
-                   END AS return_pct
+                   END AS return_pct,
+                   CASE
+                     WHEN cb.current_high IS NOT NULL AND cb.current_high > 0
+                     THEN (cb.current_close / cb.current_high - 1) * 100
+                   END AS high_to_close_pct
             FROM current_bars cb
             LEFT JOIN daily_bars prev
               ON prev.instrument_id = cb.instrument_id
@@ -211,7 +223,14 @@ def calculate_sentiment_trend(
             median(return_pct) FILTER (WHERE return_pct IS NOT NULL) AS median_return_pct,
             SUM(turnover) AS total_turnover,
             COUNT(*) FILTER (WHERE return_pct IS NOT NULL AND return_pct >= 5) AS up_5pct_count,
-            COUNT(*) FILTER (WHERE return_pct IS NOT NULL AND return_pct <= -5) AS down_5pct_count
+            COUNT(*) FILTER (WHERE return_pct IS NOT NULL AND return_pct <= -5) AS down_5pct_count,
+            COUNT(*) FILTER (WHERE return_pct IS NOT NULL AND return_pct >= 9.5) AS limit_up_proxy,
+            COUNT(*) FILTER (
+                WHERE return_pct IS NOT NULL AND return_pct <= -9.5
+            ) AS limit_down_proxy,
+            COUNT(*) FILTER (
+                WHERE high_to_close_pct IS NOT NULL AND high_to_close_pct <= -5.0
+            ) AS big_drawdown
         FROM comparable
         GROUP BY trade_date
         ORDER BY trade_date ASC
@@ -220,6 +239,7 @@ def calculate_sentiment_trend(
     ).fetchall()
 
     items: list[SentimentTrendPoint] = []
+    turnover_history: list[float] = []
     strong_sessions = 0
     weak_sessions = 0
     for row in rows:
@@ -235,6 +255,20 @@ def calculate_sentiment_trend(
                 weak_sessions += 1
         up_5 = int(row[7])
         down_5 = int(row[8])
+        total_to = None if row[6] is None else Decimal(str(row[6]))
+        to_f = float(total_to) if total_to is not None else None
+        vol_ratio_5d: float | None = None
+        vol_ratio_20d: float | None = None
+        if to_f is not None and len(turnover_history) >= 5:
+            avg5 = sum(turnover_history[-5:]) / 5.0
+            if avg5 > 0:
+                vol_ratio_5d = round(to_f / avg5, 4)
+        if to_f is not None and len(turnover_history) >= 20:
+            avg20 = sum(turnover_history[-20:]) / 20.0
+            if avg20 > 0:
+                vol_ratio_20d = round(to_f / avg20, 4)
+        if to_f is not None:
+            turnover_history.append(to_f)
         items.append(
             SentimentTrendPoint(
                 trade_date=row[0],
@@ -244,10 +278,15 @@ def calculate_sentiment_trend(
                 unchanged=unchanged,
                 advance_ratio_pct=None if adv_ratio is None else round(adv_ratio, 2),
                 median_return_pct=None if row[5] is None else round(float(row[5]), 4),
-                total_turnover=None if row[6] is None else Decimal(str(row[6])),
+                total_turnover=total_to,
                 up_5pct_count=up_5,
                 down_5pct_count=down_5,
                 net_strong_count=up_5 - down_5,
+                limit_up_proxy_count=int(row[9]),
+                limit_down_proxy_count=int(row[10]),
+                big_drawdown_count=int(row[11]),
+                volume_ratio_5d=vol_ratio_5d,
+                volume_ratio_20d=vol_ratio_20d,
             )
         )
 

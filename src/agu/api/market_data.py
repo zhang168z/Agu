@@ -229,6 +229,7 @@ class SectorRotationItem(BaseModel):
     rank_change: int | None = None
     rotation_stage: str = "insufficient_history"
     member_count: int | None
+    turnover_share_pct: float | None = None
 
 
 class SectorRotationResponse(BaseModel):
@@ -271,6 +272,12 @@ class SentimentTrendPointResponse(BaseModel):
     up_5pct_count: int
     down_5pct_count: int
     net_strong_count: int
+    limit_up_proxy_count: int = 0
+    limit_down_proxy_count: int = 0
+    big_drawdown_count: int = 0
+    volume_ratio_5d: float | None = None
+    volume_ratio_20d: float | None = None
+    prev_limit_up_premium_pct: float | None = None
 
 
 class SentimentTrendResponse(BaseModel):
@@ -435,6 +442,7 @@ class MarketScanRequestPayload(BaseModel):
     min_atr14_pct: float | None = None
     max_atr14_pct: float | None = None
     min_rs_20d_pct: float | None = None
+    min_avg_turnover_20: float | None = None
     required_signals: list[str] = []
     any_signals: list[str] = []
     exclude_st: bool = True
@@ -461,6 +469,7 @@ class MarketScanCandidateResponse(BaseModel):
     kdj_k: float | None
     volume_ratio_20: float | None
     atr14_pct: float | None
+    avg_turnover_20: float | None = None
     score: int
     signals: list[str]
     signal_codes: list[str]
@@ -1161,6 +1170,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                         min_atr14_pct=payload.min_atr14_pct,
                         max_atr14_pct=payload.max_atr14_pct,
                         min_rs_20d_pct=payload.min_rs_20d_pct,
+                        min_avg_turnover_20=payload.min_avg_turnover_20,
                         required_signals=tuple(payload.required_signals),
                         any_signals=tuple(payload.any_signals),
                         exclude_st=payload.exclude_st,
@@ -1201,6 +1211,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                         kdj_k=item.kdj_k,
                         volume_ratio_20=item.volume_ratio_20,
                         atr14_pct=item.atr14_pct,
+                        avg_turnover_20=item.avg_turnover_20,
                         score=item.score,
                         signals=list(item.signals),
                         signal_codes=list(item.signal_codes),
@@ -1727,6 +1738,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                         rank_change=item.rank_change,
                         rotation_stage=item.rotation_stage,
                         member_count=item.member_count,
+                        turnover_share_pct=item.turnover_share_pct,
                     )
                     for item in result.items
                 ],
@@ -1829,6 +1841,12 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                         up_5pct_count=item.up_5pct_count,
                         down_5pct_count=item.down_5pct_count,
                         net_strong_count=item.net_strong_count,
+                        limit_up_proxy_count=item.limit_up_proxy_count,
+                        limit_down_proxy_count=item.limit_down_proxy_count,
+                        big_drawdown_count=item.big_drawdown_count,
+                        volume_ratio_5d=item.volume_ratio_5d,
+                        volume_ratio_20d=item.volume_ratio_20d,
+                        prev_limit_up_premium_pct=item.prev_limit_up_premium_pct,
                     )
                     for item in trend.items
                 ],

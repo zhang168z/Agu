@@ -78,6 +78,7 @@ class MarketScanRequest:
     min_atr14_pct: float | None = None
     max_atr14_pct: float | None = None
     min_rs_20d_pct: float | None = None
+    min_avg_turnover_20: float | None = None
     required_signals: tuple[str, ...] = ()
     any_signals: tuple[str, ...] = ()
     exclude_st: bool = True
@@ -109,6 +110,7 @@ class MarketScanCandidate:
     signals: tuple[str, ...]
     signal_codes: tuple[str, ...]
     risk_flags: tuple[str, ...]
+    avg_turnover_20: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -488,6 +490,20 @@ def run_market_scan(
             rs_20d is None or rs_20d < request.min_rs_20d_pct
         ):
             continue
+        recent_turnovers = [
+            float(pt.turnover)
+            for pt in series[-20:]
+            if pt.turnover is not None and pt.turnover >= 0
+        ]
+        avg_turnover_20 = (
+            round(sum(recent_turnovers) / len(recent_turnovers), 2)
+            if recent_turnovers
+            else None
+        )
+        if request.min_avg_turnover_20 is not None and (
+            avg_turnover_20 is None or avg_turnover_20 < request.min_avg_turnover_20
+        ):
+            continue
         if required_signals and not all(code in signal_code_set for code in required_signals):
             continue
         if any_signals and not any(code in signal_code_set for code in any_signals):
@@ -500,6 +516,12 @@ def run_market_scan(
             risk_flags.append("rsi_overbought")
         if latest.atr14_pct is not None and latest.atr14_pct >= 8.0:
             risk_flags.append("high_volatility_atr14")
+        if avg_turnover_20 is not None and avg_turnover_20 < 30_000_000.0:
+            risk_flags.append("low_liquidity_20d")
+        if latest.change_pct is not None and latest.change_pct >= 9.5:
+            risk_flags.append("limit_up_chase")
+        if latest.trade_date.month in {1, 4, 8, 10}:
+            risk_flags.append("earnings_window")
 
         score = _compute_score(latest, ret_5d, ret_20d, signals)
         matched.append(
@@ -521,6 +543,7 @@ def run_market_scan(
                 kdj_k=latest.kdj_k,
                 volume_ratio_20=latest.volume_ratio_20,
                 atr14_pct=latest.atr14_pct,
+                avg_turnover_20=avg_turnover_20,
                 score=score,
                 signals=signal_names,
                 signal_codes=signal_codes,
