@@ -129,15 +129,22 @@ def open_api_database(
 
     temp_dir = target.parent / "tmp" / "duckdb"
     temp_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        connection = duckdb.connect(
-            str(target),
-            config=_connection_config(settings, temp_dir),
-        )
-    except duckdb.IOException as exc:
-        if _is_lock_conflict(exc):
-            raise DatabaseBusyError("数据同步进行中，请稍后重试") from exc
-        raise
+    # Retry briefly to absorb Windows close/reopen races when concurrent threads cycle connections.
+    connection = None
+    for attempt in range(6):
+        try:
+            connection = duckdb.connect(
+                str(target),
+                config=_connection_config(settings, temp_dir),
+            )
+            break
+        except duckdb.IOException as exc:
+            if not _is_lock_conflict(exc):
+                raise
+            if attempt >= 5:
+                raise DatabaseBusyError("数据同步进行中，请稍后重试") from exc
+            time.sleep(0.05)
+    assert connection is not None
     connection.execute("SET TimeZone = 'UTC'")
     connection.execute(f"SET max_temp_directory_size = '{temp_budget_mb}MB'")
     return connection

@@ -367,6 +367,27 @@ def record_sync_job(
     )
 
 
+def finish_sync_job(
+    conn: sqlite3.Connection,
+    job_id: str,
+    *,
+    status: str,
+    summary: dict[str, Any] | None = None,
+    error_message: str | None = None,
+) -> None:
+    now = _utc_now_iso()
+    summary_json = json.dumps(summary, ensure_ascii=False) if summary is not None else None
+    conn.execute(
+        """
+        UPDATE sync_job_logs
+        SET status = ?, finished_at = ?, summary_json = ?, error_message = ?
+        WHERE job_id = ?
+        """,
+        (status.strip(), now, summary_json, error_message, job_id),
+    )
+    conn.commit()
+
+
 def list_sync_jobs(conn: sqlite3.Connection, *, limit: int = 30) -> list[SyncJobLog]:
     rows = conn.execute(
         "SELECT * FROM sync_job_logs ORDER BY started_at DESC LIMIT ?",

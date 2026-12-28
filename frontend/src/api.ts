@@ -622,6 +622,149 @@ export async function postJson<T>(
   return (await response.json()) as T;
 }
 
+export async function patchJson<T>(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  const response = await fetch(path, {
+    method: "PATCH",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(`HTTP ${response.status}: ${detail.slice(0, 240)}`);
+  }
+  return (await response.json()) as T;
+}
+
+export async function putJson<T>(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  const response = await fetch(path, {
+    method: "PUT",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(`HTTP ${response.status}: ${detail.slice(0, 240)}`);
+  }
+  return (await response.json()) as T;
+}
+
+export async function deleteJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(path, {
+    method: "DELETE",
+    headers: { Accept: "application/json" },
+    signal,
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(`HTTP ${response.status}: ${detail.slice(0, 240)}`);
+  }
+  return (await response.json()) as T;
+}
+
+export type WatchlistTier = "leader" | "pullback" | "holding" | "blacklist";
+
+export interface WatchlistItem {
+  item_id: string;
+  tier: WatchlistTier;
+  instrument_id: string;
+  notes: string | null;
+  added_at: string;
+  updated_at: string;
+}
+
+export interface TradePlaybookItem {
+  playbook_id: string;
+  trade_date: string;
+  instrument_id: string;
+  thesis: string;
+  entry_trigger: string | null;
+  stop_loss: string | null;
+  target_price: string | null;
+  invalidation_rule: string | null;
+  status: "planned" | "triggered" | "executed" | "cancelled";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SyncJobLogItem {
+  job_id: string;
+  job_type: string;
+  status: string;
+  started_at: string;
+  finished_at: string | null;
+  summary: Record<string, unknown> | null;
+  error_message: string | null;
+}
+
+export interface WorkbenchHealth {
+  meta_sqlite: {
+    path: string;
+    journal_mode: string;
+    row_counts: Record<string, number>;
+  };
+  duckdb_exists: boolean;
+  duckdb_path: string;
+}
+
+export interface PositionSizeResult {
+  instrument_id: string;
+  is_star_market: boolean;
+  total_equity: string;
+  risk_pct: string;
+  risk_budget: string;
+  entry_price: string;
+  stop_loss_price: string;
+  stop_distance: string;
+  target_price: string | null;
+  reward_risk_ratio: string | null;
+  recommended_shares: number;
+  position_notional: string;
+  position_weight_pct: string;
+  estimated_max_loss: string;
+  capped_by_position_limit: boolean;
+  warnings: string[];
+}
+
+export interface JournalOrderTag {
+  strategy_tag: string | null;
+  discipline_tag: string | null;
+  emotion_tag: string | null;
+  notes: string | null;
+  updated_at: string;
+}
+
+export interface JournalAttributionBucket {
+  label: string;
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number;
+  total_pnl: number;
+  profit_factor: number | null;
+}
+
+export interface JournalAttributionResult {
+  closed_trades: number;
+  by_strategy: JournalAttributionBucket[];
+  by_discipline: JournalAttributionBucket[];
+}
+
 
 export interface BacktestMetrics {
   order_count: number;

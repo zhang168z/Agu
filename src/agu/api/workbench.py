@@ -18,7 +18,6 @@ from agu.meta_store import (
     list_trade_playbooks,
     list_watchlist_items,
     open_meta_db,
-    record_sync_job,
     update_trade_playbook_status,
     upsert_paper_trade_tag,
     upsert_watchlist_item,
@@ -44,11 +43,6 @@ class PlaybookCreatePayload(BaseModel):
 
 class PlaybookStatusPayload(BaseModel):
     status: str
-
-
-class SyncJobTriggerPayload(BaseModel):
-    job_type: str = "incremental_check"
-    notes: str | None = None
 
 
 class OrderTagPayload(BaseModel):
@@ -236,26 +230,6 @@ def build_workbench_router(settings: Settings) -> APIRouter:
                     }
                     for j in items
                 ],
-            }
-        finally:
-            conn.close()
-
-    @router.post("/sync/trigger")
-    def trigger_sync_job(payload: SyncJobTriggerPayload) -> dict[str, Any]:
-        conn = open_meta_db(db_path)
-        try:
-            job = record_sync_job(
-                conn,
-                job_type=payload.job_type,
-                status="queued",
-                summary={"notes": payload.notes} if payload.notes else None,
-            )
-            return {
-                "job_id": job.job_id,
-                "job_type": job.job_type,
-                "status": job.status,
-                "started_at": job.started_at,
-                "summary": job.summary,
             }
         finally:
             conn.close()

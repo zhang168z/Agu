@@ -71,17 +71,10 @@ def test_sqlite_wal_meta_store_and_workbench_api(tmp_path: Path) -> None:
     assert pb_patch.status_code == 200
     assert pb_patch.json()["status"] == "triggered"
 
-    # Sync ops job queue log
-    job = client.post(
-        "/api/v1/workbench/sync/trigger",
-        json={"job_type": "incremental_daily_bars", "notes": "manual test"},
-    )
-    assert job.status_code == 200
-    assert job.json()["status"] == "queued"
-
+    # Sync jobs endpoint is read-only (POST /sync/trigger removed in PR-2)
     jobs = client.get("/api/v1/workbench/sync/jobs")
     assert jobs.status_code == 200
-    assert jobs.json()["count"] == 1
+    assert jobs.json()["count"] == 0
 
     # Delete watchlist item
     w_del = client.delete("/api/v1/workbench/watchlists/leader/600519.SH")
