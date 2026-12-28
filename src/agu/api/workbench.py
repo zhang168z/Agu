@@ -13,14 +13,17 @@ from agu.meta_store import (
     default_meta_db_path,
     delete_watchlist_item,
     get_meta_db_health,
+    list_paper_trade_tags,
     list_sync_jobs,
     list_trade_playbooks,
     list_watchlist_items,
     open_meta_db,
     record_sync_job,
     update_trade_playbook_status,
+    upsert_paper_trade_tag,
     upsert_watchlist_item,
 )
+from agu.storage import open_database
 
 
 class WatchlistUpsertPayload(BaseModel):
@@ -45,6 +48,13 @@ class PlaybookStatusPayload(BaseModel):
 
 class SyncJobTriggerPayload(BaseModel):
     job_type: str = "incremental_check"
+    notes: str | None = None
+
+
+class OrderTagPayload(BaseModel):
+    strategy_tag: str | None = None
+    discipline_tag: str | None = None
+    emotion_tag: str | None = None
     notes: str | None = None
 
 
@@ -249,5 +259,99 @@ def build_workbench_router(settings: Settings) -> APIRouter:
             }
         finally:
             conn.close()
+
+    @router.put("/journal/orders/{order_id}/tags")
+    def tag_order(order_id: str, payload: OrderTagPayload) -> dict[str, Any]:
+        conn = open_meta_db(db_path)
+        try:
+            try:
+                return upsert_paper_trade_tag(
+                    conn,
+                    order_id=order_id,
+                    strategy_tag=payload.strategy_tag,
+                    discipline_tag=payload.discipline_tag,
+                    emotion_tag=payload.emotion_tag,
+                    notes=payload.notes,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        finally:
+            conn.close()
+
+    @router.get("/journal/orders/tags")
+    def get_order_tags() -> dict[str, Any]:
+        conn = open_meta_db(db_path)
+        try:
+            tags = list_paper_trade_tags(conn)
+            return {"count": len(tags), "items": tags}
+        finally:
+            conn.close()
+
+    @router.get("/journal/attribution")
+    def journal_attribution() -> dict[str, Any]:
+        meta = open_meta_db(db_path)
+        try:
+            tags_by_order = list_paper_trade_tags(meta)
+        finally:
+            meta.close()
+
+        duckdb_path = settings.data_dir / "agu.duckdb"
+        if not duckdb_path.is_file():
+            return {"by_strategy": [], "by_discipline": [], "closed_trades": 0}
+
+        duck = open_database(settings, read_only=True)
+        try:
+            has_orders = int(
+                duck.execute(
+                    """
+                    SELECT COUNT(*) FROM information_schema.tables
+                    WHERE table_schema = 'main' AND table_name = 'paper_orders'
+                    """
+                ).fetchone()[0]
+            )
+            if not has_orders:
+                return {"by_strategy": [], "by_discipline": [], "closed_trades": 0}
+            rows = duck.execute(
+                """
+                SELECT order_id, realized_pnl, strategy_ref
+                FROM paper_orders
+                WHERE status = 'filled' AND side = 'sell' AND realized_pnl IS NOT NULL
+                """
+            ).fetchall()
+        finally:
+            duck.close()
+
+        def _summarize(key_fn) -> list[dict[str, Any]]:
+            buckets: dict[str, list[float]] = {}
+            for oid, pnl_raw, strat_ref in rows:
+                tag = tags_by_order.get(str(oid), {})
+                label = key_fn(tag, strat_ref) or "untagged"
+                buckets.setdefault(label, []).append(float(pnl_raw))
+            output: list[dict[str, Any]] = []
+            for label, pnls in sorted(buckets.items()):
+                wins = [p for p in pnls if p > 0]
+                losses = [p for p in pnls if p < 0]
+                gross_win = sum(wins)
+                gross_loss = abs(sum(losses))
+                output.append(
+                    {
+                        "label": label,
+                        "trades": len(pnls),
+                        "wins": len(wins),
+                        "losses": len(losses),
+                        "win_rate_pct": round(len(wins) / len(pnls) * 100.0, 2),
+                        "total_pnl": round(sum(pnls), 2),
+                        "profit_factor": (
+                            round(gross_win / gross_loss, 2) if gross_loss > 0 else None
+                        ),
+                    }
+                )
+            return output
+
+        return {
+            "closed_trades": len(rows),
+            "by_strategy": _summarize(lambda t, s: t.get("strategy_tag") or s),
+            "by_discipline": _summarize(lambda t, _s: t.get("discipline_tag")),
+        }
 
     return router
