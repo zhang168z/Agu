@@ -7,7 +7,7 @@ from pathlib import Path
 
 from agu.config import Settings
 from agu.index_data import import_index_bars_file
-from agu.storage import open_database
+from agu.storage import open_database_with_retry
 
 
 def main() -> int:
@@ -41,7 +41,7 @@ def main() -> int:
             f"(reserve={settings.min_free_disk_gb} GB plus {multiplier}x input-size estimate)."
         )
 
-    connection = open_database(settings)
+    connection = open_database_with_retry(settings)
     try:
         processed = import_index_bars_file(
             connection,

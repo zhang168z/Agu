@@ -7,7 +7,7 @@ from pathlib import Path
 
 from agu.config import Settings
 from agu.reference_data import import_reference_data_file
-from agu.storage import open_database
+from agu.storage import open_database_with_retry
 
 
 DATASETS = (
@@ -51,7 +51,7 @@ def main() -> int:
             f"{multiplier}x input-size estimate)."
         )
 
-    connection = open_database(settings)
+    connection = open_database_with_retry(settings)
     try:
         result = import_reference_data_file(
             connection,

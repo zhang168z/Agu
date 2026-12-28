@@ -26,7 +26,7 @@ from agu.providers.fqgate import (
     FqgateSettings,
 )
 from agu.quality import daily_bar_coverage_report, daily_bar_quality_report
-from agu.storage import open_database
+from agu.storage import open_database, open_database_with_retry
 
 _SHANGHAI_TZ = timezone(timedelta(hours=8))
 
@@ -236,7 +236,11 @@ def main() -> int:
         output["required_free_bytes"] = required_free
 
     prefix = args.batch_id_prefix or datetime.now(UTC).strftime("fqgate-%Y%m%dT%H%M%SZ")
-    connection = open_database(settings, read_only=not needs_write)
+    connection = (
+        open_database_with_retry(settings, read_only=False)
+        if needs_write
+        else open_database(settings, read_only=True)
+    )
     try:
         if args.sync_calendar:
             exchanges = _split_csv_arg(args.exchanges)

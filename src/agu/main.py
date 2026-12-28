@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -20,6 +21,7 @@ from agu.api.system import build_system_router
 from agu.api.universe import build_universe_router
 from agu.api.workbench import build_workbench_router
 from agu.config import Settings
+from agu.storage import DatabaseBusyError
 
 
 class HealthResponse(BaseModel):
@@ -45,6 +47,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
         description="Local-first A-share research and stock-selection platform",
     )
+
+    @app.exception_handler(DatabaseBusyError)
+    def handle_database_busy(_request, exc: DatabaseBusyError) -> JSONResponse:
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+    @app.exception_handler(FileNotFoundError)
+    def handle_storage_missing(_request, _exc: FileNotFoundError) -> JSONResponse:
+        return JSONResponse(
+            status_code=409,
+            content={"detail": "Storage is not initialized."},
+        )
 
     @app.get("/healthz", response_model=HealthResponse, tags=["system"])
     def healthz() -> HealthResponse:

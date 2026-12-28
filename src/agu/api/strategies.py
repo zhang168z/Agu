@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from agu.config import Settings
-from agu.storage import open_database
+from agu.storage import open_api_database
 from agu.strategy_governance import (
     StrategyVersionEvent,
     StrategyVersionState,
@@ -123,13 +123,14 @@ def create_strategy_router(settings: Settings) -> APIRouter:
     router = APIRouter(prefix="/api/v1/strategies", tags=["strategies"])
 
     def open_strategy_database(*, read_only: bool):
+        del read_only
         if not (settings.data_dir / "agu.duckdb").is_file():
             raise HTTPException(
                 status_code=409,
                 detail="Storage is not initialized.",
             )
         try:
-            connection = open_database(settings, read_only=read_only)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,

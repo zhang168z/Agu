@@ -13,6 +13,9 @@ export interface MarketDataSummary {
   latest_trade_date?: string | null;
   latest_source_asof?: string | null;
   instrument_coverage?: InstrumentCoverageSummary | null;
+  unknown_listing_date_count?: number;
+  calendar_exchanges?: string[];
+  financial_sources?: string[];
 }
 
 export interface MarketBreadth {
@@ -177,9 +180,10 @@ export interface SentimentTrend {
   items: SentimentTrendPoint[];
 }
 
-export async function getJson<T>(path: string): Promise<T> {
+export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, {
     headers: { Accept: "application/json" },
+    signal,
   });
   if (!response.ok) {
     const detail = await response.text();
@@ -597,7 +601,11 @@ export interface SimilarPatternResult {
 }
 
 
-export async function postJson<T>(path: string, body: unknown): Promise<T> {
+export async function postJson<T>(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
   const response = await fetch(path, {
     method: "POST",
     headers: {
@@ -605,6 +613,7 @@ export async function postJson<T>(path: string, body: unknown): Promise<T> {
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
+    signal,
   });
   if (!response.ok) {
     const detail = await response.text();

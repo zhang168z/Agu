@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import shutil
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -11,10 +13,34 @@ import duckdb
 from agu.config import Settings
 
 SCHEMA_VERSION = 17
+API_WRITE_LOCK = threading.RLock()
 
 
 class InsufficientDiskSpaceError(RuntimeError):
     """Raised before database creation when the configured free-space reserve is unmet."""
+
+
+class DatabaseBusyError(RuntimeError):
+    """Raised when DuckDB file lock is held by another process."""
+
+
+def _is_lock_conflict(exc: BaseException) -> bool:
+    message = str(exc).lower()
+    return (
+        "could not set lock" in message
+        or "being used by another process" in message
+        or "conflicting lock" in message
+        or "file is already open in" in message
+        or "正在使用此文件" in message
+    )
+
+
+def _connection_config(settings: Settings, temp_dir: Path) -> dict[str, str]:
+    return {
+        "memory_limit": settings.duckdb_memory_limit,
+        "threads": str(settings.duckdb_threads),
+        "temp_directory": str(temp_dir),
+    }
 
 
 def _existing_parent(path: Path) -> Path:
@@ -73,15 +99,70 @@ def open_database(
     temp_dir.mkdir(parents=True, exist_ok=True)
     connection = duckdb.connect(
         str(target),
-        config={
-            "memory_limit": settings.duckdb_memory_limit,
-            "threads": str(settings.duckdb_threads),
-            "temp_directory": str(temp_dir),
-        },
+        config=_connection_config(settings, temp_dir),
     )
     connection.execute("SET TimeZone = 'UTC'")
     connection.execute(f"SET max_temp_directory_size = '{temp_budget_mb}MB'")
     return connection
+
+
+def open_api_database(
+    settings: Settings,
+    database_path: Path | None = None,
+) -> duckdb.DuckDBPyConnection:
+    """Open an existing DuckDB file with a single consistent RW config for API threads.
+
+    DuckDB refuses mixed read_only=True and read_only=False connections in the same
+    process. Using one identical config lets concurrent API requests share the instance.
+    """
+    target = (database_path or settings.data_dir / "agu.duckdb").expanduser().resolve()
+    if not target.is_file():
+        raise FileNotFoundError(f"Database does not exist: {target}")
+
+    minimum_free = settings.min_free_disk_gb * 1024**3
+    free_bytes = _check_disk_reserve(target.parent, minimum_free)
+    temp_budget_mb = (free_bytes - minimum_free) // 1024**2
+    if temp_budget_mb < 1:
+        raise InsufficientDiskSpaceError(
+            "At least 1MB must remain available above the configured disk reserve."
+        )
+
+    temp_dir = target.parent / "tmp" / "duckdb"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        connection = duckdb.connect(
+            str(target),
+            config=_connection_config(settings, temp_dir),
+        )
+    except duckdb.IOException as exc:
+        if _is_lock_conflict(exc):
+            raise DatabaseBusyError("数据同步进行中，请稍后重试") from exc
+        raise
+    connection.execute("SET TimeZone = 'UTC'")
+    connection.execute(f"SET max_temp_directory_size = '{temp_budget_mb}MB'")
+    return connection
+
+
+def open_database_with_retry(
+    settings: Settings,
+    database_path: Path | None = None,
+    *,
+    read_only: bool = False,
+    retries: int = 10,
+    delay_seconds: float = 3.0,
+) -> duckdb.DuckDBPyConnection:
+    """Open DuckDB from CLI scripts, retrying briefly on cross-process lock conflicts."""
+    last_error: duckdb.IOException | None = None
+    for attempt in range(retries + 1):
+        try:
+            return open_database(settings, database_path, read_only=read_only)
+        except duckdb.IOException as exc:
+            if not _is_lock_conflict(exc) or attempt >= retries:
+                raise
+            last_error = exc
+            time.sleep(delay_seconds)
+    assert last_error is not None
+    raise last_error
 
 
 _CORE_DDL = (

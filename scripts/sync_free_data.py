@@ -12,8 +12,9 @@ from agu.free_data_importers import (
     seed_price_limit_rules_and_classifications,
     sync_akshare_sectors,
     sync_baostock_financials,
+    sync_instrument_lifespans,
 )
-from agu.storage import open_database
+from agu.storage import open_database_with_retry
 
 
 def _load_instruments_file(path_value: str) -> list[str]:
@@ -30,6 +31,7 @@ def _load_instruments_file(path_value: str) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Import free reference, financial, & sector data.")
+    parser.add_argument("--sync-lifespans", action="store_true")
     parser.add_argument("--seed-rules", action="store_true")
     parser.add_argument("--sync-financials", action="store_true")
     parser.add_argument("--instruments", default=None)
@@ -43,13 +45,25 @@ def main() -> int:
     parser.add_argument("--batch-id-prefix", default=None)
     args = parser.parse_args()
 
-    if not (args.seed_rules or args.sync_financials or args.sync_sectors):
-        raise SystemExit("Select at least one: --seed-rules, --sync-financials, --sync-sectors")
+    if not (
+        args.sync_lifespans or args.seed_rules or args.sync_financials or args.sync_sectors
+    ):
+        raise SystemExit(
+            "Select at least one: --sync-lifespans, --seed-rules, "
+            "--sync-financials, --sync-sectors"
+        )
 
     settings = Settings.from_env()
-    connection = open_database(settings, read_only=False)
+    connection = open_database_with_retry(settings, read_only=False)
     output: dict[str, object] = {}
     try:
+        if args.sync_lifespans:
+            output["instrument_lifespans"] = sync_instrument_lifespans(
+                connection,
+                settings,
+                batch_id_prefix=args.batch_id_prefix,
+            )
+
         if args.seed_rules:
             output["rules_and_classifications"] = seed_price_limit_rules_and_classifications(
                 connection,
