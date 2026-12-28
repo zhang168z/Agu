@@ -1231,6 +1231,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
         asof: datetime,
         limit: int = Query(default=50, ge=1, le=200),
         lookback_sessions: int = Query(default=120, ge=60, le=250),
+        allow_late_snapshot: bool = Query(default=False),
     ) -> TechnicalScreenResponse:
         if asof.tzinfo is None:
             raise HTTPException(
@@ -1252,6 +1253,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                     asof=asof,
                     limit=limit,
                     lookback_sessions=lookback_sessions,
+                    allow_late_snapshot=allow_late_snapshot,
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc

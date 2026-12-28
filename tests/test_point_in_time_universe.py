@@ -245,3 +245,83 @@ def test_universe_allows_explicit_next_session_preopen_cutoff_and_rejects_late_c
             asof=datetime(2026, 12, 21, 2, tzinfo=UTC),
             decision_session=decision_session,
         )
+
+
+def test_allow_late_snapshot_preserves_version_cutoffs(tmp_path):
+    connection = make_connection(tmp_path)
+    trade_date = date(2026, 12, 18)
+    known_at = datetime(2026, 12, 20, 10, 0, tzinfo=UTC)
+    asof = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    too_late_at = datetime(2026, 12, 20, 13, 0, tzinfo=UTC)
+
+    try:
+        import_instruments(
+            connection,
+            [
+                Instrument(
+                    "600000.SH", "600000", "SH", "Visible", "stock", "active",
+                    known_at, date(2010, 1, 1),
+                ),
+                Instrument(
+                    "600001.SH", "600001", "SH", "Ingested Too Late", "stock", "active",
+                    known_at, date(2010, 1, 1),
+                ),
+            ],
+            source="master-a",
+            batch_id="master-late",
+        )
+        import_trading_calendar(
+            connection,
+            [TradingSession("SH", trade_date, True, date(2026, 12, 17), known_at)],
+            source="calendar-a",
+            batch_id="calendar-late",
+        )
+        import_instrument_classifications(
+            connection,
+            [
+                InstrumentClassification(
+                    "600000.SH", "SH", "MAIN", "NORMAL",
+                    date(2020, 1, 1), known_at, date(2010, 1, 1),
+                ),
+                InstrumentClassification(
+                    "600001.SH", "SH", "MAIN", "NORMAL",
+                    date(2020, 1, 1), known_at, date(2010, 1, 1),
+                ),
+            ],
+            source="classification-a",
+            batch_id="cls-late",
+        )
+        connection.execute(
+            "UPDATE instrument_master_versions SET ingested_at = ?",
+            [known_at.replace(tzinfo=None)],
+        )
+        connection.execute(
+            "UPDATE instrument_master_versions SET ingested_at = ? "
+            "WHERE instrument_id = '600001.SH'",
+            [too_late_at.replace(tzinfo=None)],
+        )
+        connection.execute(
+            "UPDATE trade_calendar_versions SET ingested_at = ?",
+            [known_at.replace(tzinfo=None)],
+        )
+        connection.execute(
+            "UPDATE instrument_classifications SET ingested_at = ?",
+            [known_at.replace(tzinfo=None)],
+        )
+
+        with pytest.raises(ValueError, match="asof must be on or before trade_date"):
+            resolve_point_in_time_universe(
+                connection,
+                trade_date=trade_date,
+                asof=asof,
+            )
+
+        result = resolve_point_in_time_universe(
+            connection,
+            trade_date=trade_date,
+            asof=asof,
+            allow_late_snapshot=True,
+        )
+        assert [item.instrument_id for item in result.members] == ["600000.SH"]
+    finally:
+        connection.close()

@@ -363,7 +363,7 @@ export default function App() {
     const requests = await Promise.allSettled([
       getJson<DailyReview>(`/api/v1/market-data/daily-review?index_id=${encodeURIComponent(indexId)}&trade_date=${effectiveTradeDate}&asof=${encodeURIComponent(asof)}`),
       getJson<{ items: SectorRotationItem[] }>(`/api/v1/market-data/sectors/rotation?trade_date=${effectiveTradeDate}&asof=${encodeURIComponent(asof)}&limit=20&sort_by=${encodeURIComponent(sectorSortBy)}`),
-      getJson<TechnicalScreen>(`/api/v1/market-data/screening/technical?trade_date=${effectiveTradeDate}&asof=${encodeURIComponent(asof)}&limit=50&lookback_sessions=120`),
+      getJson<TechnicalScreen>(`/api/v1/market-data/screening/technical?trade_date=${effectiveTradeDate}&asof=${encodeURIComponent(asof)}&limit=50&lookback_sessions=120${asofMode === "latest" ? "&allow_late_snapshot=true" : ""}`),
       getJson<ChartSampleList>("/api/v1/patterns/samples?limit=50"),
       getJson<IndicesOverview>(`/api/v1/market-data/indices/overview?trade_date=${effectiveTradeDate}&asof=${encodeURIComponent(asof)}`),
       getJson<SentimentTrend>(`/api/v1/market-data/sentiment/trend?trade_date=${effectiveTradeDate}&asof=${encodeURIComponent(asof)}&lookback_sessions=20`),
@@ -1357,6 +1357,8 @@ export default function App() {
           <ul>{data.reviewWarnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
         </div>
       )}
+      {activeModule === "overview" && (
+      <>
       <section className="metric-grid">
         <Metric label="市场环境（实验规则）" value={regimeLabel} detail={data.regime?.explanation} tone={regimeTone} />
         <Metric label="上涨家数" value={formatNumber(data.breadth?.advancers, 0)} detail={`下跌 ${formatNumber(data.breadth?.decliners, 0)} · 平盘 ${formatNumber(data.breadth?.unchanged, 0)}`} tone="positive" />
@@ -1479,8 +1481,11 @@ export default function App() {
             : <div className="empty-state">暂无情绪时序数据。</div>}
         </Panel>
       </section>
+      </>
+      )}
 
-
+      {activeModule === "screening" && (
+      <>
       <Panel
         title="历史时点技术面候选初筛"
         hint="事件时点证券池 · 规则评分 · 不是买卖信号或回测收益"
@@ -1665,7 +1670,11 @@ export default function App() {
           </>
         )}
       </Panel>
+      </>
+      )}
 
+      {activeModule === "stock" && (
+      <>
       <div id="ta-workbench-anchor" />
       <Panel
         title="个股技术分析与形态诊断"
@@ -1838,7 +1847,10 @@ export default function App() {
           </>
         )}
       </Panel>
+      </>
+      )}
 
+      {activeModule === "ai_ops" && (
       <Panel
         title="AI 多智能体投研工作台"
         hint="确定性计算 · 多角色协作 · 多空辩论 · 证据核验"
@@ -1932,7 +1944,9 @@ export default function App() {
           </>
         )}
       </Panel>
+      )}
 
+      {activeModule === "stock" && (
       <Panel
         title="基本面质量诊断"
         hint="财报公告/入库时点约束 · 风险提示，不是估值或买卖评级"
@@ -2019,7 +2033,9 @@ export default function App() {
           </>
         )}
       </Panel>
+      )}
 
+      {activeModule === "backtest_patterns" && (
       <Panel
         title="技术策略回测与基准比较"
         hint="点时信号 · T+1 执行 · 风险退出 · 不连接券商"
@@ -2372,7 +2388,9 @@ export default function App() {
           </>
         )}
       </Panel>
+      )}
 
+      {activeModule === "playbook_paper" && (
       <Panel
         title="模拟交易与风控工作台"
         hint="虚拟账户 · A 股 T+1 与仓位风控 · 绝不连接券商实盘"
@@ -2491,7 +2509,9 @@ export default function App() {
           </>
         )}
       </Panel>
+      )}
 
+      {activeModule === "backtest_patterns" && (
       <Panel title="个人 K 线图形样本库" hint="图片与反馈仅保存在本地">
         <form className="sample-upload" onSubmit={(event) => { void uploadSample(event); }}>
           <label className="file-picker">
@@ -2625,6 +2645,10 @@ export default function App() {
         )}
         <div className="subtle-note">相似形态检索使用已关联股票的本地日线 OHLCV；未关联代码/日期的图片仍只作为人工样本保存。相似度是形态距离指标，不是未来收益预测。</div>
       </Panel>
+      )}
+
+      {activeModule === "ai_ops" && (
+      <>
       <Panel
         title="Magpie 大模型复盘工作台"
         hint="OpenAI 兼容本地网关（默认 127.0.0.1:3425/v1）· 严格基于本地证据与已保存提示词"
@@ -2748,6 +2772,8 @@ export default function App() {
           </table>
         </div>
       </Panel>
+      </>
+      )}
 
       <footer>
         Agu 是研究与分析工具，不执行自动交易。数据源许可、历史规则完整性和市场覆盖率须在生产使用前单独验收。
