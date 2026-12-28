@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import type { EChartsOption } from "echarts";
 import ReactECharts from "echarts-for-react";
+import { WorkbenchNav, type WorkbenchModule } from "./components/WorkbenchNav";
 import {
   getJson,
   postJson,
@@ -210,6 +211,7 @@ function Panel({
 }
 
 export default function App() {
+  const [activeModule, setActiveModule] = useState<WorkbenchModule>("overview");
   const [tradeDate, setTradeDate] = useState(shanghaiToday);
   const [asofMode, setAsofMode] = useState<"latest" | "pit">("latest");
   const [asofDate, setAsofDate] = useState(shanghaiToday);
@@ -308,6 +310,18 @@ export default function App() {
   const [magpieResult, setMagpieResult] = useState<MagpieReviewResult | null>(null);
   const [magpieMessage, setMagpieMessage] = useState("");
   const [magpieBusy, setMagpieBusy] = useState(false);
+
+  const selectInstrument = useCallback((instrumentId: string) => {
+    const clean = instrumentId.trim().toUpperCase();
+    if (!clean) return;
+    setTaInstrumentId(clean);
+    setFundamentalInstrumentId(clean);
+    setAgentInstrumentId(clean);
+    setPaperOrderInst(clean);
+    setMagpieInst(clean);
+    setActiveModule("stock");
+  }, []);
+  void selectInstrument;
 
   const resolveAsof = useCallback(
     (summarySnapshot?: MarketDataSummary | null): string => {
@@ -1264,6 +1278,13 @@ export default function App() {
         <div className="local-only"><span className="status-dot" /> 本地研究 · 不自动交易</div>
       </header>
 
+      <div className="workbench-layout">
+        <WorkbenchNav
+          active={activeModule}
+          onSelect={(mod) => setActiveModule(mod)}
+          activeInstrument={taInstrumentId}
+        />
+        <div className="workbench-content">
       <section className="hero">
         <div>
           <div className="eyebrow">MARKET OVERVIEW / POINT-IN-TIME</div>
@@ -2731,6 +2752,8 @@ export default function App() {
       <footer>
         Agu 是研究与分析工具，不执行自动交易。数据源许可、历史规则完整性和市场覆盖率须在生产使用前单独验收。
       </footer>
+        </div>
+      </div>
     </main>
   );
 }

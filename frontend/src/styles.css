@@ -99,6 +99,24 @@ footer { color: #627487; font-size: 10px; line-height: 1.6; padding: 6px 2px; }
 .asof-mode-toggle { display: inline-flex; border: 1px solid #344657; border-radius: 7px; overflow: hidden; height: 37px; }
 .asof-mode-toggle button { height: 100%; border: 0; border-radius: 0; background: #15212c; color: #9aabbb; padding: 0 11px; font-size: 11px; font-weight: 600; cursor: pointer; }
 .asof-mode-toggle button.active { background: #2c4a63; color: #e8f3fb; }
+.workbench-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 18px; align-items: start; }
+.workbench-nav { position: sticky; top: 16px; background: #141f2a; border: 1px solid #263746; border-radius: 11px; padding: 14px; }
+.workbench-nav-header { display: grid; gap: 4px; padding-bottom: 12px; margin-bottom: 10px; border-bottom: 1px solid #263543; }
+.workbench-nav-header strong { font-size: 14px; color: #dce8f2; }
+.workbench-nav-list { display: grid; gap: 6px; }
+.workbench-nav-item { display: grid; gap: 2px; text-align: left; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #a9b9c8; padding: 9px 10px; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease; }
+.workbench-nav-item:hover { background: #1b2a38; color: #e8f1f8; }
+.workbench-nav-item.active { background: #21384d; border-color: #3d6282; color: #f0f6fc; }
+.workbench-nav-item .nav-label { font-size: 13px; font-weight: 600; }
+.workbench-nav-item .nav-sub { font-size: 10px; color: #7e93a6; }
+.workbench-content { min-width: 0; }
+.instrument-link-btn { border: 0; background: transparent; color: #8ec5ff; padding: 0; font-weight: 700; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+.instrument-link-btn:hover { color: #bddbff; }
+@media (max-width: 980px) {
+  .workbench-layout { grid-template-columns: 1fr; }
+  .workbench-nav { position: static; }
+  .workbench-nav-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 .sample-upload { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 11px; align-items: end; margin-bottom: 18px; }
 .sample-upload label { display: grid; gap: 6px; color: #91a3b4; font-size: 11px; min-width: 0; }

@@ -18,6 +18,7 @@ from agu.api.research import build_research_router
 from agu.api.strategies import create_strategy_router
 from agu.api.system import build_system_router
 from agu.api.universe import build_universe_router
+from agu.api.workbench import build_workbench_router
 from agu.config import Settings
 
 
@@ -65,6 +66,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(build_patterns_router(runtime_settings))
     app.include_router(build_research_router(runtime_settings))
     app.include_router(build_universe_router(runtime_settings))
+    app.include_router(build_workbench_router(runtime_settings))
     app.include_router(create_strategy_router(runtime_settings))
 
     configured_dist = os.getenv("AGU_WEB_DIST_DIR")
