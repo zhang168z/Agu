@@ -8,7 +8,7 @@ from pathlib import Path
 from agu.config import Settings
 from agu.price_limits import import_price_limit_rules_file
 from agu.sector_data import import_sector_data_file
-from agu.storage import open_database
+from agu.storage import open_database_with_retry
 
 
 DATASETS = (
@@ -52,7 +52,7 @@ def main() -> int:
             f"{multiplier}x input-size estimate)."
         )
 
-    connection = open_database(settings)
+    connection = open_database_with_retry(settings)
     try:
         if args.dataset == "price_limit_rules":
             processed = import_price_limit_rules_file(

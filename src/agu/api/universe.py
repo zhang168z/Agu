@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from agu.config import Settings
-from agu.storage import open_database
+from agu.storage import open_api_database
 from agu.universe import resolve_point_in_time_universe
 
 
@@ -56,7 +56,7 @@ def build_universe_router(settings: Settings) -> APIRouter:
                 detail="asof must include a timezone offset",
             )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,

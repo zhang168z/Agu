@@ -1,4 +1,5 @@
 param(
+    [switch]$SyncLifespans,
     [switch]$SeedRules,
     [switch]$SyncFinancials,
     [string]$Instruments,
@@ -46,6 +47,7 @@ $env:HTTP_PROXY = ""
 $env:HTTPS_PROXY = ""
 
 $ArgsList = @((Join-Path $PSScriptRoot "sync_free_data.py"))
+if ($SyncLifespans) { $ArgsList += "--sync-lifespans" }
 if ($SeedRules) { $ArgsList += "--seed-rules" }
 if ($SyncFinancials) { $ArgsList += "--sync-financials" }
 if ($Instruments) { $ArgsList += @("--instruments", $Instruments) }

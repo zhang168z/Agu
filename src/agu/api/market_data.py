@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from agu.adjustments import load_adjustment_factor_history
 from agu.config import Settings
@@ -34,7 +34,7 @@ from agu.market_sentiment import (
 )
 from agu.quality import daily_bar_coverage_report
 from agu.sector_rotation import calculate_sector_rotation
-from agu.storage import open_database
+from agu.storage import API_WRITE_LOCK, open_api_database
 from agu.technical_analysis import calculate_technical_analysis
 from agu.technical_screen import calculate_technical_screen
 
@@ -70,6 +70,9 @@ class MarketDataSummaryResponse(BaseModel):
     latest_trade_date: date | None = None
     latest_source_asof: datetime | None = None
     instrument_coverage: InstrumentCoverageSummary | None = None
+    unknown_listing_date_count: int = 0
+    calendar_exchanges: list[str] = Field(default_factory=list)
+    financial_sources: list[str] = Field(default_factory=list)
 
 
 class DailyBarItem(BaseModel):
@@ -633,7 +636,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 detail="Storage is not initialized.",
             )
         try:
-            connection = open_database(settings, read_only=False)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,
@@ -655,10 +658,11 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                     ),
                 )
             try:
-                result = persist_market_review_snapshot(
-                    connection,
-                    report.model_dump(mode="json"),
-                )
+                with API_WRITE_LOCK:
+                    result = persist_market_review_snapshot(
+                        connection,
+                        report.model_dump(mode="json"),
+                    )
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
             snapshot = result.snapshot
@@ -694,7 +698,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 detail="start_date must not be after end_date",
             )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,
@@ -756,7 +760,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 detail="asof must include a timezone offset",
             )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,
@@ -944,7 +948,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
     @router.get("/summary", response_model=MarketDataSummaryResponse)
     def market_data_summary() -> MarketDataSummaryResponse:
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
         try:
@@ -972,6 +976,35 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                     "SELECT COUNT(*) FROM instrument_master WHERE instrument_type = 'stock'"
                 ).fetchone()[0]
             )
+            unknown_listing_date_count = int(
+                connection.execute(
+                    "SELECT COUNT(*) FROM instrument_master "
+                    "WHERE instrument_type = 'stock' AND list_date IS NULL"
+                ).fetchone()[0]
+            )
+            calendar_exchanges = [
+                str(row[0])
+                for row in connection.execute(
+                    "SELECT DISTINCT exchange FROM trade_calendar "
+                    "WHERE is_open = TRUE ORDER BY exchange"
+                ).fetchall()
+            ]
+            has_fin_versions = int(
+                connection.execute(
+                    "SELECT COUNT(*) FROM information_schema.tables "
+                    "WHERE table_schema = 'main' AND table_name = 'financial_report_versions'"
+                ).fetchone()[0]
+            )
+            financial_sources = (
+                [
+                    str(row[0])
+                    for row in connection.execute(
+                        "SELECT DISTINCT source FROM financial_report_versions ORDER BY source"
+                    ).fetchall()
+                ]
+                if has_fin_versions
+                else []
+            )
             coverage_pct = (
                 round(covered_inst / total_inst * 100.0, 2) if total_inst > 0 else None
             )
@@ -992,6 +1025,9 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                     coverage_pct=coverage_pct,
                     is_sample_pool=is_sample_pool,
                 ),
+                unknown_listing_date_count=unknown_listing_date_count,
+                calendar_exchanges=calendar_exchanges,
+                financial_sources=financial_sources,
             )
         finally:
             connection.close()
@@ -1012,7 +1048,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 detail="asof must include a timezone offset",
             )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,
@@ -1135,7 +1171,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 detail="asof must include a timezone offset",
             )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,
@@ -1239,7 +1275,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 detail="asof must include a timezone offset",
             )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,
@@ -1311,22 +1347,23 @@ def build_market_data_router(settings: Settings) -> APIRouter:
         response_model=FundamentalSnapshotResponse,
     )
     def fundamental_analysis_asof(
-        source: str,
         instrument_id: str,
         asof: datetime,
+        source: str | None = None,
     ) -> FundamentalSnapshotResponse:
         if asof.tzinfo is None:
             raise HTTPException(
                 status_code=422,
                 detail="asof must include a timezone offset",
             )
-        if not instrument_id.strip():
+        clean_instrument_id = instrument_id.strip()
+        if not clean_instrument_id:
             raise HTTPException(
                 status_code=422,
                 detail="instrument_id cannot be empty",
             )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,
@@ -1344,18 +1381,60 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                     status_code=409,
                     detail="Financial report history is unavailable. Initialize schema version 9.",
                 )
+            resolved_source = (source or "").strip()
+            if not resolved_source:
+                cutoff = asof.astimezone(UTC).replace(tzinfo=None)
+                sources = [
+                    str(row[0])
+                    for row in connection.execute(
+                        """
+                        SELECT DISTINCT source FROM financial_report_versions
+                        WHERE instrument_id = ?
+                          AND source_asof <= ? AND ingested_at <= ?
+                        ORDER BY source
+                        """,
+                        [clean_instrument_id.upper(), cutoff, cutoff],
+                    ).fetchall()
+                ]
+                if not sources:
+                    sources = [
+                        str(row[0])
+                        for row in connection.execute(
+                            """
+                            SELECT DISTINCT source FROM financial_report_versions
+                            WHERE source_asof <= ? AND ingested_at <= ?
+                            ORDER BY source
+                            """,
+                            [cutoff, cutoff],
+                        ).fetchall()
+                    ]
+                if len(sources) > 1:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            f"Multiple financial sources available ({', '.join(sources)}); "
+                            "please specify source."
+                        ),
+                    )
+                resolved_source = sources[0] if sources else ""
             try:
-                history = query_financial_reports_asof(
-                    connection,
-                    source=source,
-                    asof=asof,
-                    instrument_id=instrument_id,
-                    limit=2_000,
-                )
+                if resolved_source:
+                    history = query_financial_reports_asof(
+                        connection,
+                        source=resolved_source,
+                        asof=asof,
+                        instrument_id=clean_instrument_id,
+                        limit=2_000,
+                    )
+                    reports = list(history.items)
+                    ambiguous_keys = history.ambiguous_keys
+                else:
+                    reports = []
+                    ambiguous_keys = 0
                 result = build_fundamental_snapshot(
-                    list(history.items),
-                    instrument_id=instrument_id,
-                    source=source,
+                    reports,
+                    instrument_id=clean_instrument_id,
+                    source=resolved_source or "unknown",
                     asof=asof,
                 )
             except ValueError as exc:
@@ -1365,7 +1444,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 source=result.source,
                 asof=result.asof,
                 report_count=result.report_count,
-                ambiguous_keys=history.ambiguous_keys,
+                ambiguous_keys=ambiguous_keys,
                 latest_income_period=result.latest_income_period,
                 report_age_days=result.report_age_days,
                 data_quality=result.data_quality,
@@ -1388,7 +1467,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                     list(result.warnings)
                     + (
                         ["ambiguous_latest_financial_versions_excluded"]
-                        if history.ambiguous_keys
+                        if ambiguous_keys
                         else []
                     )
                 ),
@@ -1420,7 +1499,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 detail="start_period must not be after end_period",
             )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,
@@ -1501,7 +1580,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 detail="start_date must not be after end_date",
             )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,
@@ -1579,7 +1658,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 detail="start_date must not be after end_date",
             )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,
@@ -1648,7 +1727,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
         if start_date is not None and end_date is not None and start_date > end_date:
             raise HTTPException(status_code=422, detail="start_date must not be after end_date")
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
         try:
@@ -1699,7 +1778,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
         if asof.tzinfo is None:
             raise HTTPException(status_code=422, detail="asof must include a timezone offset")
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
         try:
@@ -1762,7 +1841,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
             else DEFAULT_OVERVIEW_INDICES
         )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
         try:
@@ -1808,7 +1887,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
         if asof.tzinfo is None:
             raise HTTPException(status_code=422, detail="asof must include a timezone offset")
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
         try:
@@ -1861,7 +1940,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
         if asof.tzinfo is None:
             raise HTTPException(status_code=422, detail="asof must include a timezone offset")
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
         try:
@@ -1886,7 +1965,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
         if start_date is not None and end_date is not None and start_date > end_date:
             raise HTTPException(status_code=422, detail="start_date must not be after end_date")
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
         try:
@@ -1929,7 +2008,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 detail="asof must include a timezone offset",
             )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,
@@ -1958,7 +2037,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
         if asof.tzinfo is None:
             raise HTTPException(status_code=422, detail="asof must include a timezone offset")
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
         try:
@@ -2001,7 +2080,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 detail="asof must include a timezone offset",
             )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,
@@ -2043,7 +2122,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 detail="asof must include a timezone offset",
             )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,
@@ -2094,7 +2173,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 detail="asof must include a timezone offset",
             )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,
@@ -2149,7 +2228,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 detail="asof must include a timezone offset",
             )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,
@@ -2191,7 +2270,7 @@ def build_market_data_router(settings: Settings) -> APIRouter:
                 detail="start_date must not be after end_date",
             )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,

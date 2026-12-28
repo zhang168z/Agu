@@ -23,7 +23,7 @@ from agu.meta_store import (
     upsert_paper_trade_tag,
     upsert_watchlist_item,
 )
-from agu.storage import open_database
+from agu.storage import open_api_database
 
 
 class WatchlistUpsertPayload(BaseModel):
@@ -299,7 +299,7 @@ def build_workbench_router(settings: Settings) -> APIRouter:
         if not duckdb_path.is_file():
             return {"by_strategy": [], "by_discipline": [], "closed_trades": 0}
 
-        duck = open_database(settings, read_only=True)
+        duck = open_api_database(settings)
         try:
             has_orders = int(
                 duck.execute(

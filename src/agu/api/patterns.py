@@ -25,7 +25,7 @@ from agu.pattern_samples import (
     list_chart_samples,
     update_chart_sample_feedback,
 )
-from agu.storage import open_database
+from agu.storage import API_WRITE_LOCK, open_api_database
 
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024
 _CHUNK_BYTES = 1024 * 1024
@@ -229,13 +229,14 @@ def build_patterns_router(settings: Settings) -> APIRouter:
     router = APIRouter(prefix="/api/v1/patterns", tags=["patterns"])
 
     def _open_existing_database(*, read_only: bool):
+        del read_only
         database_path = settings.data_dir / "agu.duckdb"
         if not database_path.is_file():
             raise HTTPException(
                 status_code=409,
                 detail="Storage is not initialized.",
             )
-        connection = open_database(settings, read_only=read_only)
+        connection = open_api_database(settings)
         exists = connection.execute(
             """
             SELECT COUNT(*) FROM information_schema.tables
@@ -291,23 +292,24 @@ def build_patterns_router(settings: Settings) -> APIRouter:
             original_filename = "".join(
                 character for character in original_filename if character.isprintable()
             )[:255] or "chart"
-            connection.execute("BEGIN TRANSACTION")
-            sample = create_chart_sample(
-                connection,
-                sample_id=sample_id,
-                instrument_id=instrument_id.strip() if instrument_id else None,
-                trade_date=trade_date,
-                timeframe=timeframe,
-                label=label,
-                image_relpath=f"chart_samples/{sample_id}{extension}",
-                original_filename=original_filename,
-                content_type=content_type,
-                image_sha256=digest,
-                file_size_bytes=size,
-                notes=notes,
-                tags=tag_values,
-            )
-            connection.execute("COMMIT")
+            with API_WRITE_LOCK:
+                connection.execute("BEGIN TRANSACTION")
+                sample = create_chart_sample(
+                    connection,
+                    sample_id=sample_id,
+                    instrument_id=instrument_id.strip() if instrument_id else None,
+                    trade_date=trade_date,
+                    timeframe=timeframe,
+                    label=label,
+                    image_relpath=f"chart_samples/{sample_id}{extension}",
+                    original_filename=original_filename,
+                    content_type=content_type,
+                    image_sha256=digest,
+                    file_size_bytes=size,
+                    notes=notes,
+                    tags=tag_values,
+                )
+                connection.execute("COMMIT")
             return _response(sample)
         except ValueError as exc:
             connection.execute("ROLLBACK")
@@ -361,28 +363,29 @@ def build_patterns_router(settings: Settings) -> APIRouter:
                 status_code=422,
                 detail="At least one of label or notes must be supplied.",
             )
-        try:
-            connection = _open_existing_database(read_only=False)
-        except HTTPException:
-            raise
-        try:
-            connection.execute("BEGIN TRANSACTION")
-            sample = update_chart_sample_feedback(
-                connection,
-                sample_id,
-                label=payload.label,
-                notes=payload.notes,
-            )
-            if sample is None:
+        with API_WRITE_LOCK:
+            try:
+                connection = _open_existing_database(read_only=False)
+            except HTTPException:
+                raise
+            try:
+                connection.execute("BEGIN TRANSACTION")
+                sample = update_chart_sample_feedback(
+                    connection,
+                    sample_id,
+                    label=payload.label,
+                    notes=payload.notes,
+                )
+                if sample is None:
+                    connection.execute("ROLLBACK")
+                    raise HTTPException(status_code=404, detail="Chart sample not found.")
+                connection.execute("COMMIT")
+                return _response(sample)
+            except ValueError as exc:
                 connection.execute("ROLLBACK")
-                raise HTTPException(status_code=404, detail="Chart sample not found.")
-            connection.execute("COMMIT")
-            return _response(sample)
-        except ValueError as exc:
-            connection.execute("ROLLBACK")
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        finally:
-            connection.close()
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            finally:
+                connection.close()
 
 
     @router.get(

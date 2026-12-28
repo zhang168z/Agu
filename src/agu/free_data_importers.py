@@ -26,7 +26,13 @@ import duckdb
 from agu.config import Settings
 from agu.financial_reports import FinancialReport, ingest_financial_reports
 from agu.price_limits import PriceLimitRule, import_price_limit_rules
-from agu.reference_data import InstrumentClassification, import_instrument_classifications
+from agu.providers.eastmoney_basic import fetch_bj_listing_dates
+from agu.reference_data import (
+    Instrument,
+    InstrumentClassification,
+    import_instrument_classifications,
+    import_instruments,
+)
 from agu.sector_data import (
     Sector,
     SectorBar,
@@ -350,6 +356,162 @@ def seed_price_limit_rules_and_classifications(
         "historical_board_source": "inferred_code_rule",
         "classifications_effective_from": capture_date.isoformat(),
         "classifications_archive": cls_csv,
+    }
+
+
+def _from_baostock_code(bs_code: str) -> str | None:
+    """Convert ``sh.600519`` -> ``600519.SH``; return None for unrecognized prefixes."""
+    parts = bs_code.strip().lower().split(".")
+    if len(parts) != 2:
+        return None
+    prefix, symbol = parts
+    if prefix == "sh":
+        return f"{symbol}.SH"
+    if prefix == "sz":
+        return f"{symbol}.SZ"
+    return None
+
+
+def _default_baostock_basic_fetcher() -> list[dict[str, Any]]:
+    import baostock as bs  # type: ignore[import-untyped]
+
+    lg = bs.login()
+    if lg.error_code != "0":
+        raise RuntimeError(f"baostock login failed: {lg.error_msg}")
+    try:
+        rs = bs.query_stock_basic()
+        if rs.error_code != "0":
+            raise RuntimeError(f"baostock query_stock_basic failed: {rs.error_msg}")
+        rows: list[dict[str, Any]] = []
+        fields = list(rs.fields)
+        while rs.next():
+            vals = rs.get_row_data()
+            rows.append(dict(zip(fields, vals, strict=False)))
+        return rows
+    finally:
+        bs.logout()
+
+
+def sync_instrument_lifespans(
+    connection: duckdb.DuckDBPyConnection,
+    settings: Settings,
+    *,
+    fetcher: Callable[[], list[dict[str, Any]]] | None = None,
+    bj_fetcher: Callable[[Sequence[str]], dict[str, date | None]] | None = None,
+    batch_id_prefix: str | None = None,
+) -> dict[str, object]:
+    """Backfill ``list_date`` and ``delist_date`` into ``instrument_master`` versions.
+
+    Uses BaoStock ``query_stock_basic`` for SH/SZ stocks and Eastmoney ``f189``
+    (via ``providers.eastmoney_basic``) for ``.BJ`` stocks missing ``list_date``.
+    Missing dates remain ``None`` and are counted rather than fabricated.
+    """
+    now_utc = datetime.now(UTC)
+    capture_date = now_utc.astimezone(_SHANGHAI_TZ).date()
+    prefix = batch_id_prefix or now_utc.strftime("lifespans-%Y%m%dT%H%M%SZ")
+    archive_dir = settings.data_dir / "archives" / "reference"
+
+    master_rows = connection.execute(
+        """
+        SELECT instrument_id, symbol, exchange, name, instrument_type,
+               status, list_date, delist_date
+        FROM instrument_master
+        WHERE instrument_type = 'stock'
+        ORDER BY instrument_id
+        """
+    ).fetchall()
+
+    basic_rows = (fetcher or _default_baostock_basic_fetcher)()
+    bs_by_id: dict[str, tuple[date | None, date | None]] = {}
+    for raw in basic_rows:
+        row_type = str(raw.get("type", "")).strip()
+        if row_type and row_type != "1":
+            continue
+        inst_id = _from_baostock_code(str(raw.get("code", "")))
+        if not inst_id:
+            continue
+        ipo_date = _safe_date(raw.get("ipoDate"))
+        out_date = _safe_date(raw.get("outDate"))
+        bs_by_id[inst_id] = (ipo_date, out_date)
+
+    bj_missing = [
+        str(row[0])
+        for row in master_rows
+        if str(row[2]).upper() == "BJ" and row[6] is None and str(row[0]) not in bs_by_id
+    ]
+    bj_dates: dict[str, date | None] = {}
+    if bj_missing:
+        bj_dates = (bj_fetcher or fetch_bj_listing_dates)(bj_missing)
+
+    updated_rows: list[Instrument] = []
+    archive_rows: list[tuple[object, ...]] = []
+    with_list_date_count = 0
+    with_delist_date_count = 0
+    missing_list_date_count = 0
+
+    for inst_id, symbol, exchange, name, inst_type, status, cur_list, cur_delist in master_rows:
+        key = str(inst_id)
+        bs_list, bs_delist = bs_by_id.get(key, (None, None))
+        new_list = bs_list if bs_list is not None else cur_list
+        if new_list is None and key in bj_dates:
+            new_list = bj_dates[key]
+        new_delist = bs_delist if bs_delist is not None else cur_delist
+
+        if new_list is not None:
+            with_list_date_count += 1
+        else:
+            missing_list_date_count += 1
+        if new_delist is not None:
+            with_delist_date_count += 1
+
+        if new_list != cur_list or new_delist != cur_delist:
+            updated_rows.append(
+                Instrument(
+                    instrument_id=key,
+                    symbol=str(symbol),
+                    exchange=str(exchange),
+                    name=str(name),
+                    instrument_type=str(inst_type),
+                    status=str(status),
+                    source_asof=now_utc,
+                    list_date=new_list,
+                    delist_date=new_delist,
+                )
+            )
+            archive_rows.append(
+                (
+                    key,
+                    str(exchange),
+                    str(name),
+                    str(status),
+                    "" if new_list is None else new_list.isoformat(),
+                    "" if new_delist is None else new_delist.isoformat(),
+                    now_utc.isoformat(),
+                )
+            )
+
+    archive_path = _archive_csv(
+        archive_dir,
+        f"instrument_lifespans_{capture_date.isoformat()}.csv",
+        ("instrument_id", "exchange", "name", "status", "list_date", "delist_date", "source_asof"),
+        archive_rows,
+    )
+
+    if updated_rows:
+        import_instruments(
+            connection,
+            updated_rows,
+            source="baostock_stock_basic",
+            batch_id=f"{prefix}-lifespans",
+        )
+
+    return {
+        "total_stocks": len(master_rows),
+        "updated_count": len(updated_rows),
+        "with_list_date_count": with_list_date_count,
+        "with_delist_date_count": with_delist_date_count,
+        "missing_list_date_count": missing_list_date_count,
+        "archive_path": archive_path,
     }
 
 

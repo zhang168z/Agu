@@ -7,7 +7,7 @@ from pathlib import Path
 
 from agu.config import Settings
 from agu.financial_reports import ingest_financial_reports_file
-from agu.storage import open_database
+from agu.storage import open_database_with_retry
 
 
 def main() -> int:
@@ -42,7 +42,7 @@ def main() -> int:
             f"{multiplier}x input-size estimate)."
         )
 
-    connection = open_database(settings)
+    connection = open_database_with_retry(settings)
     try:
         result = ingest_financial_reports_file(
             connection,

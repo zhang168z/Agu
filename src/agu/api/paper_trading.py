@@ -19,7 +19,7 @@ from agu.paper_trading import (
     list_paper_orders,
     submit_paper_order,
 )
-from agu.storage import open_database
+from agu.storage import API_WRITE_LOCK, open_api_database
 
 
 class CreatePaperAccountRequest(BaseModel):
@@ -169,9 +169,10 @@ def build_paper_trading_router(settings: Settings) -> APIRouter:
     router = APIRouter(prefix="/api/v1/paper-trading", tags=["paper-trading"])
 
     def _open_db(*, read_only: bool):
+        del read_only
         if not (settings.data_dir / "agu.duckdb").is_file():
             raise HTTPException(status_code=409, detail="Storage is not initialized.")
-        connection = open_database(settings, read_only=read_only)
+        connection = open_api_database(settings)
         has_table = connection.execute(
             """
             SELECT COUNT(*) FROM information_schema.tables
@@ -188,21 +189,22 @@ def build_paper_trading_router(settings: Settings) -> APIRouter:
 
     @router.post("/accounts", response_model=PaperAccountResponse)
     def create_account(request: CreatePaperAccountRequest) -> PaperAccountResponse:
-        connection = _open_db(read_only=False)
-        try:
+        with API_WRITE_LOCK:
+            connection = _open_db(read_only=False)
             try:
-                acc = create_paper_account(
-                    connection,
-                    name=request.name,
-                    initial_cash=request.initial_cash,
-                    max_single_position_pct=request.max_single_position_pct,
-                    max_total_exposure_pct=request.max_total_exposure_pct,
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            return _acc_resp(acc)
-        finally:
-            connection.close()
+                try:
+                    acc = create_paper_account(
+                        connection,
+                        name=request.name,
+                        initial_cash=request.initial_cash,
+                        max_single_position_pct=request.max_single_position_pct,
+                        max_total_exposure_pct=request.max_total_exposure_pct,
+                    )
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+                return _acc_resp(acc)
+            finally:
+                connection.close()
 
     @router.get("/accounts", response_model=list[PaperAccountResponse])
     def list_accounts() -> list[PaperAccountResponse]:
@@ -252,27 +254,28 @@ def build_paper_trading_router(settings: Settings) -> APIRouter:
     def submit_order(
         account_id: str, request: SubmitPaperOrderRequest
     ) -> PaperOrderResponse:
-        connection = _open_db(read_only=False)
-        try:
+        with API_WRITE_LOCK:
+            connection = _open_db(read_only=False)
             try:
-                order = submit_paper_order(
-                    connection,
-                    account_id=account_id,
-                    trade_date=request.trade_date,
-                    instrument_id=request.instrument_id,
-                    side=request.side,
-                    quantity=request.quantity,
-                    price=request.price,
-                    strategy_ref=request.strategy_ref,
-                    notes=request.notes,
-                )
-            except LookupError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            return _ord_resp(order)
-        finally:
-            connection.close()
+                try:
+                    order = submit_paper_order(
+                        connection,
+                        account_id=account_id,
+                        trade_date=request.trade_date,
+                        instrument_id=request.instrument_id,
+                        side=request.side,
+                        quantity=request.quantity,
+                        price=request.price,
+                        strategy_ref=request.strategy_ref,
+                        notes=request.notes,
+                    )
+                except LookupError as exc:
+                    raise HTTPException(status_code=404, detail=str(exc)) from exc
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+                return _ord_resp(order)
+            finally:
+                connection.close()
 
     @router.post("/position-size", response_model=PositionSizeResponse)
     def position_size(request: PositionSizeRequest) -> PositionSizeResponse:

@@ -23,7 +23,7 @@ from agu.llm_magpie import (
     run_magpie_review,
 )
 from agu.research_agents import generate_multi_agent_research_report
-from agu.storage import open_database
+from agu.storage import open_api_database
 
 
 class ResearchReportRequest(BaseModel):
@@ -173,7 +173,7 @@ def build_research_router(settings: Settings) -> APIRouter:
                 detail="asof must include a timezone offset",
             )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=409,
@@ -373,7 +373,7 @@ def build_research_router(settings: Settings) -> APIRouter:
             timeout_seconds=env_cfg.timeout_seconds,
         )
         try:
-            connection = open_database(settings, read_only=True)
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
         try:

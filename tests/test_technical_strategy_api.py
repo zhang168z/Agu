@@ -147,7 +147,7 @@ def test_technical_momentum_backtest_api_returns_signal_audit_and_execution(monk
     )
     monkeypatch.setattr(
         api_backtests,
-        "open_database",
+        "open_api_database",
         lambda *args, **kwargs: FakeConnection(),
     )
     monkeypatch.setattr(

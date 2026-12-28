@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { EChartsOption } from "echarts";
 import ReactECharts from "echarts-for-react";
+import { resolveAsofValue, type AsofMode } from "./asof";
 import { WorkbenchNav, type WorkbenchModule } from "./components/WorkbenchNav";
 import {
   getJson,
@@ -213,11 +214,12 @@ function Panel({
 export default function App() {
   const [activeModule, setActiveModule] = useState<WorkbenchModule>("overview");
   const [tradeDate, setTradeDate] = useState(shanghaiToday);
-  const [asofMode, setAsofMode] = useState<"latest" | "pit">("latest");
+  const [asofMode, setAsofMode] = useState<AsofMode>("latest");
   const [asofDate, setAsofDate] = useState(shanghaiToday);
   const [asofTime, setAsofTime] = useState("15:30");
   const [autoLandedNotice, setAutoLandedNotice] = useState("");
-  const [didAutoLand, setDidAutoLand] = useState(false);
+  const [initialized, setInitialized] = useState(false);
+  const refreshAbortRef = useRef<AbortController | null>(null);
   const [indexId, setIndexId] = useState("000001.SH");
   const [data, setData] = useState<DashboardData>(emptyData);
   const [errors, setErrors] = useState<string[]>([]);
@@ -255,6 +257,7 @@ export default function App() {
   const [backtestEndDate, setBacktestEndDate] = useState(shanghaiToday);
   const [backtestInitialCash, setBacktestInitialCash] = useState("1000000");
   const [backtestIndexId, setBacktestIndexId] = useState("000300.SH");
+  const [backtestExchanges, setBacktestExchanges] = useState<string[]>([]);
   const [backtestBusy, setBacktestBusy] = useState(false);
   const [backtestResult, setBacktestResult] = useState<TechnicalMomentumBacktestResult | null>(null);
   const [backtestError, setBacktestError] = useState("");
@@ -324,56 +327,92 @@ export default function App() {
   void selectInstrument;
 
   const resolveAsof = useCallback(
-    (summarySnapshot?: MarketDataSummary | null): string => {
-      if (asofMode === "pit") {
-        return `${asofDate}T${asofTime}:00+08:00`;
-      }
-      const latest = summarySnapshot?.latest_source_asof ?? data.summary?.latest_source_asof;
-      return latest ?? new Date().toISOString();
-    },
-    [asofMode, asofDate, asofTime, data.summary?.latest_source_asof],
+    (): string => resolveAsofValue(asofMode, asofDate, asofTime),
+    [asofMode, asofDate, asofTime],
   );
 
+  // One-shot mount effect: auto-land on latest available trade date and hydrate summary defaults.
+  useEffect(() => {
+    const controller = new AbortController();
+    const initialTradeDate = tradeDate;
+    void (async () => {
+      try {
+        const summaryData = await getJson<MarketDataSummary>(
+          "/api/v1/market-data/summary",
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        setData((prev) => ({ ...prev, summary: summaryData }));
+        if (summaryData.calendar_exchanges) {
+          setBacktestExchanges(summaryData.calendar_exchanges);
+        }
+        if (summaryData.financial_sources?.length === 1) {
+          setFundamentalSource(summaryData.financial_sources[0]);
+        }
+        const latestTradeDate = summaryData.latest_trade_date ?? summaryData.daily_bars_end ?? null;
+        if (latestTradeDate && latestTradeDate !== initialTradeDate) {
+          setTradeDate(latestTradeDate);
+          setAsofDate(latestTradeDate);
+          setAutoLandedNotice(
+            `当前交易日（${initialTradeDate}）暂无行情，已自动定位至最新可用交易日 ${latestTradeDate}。`,
+          );
+        }
+      } catch (err) {
+        if ((err as Error)?.name === "AbortError") return;
+        setErrors([`存储概览：${err instanceof Error ? err.message : "请求失败"}`]);
+      } finally {
+        if (!controller.signal.aborted) {
+          setInitialized(true);
+        }
+      }
+    })();
+    return () => {
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const refresh = useCallback(async () => {
+    refreshAbortRef.current?.abort();
+    const controller = new AbortController();
+    refreshAbortRef.current = controller;
+    const { signal } = controller;
+
     setLoading(true);
     setErrors([]);
     let summaryData: MarketDataSummary | null = null;
     const failures: string[] = [];
     try {
-      summaryData = await getJson<MarketDataSummary>("/api/v1/market-data/summary");
+      summaryData = await getJson<MarketDataSummary>("/api/v1/market-data/summary", signal);
+      if (summaryData.calendar_exchanges) {
+        setBacktestExchanges((prev) => (prev.length > 0 ? prev : summaryData!.calendar_exchanges ?? []));
+      }
     } catch (err) {
+      if ((err as Error)?.name === "AbortError") return;
       failures.push(`存储概览：${err instanceof Error ? err.message : "请求失败"}`);
     }
+    if (signal.aborted) return;
 
-    let effectiveTradeDate = tradeDate;
-    const latestTradeDate = summaryData?.latest_trade_date ?? summaryData?.daily_bars_end ?? null;
-    if (!didAutoLand && latestTradeDate) {
-      setDidAutoLand(true);
-      if (latestTradeDate !== tradeDate) {
-        effectiveTradeDate = latestTradeDate;
-        setTradeDate(latestTradeDate);
-        setAsofDate(latestTradeDate);
-        setAutoLandedNotice(
-          `当前交易日（${tradeDate}）暂无行情，已自动定位至最新可用交易日 ${latestTradeDate}。`,
-        );
-      }
-    }
-
-    const asof = resolveAsof(summaryData);
+    const asof = resolveAsof();
     const requests = await Promise.allSettled([
-      getJson<DailyReview>(`/api/v1/market-data/daily-review?index_id=${encodeURIComponent(indexId)}&trade_date=${effectiveTradeDate}&asof=${encodeURIComponent(asof)}`),
-      getJson<{ items: SectorRotationItem[] }>(`/api/v1/market-data/sectors/rotation?trade_date=${effectiveTradeDate}&asof=${encodeURIComponent(asof)}&limit=20&sort_by=${encodeURIComponent(sectorSortBy)}`),
-      getJson<TechnicalScreen>(`/api/v1/market-data/screening/technical?trade_date=${effectiveTradeDate}&asof=${encodeURIComponent(asof)}&limit=50&lookback_sessions=120${asofMode === "latest" ? "&allow_late_snapshot=true" : ""}`),
-      getJson<ChartSampleList>("/api/v1/patterns/samples?limit=50"),
-      getJson<IndicesOverview>(`/api/v1/market-data/indices/overview?trade_date=${effectiveTradeDate}&asof=${encodeURIComponent(asof)}`),
-      getJson<SentimentTrend>(`/api/v1/market-data/sentiment/trend?trade_date=${effectiveTradeDate}&asof=${encodeURIComponent(asof)}&lookback_sessions=20`),
+      getJson<DailyReview>(`/api/v1/market-data/daily-review?index_id=${encodeURIComponent(indexId)}&trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`, signal),
+      getJson<{ items: SectorRotationItem[] }>(`/api/v1/market-data/sectors/rotation?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&limit=20&sort_by=${encodeURIComponent(sectorSortBy)}`, signal),
+      getJson<TechnicalScreen>(`/api/v1/market-data/screening/technical?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&limit=50&lookback_sessions=120${asofMode === "latest" ? "&allow_late_snapshot=true" : ""}`, signal),
+      getJson<ChartSampleList>("/api/v1/patterns/samples?limit=50", signal),
+      getJson<IndicesOverview>(`/api/v1/market-data/indices/overview?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`, signal),
+      getJson<SentimentTrend>(`/api/v1/market-data/sentiment/trend?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&lookback_sessions=20`, signal),
     ]);
+    if (signal.aborted) return;
+
     const next: DashboardData = { ...emptyData, summary: summaryData };
     const labels = ["每日综合复盘", "行业轮动", "技术初筛", "图形样本库", "多指数全景", "情绪趋势"];
     const assign = <T,>(index: number, setter: (value: T) => void) => {
       const result = requests[index];
       if (result.status === "fulfilled") setter(result.value as T);
-      else failures.push(`${labels[index]}：${result.reason instanceof Error ? result.reason.message : "请求失败"}`);
+      else {
+        if ((result.reason as Error)?.name === "AbortError") return;
+        failures.push(`${labels[index]}：${result.reason instanceof Error ? result.reason.message : "请求失败"}`);
+      }
     };
     assign<DailyReview>(0, (value) => {
       next.breadth = value.breadth;
@@ -392,11 +431,15 @@ export default function App() {
     setData(next);
     setErrors(failures);
     setLoading(false);
-  }, [tradeDate, indexId, sectorSortBy, didAutoLand, resolveAsof]);
+  }, [tradeDate, indexId, sectorSortBy, asofMode, resolveAsof]);
 
   useEffect(() => {
+    if (!initialized) return;
     void refresh();
-  }, [refresh]);
+    return () => {
+      refreshAbortRef.current?.abort();
+    };
+  }, [initialized, refresh]);
 
 
 
@@ -483,7 +526,7 @@ export default function App() {
   const runPreferenceScan = async () => {
     setPrefScanBusy(true);
     setPrefScanError("");
-    const effectiveAsof = new Date().toISOString();
+    const effectiveAsof = resolveAsof();
     try {
       const result = await getJson<PatternPreferenceScanResult>(
         `/api/v1/patterns/preference-scan?trade_date=${tradeDate}&asof=${encodeURIComponent(effectiveAsof)}&limit=20`,
@@ -527,7 +570,7 @@ export default function App() {
   const buildBacktestRequest = () => ({
     start_date: backtestStartDate,
     end_date: backtestEndDate,
-    data_asof: `${backtestEndDate}T23:00:00+08:00`,
+    data_asof: resolveAsof(),
     initial_cash: backtestInitialCash,
     benchmark_index_id: backtestIndexId,
     max_positions: 10,
@@ -543,7 +586,7 @@ export default function App() {
     trend_exit_sessions: 20,
     rebalance_every_screens: 4,
     lot_size: 100,
-    exchanges: ["SH", "SZ", "BJ"],
+    exchanges: backtestExchanges,
     commission_rate: "0.0003",
     minimum_commission: "5",
     stamp_tax_rate: "0.0005",
@@ -583,7 +626,7 @@ export default function App() {
         "/api/v1/research/magpie/review",
         {
           trade_date: tradeDate,
-          asof: new Date().toISOString(),
+          asof: resolveAsof(),
           review_type: magpieReviewType,
           model: magpieModel.trim() || null,
           instrument_id: magpieReviewType === "stock_deep" ? magpieInst.trim().toUpperCase() : null,
@@ -617,7 +660,7 @@ export default function App() {
         "/api/v1/research/daily-reports/generate",
         {
           trade_date: tradeDate,
-          asof: new Date().toISOString(),
+          asof: resolveAsof(),
           top_n: 3,
         },
       );
@@ -713,7 +756,7 @@ export default function App() {
     }
   };
 
-  const runMultiAgentResearch = async (useLatestNow = false) => {
+  const runMultiAgentResearch = async () => {
     const target = agentInstrumentId.trim().toUpperCase();
     if (!target) {
       setAgentError("请输入证券代码。");
@@ -722,9 +765,7 @@ export default function App() {
     }
     setAgentBusy(true);
     setAgentError("");
-    const effectiveAsof = useLatestNow
-      ? new Date().toISOString()
-      : `${tradeDate}T${asofTime}:00+08:00`;
+    const effectiveAsof = resolveAsof();
     try {
       const result = await postJson<MultiAgentResearchReport>(
         "/api/v1/research/reports/generate",
@@ -757,14 +798,12 @@ export default function App() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const runMarketScanner = async (useLatestNow = false, overridePreset?: string) => {
+  const runMarketScanner = async (overridePreset?: string) => {
     const activePreset = overridePreset !== undefined ? overridePreset : scanPreset;
     if (overridePreset !== undefined) setScanPreset(overridePreset);
     setScanBusy(true);
     setScanError("");
-    const effectiveAsof = useLatestNow
-      ? new Date().toISOString()
-      : `${tradeDate}T${asofTime}:00+08:00`;
+    const effectiveAsof = resolveAsof();
     try {
       const result = await postJson<MarketScanResult>(
         "/api/v1/market-data/screening/scan",
@@ -789,7 +828,7 @@ export default function App() {
     }
   };
 
-  const runTechnicalAnalysis = async (useLatestNow = false, overrideInstrument?: string) => {
+  const runTechnicalAnalysis = async (overrideInstrument?: string) => {
     const targetInstrument = (overrideInstrument ?? taInstrumentId).trim().toUpperCase();
     if (!targetInstrument) {
       setTaError("请输入证券代码，例如 600519.SH。");
@@ -800,9 +839,7 @@ export default function App() {
       setTaInstrumentId(targetInstrument);
     }
     const lookbackNum = Math.min(250, Math.max(20, Number(taLookback) || 120));
-    const effectiveAsof = useLatestNow
-      ? new Date().toISOString()
-      : `${tradeDate}T${asofTime}:00+08:00`;
+    const effectiveAsof = resolveAsof();
     setTaBusy(true);
     setTaError("");
     setTaUsedAsof(effectiveAsof);
@@ -829,18 +866,20 @@ export default function App() {
   };
 
   const runFundamentalAnalysis = async () => {
-    if (!fundamentalInstrumentId.trim() || !fundamentalSource.trim()) {
-      setFundamentalError("请输入证券代码和导入时使用的数据源标识。");
+    if (!fundamentalInstrumentId.trim()) {
+      setFundamentalError("请输入证券代码。");
       setFundamentalResult(null);
       return;
     }
     setFundamentalBusy(true);
     setFundamentalError("");
     const query = new URLSearchParams({
-      source: fundamentalSource.trim(),
       instrument_id: fundamentalInstrumentId.trim(),
-      asof: `${tradeDate}T${asofTime}:00+08:00`,
+      asof: resolveAsof(),
     });
+    if (fundamentalSource.trim()) {
+      query.set("source", fundamentalSource.trim());
+    }
     try {
       const result = await getJson<FundamentalSnapshotResult>(
         `/api/v1/market-data/fundamentals/analysis/asof?${query.toString()}`,
@@ -1343,6 +1382,15 @@ export default function App() {
         </div>
       )}
 
+      {(data.summary?.unknown_listing_date_count ?? 0) > 0 && (
+        <div className="warning-strip">
+          <strong>上市日期缺失</strong>
+          <span>
+            {data.summary?.unknown_listing_date_count} 只股票缺上市日期，已从证券池排除，请运行 Sync-FreeData.ps1 -SyncLifespans -SeedRules。
+          </span>
+        </div>
+      )}
+
       {errors.length > 0 && (
         <div className="error-strip">
           <strong>部分数据暂不可用</strong>
@@ -1562,7 +1610,7 @@ export default function App() {
               key={key || "all"}
               type="button"
               className={scanPreset === key ? "active-chip" : ""}
-              onClick={() => void runMarketScanner(true, key)}
+              onClick={() => void runMarketScanner(key)}
             >
               {label}
             </button>
@@ -1589,11 +1637,8 @@ export default function App() {
             </select>
           </label>
           <div className="toggle-row">
-            <button type="button" disabled={scanBusy} onClick={() => void runMarketScanner(true)}>
-              {scanBusy ? "扫描中…" : "执行扫描（按最新已入库）"}
-            </button>
-            <button type="button" className="secondary-button" disabled={scanBusy} onClick={() => void runMarketScanner(false)}>
-              按页面截止扫描
+            <button type="button" disabled={scanBusy} onClick={() => void runMarketScanner()}>
+              {scanBusy ? "扫描中…" : "执行扫描"}
             </button>
             <button
               type="button"
@@ -1652,7 +1697,7 @@ export default function App() {
                           type="button"
                           className="secondary-button"
                           onClick={() => {
-                            void runTechnicalAnalysis(true, item.instrument_id);
+                            void runTechnicalAnalysis(item.instrument_id);
                             document.getElementById("ta-workbench-anchor")?.scrollIntoView({ behavior: "smooth" });
                           }}
                         >
@@ -1706,17 +1751,9 @@ export default function App() {
             <button
               type="button"
               disabled={taBusy}
-              onClick={() => void runTechnicalAnalysis(false)}
+              onClick={() => void runTechnicalAnalysis()}
             >
-              {taBusy ? "计算中…" : "分析个股（按页面截止）"}
-            </button>
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={taBusy}
-              onClick={() => void runTechnicalAnalysis(true)}
-            >
-              按当前最新已入库查询
+              {taBusy ? "计算中…" : "分析个股"}
             </button>
           </div>
         </div>
@@ -1726,7 +1763,7 @@ export default function App() {
             <button
               key={code}
               type="button"
-              onClick={() => void runTechnicalAnalysis(true, code)}
+              onClick={() => void runTechnicalAnalysis(code)}
             >
               {code}
             </button>
@@ -1866,11 +1903,8 @@ export default function App() {
             <input value={agentFundamentalSource} onChange={(e) => setAgentFundamentalSource(e.target.value)} placeholder="留空则标记数据不足" />
           </label>
           <div className="toggle-row">
-            <button type="button" disabled={agentBusy} onClick={() => void runMultiAgentResearch(true)}>
-              {agentBusy ? "生成中…" : "生成多智能体研报（最新已入库）"}
-            </button>
-            <button type="button" className="secondary-button" disabled={agentBusy} onClick={() => void runMultiAgentResearch(false)}>
-              按页面截止生成
+            <button type="button" disabled={agentBusy} onClick={() => void runMultiAgentResearch()}>
+              {agentBusy ? "生成中…" : "生成多智能体研报"}
             </button>
           </div>
         </div>
@@ -1960,11 +1994,15 @@ export default function App() {
             />
           </label>
           <label>数据源标识
-            <input
+            <select
               value={fundamentalSource}
               onChange={(event) => setFundamentalSource(event.target.value)}
-              placeholder="必须与导入财报时的 source 一致"
-            />
+            >
+              <option value="">自动选择</option>
+              {(data.summary?.financial_sources ?? []).map((src) => (
+                <option key={src} value={src}>{src}</option>
+              ))}
+            </select>
           </label>
           <button
             type="button"
@@ -1976,7 +2014,7 @@ export default function App() {
           </button>
         </div>
         <div className="subtle-note">
-          查询截止：{tradeDate} {asofTime}（北京时间）。请使用导入财报时完全相同的数据源标识。
+          当前模式：{asofMode === "latest" ? "日常复盘（截至此刻已知全部数据）" : `严格 PIT（${asofDate} ${asofTime} 北京时间）`}。留空数据源时将在唯一可用源下自动匹配。
         </div>
         {fundamentalError && <div className="error-strip">{fundamentalError}</div>}
         {fundamentalResult && (
@@ -2069,9 +2107,31 @@ export default function App() {
               placeholder="000300.SH"
             />
           </label>
+          <div className="toggle-row" role="group" aria-label="回测交易所">
+            {(data.summary?.calendar_exchanges ?? []).length === 0 ? (
+              <span className="subtle-note">请先同步交易日历后再运行回测</span>
+            ) : (
+              (data.summary?.calendar_exchanges ?? []).map((ex) => (
+                <label key={ex} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <input
+                    type="checkbox"
+                    checked={backtestExchanges.includes(ex)}
+                    onChange={(event) => {
+                      setBacktestExchanges((prev) =>
+                        event.target.checked
+                          ? [...prev, ex]
+                          : prev.filter((item) => item !== ex),
+                      );
+                    }}
+                  />
+                  {ex}
+                </label>
+              ))
+            )}
+          </div>
           <button
             type="button"
-            disabled={backtestBusy || costSensitivityBusy || walkForwardBusy}
+            disabled={backtestBusy || costSensitivityBusy || walkForwardBusy || backtestExchanges.length === 0}
             onClick={() => void runTechnicalBacktest()}
           >
             {backtestBusy ? "回测执行中…" : "运行技术策略回测"}
@@ -2079,7 +2139,7 @@ export default function App() {
           <button
             type="button"
             className="secondary-button"
-            disabled={backtestBusy || costSensitivityBusy || walkForwardBusy}
+            disabled={backtestBusy || costSensitivityBusy || walkForwardBusy || backtestExchanges.length === 0}
             onClick={() => void runCostSensitivity()}
           >
             {costSensitivityBusy ? "场景回放中…" : "运行成本敏感性分析"}
@@ -2108,7 +2168,7 @@ export default function App() {
           <button
             type="button"
             className="secondary-button"
-            disabled={backtestBusy || costSensitivityBusy || walkForwardBusy}
+            disabled={backtestBusy || costSensitivityBusy || walkForwardBusy || backtestExchanges.length === 0}
             onClick={() => void runWalkForwardBacktest()}
           >
             {walkForwardBusy ? "OOS 窗口执行中…" : "运行 Walk-forward OOS"}
@@ -2630,7 +2690,7 @@ export default function App() {
                         type="button"
                         className="secondary-button"
                         onClick={() => {
-                          void runTechnicalAnalysis(true, m.instrument_id);
+                          void runTechnicalAnalysis(m.instrument_id);
                           document.getElementById("ta-workbench-anchor")?.scrollIntoView({ behavior: "smooth" });
                         }}
                       >
