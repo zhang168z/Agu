@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from agu.config import Settings
@@ -115,7 +115,7 @@ def test_sync_instrument_lifespans_backfills_dates_and_enables_universe(tmp_path
         universe = resolve_point_in_time_universe(
             connection,
             trade_date=date(2026, 12, 18),
-            asof=datetime(2026, 12, 28, 23, 59, tzinfo=UTC),
+            asof=datetime.now(UTC) + timedelta(minutes=1),
             allow_late_snapshot=True,
         )
         assert universe.eligible_count > 0

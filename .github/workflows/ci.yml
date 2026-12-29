@@ -55,6 +55,8 @@ jobs:
         run: ruff check .
       - name: Test
         run: python -m pytest
+      - name: Smoke API (realistic fixture)
+        run: python scripts/smoke_api.py --fixture
 
   frontend:
     runs-on: ubuntu-latest
@@ -72,6 +74,9 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         run: npm run build
+      - name: Unit tests
+        working-directory: frontend
+        run: node --test src/asof.test.ts
 
   windows-scripts:
     runs-on: windows-latest
