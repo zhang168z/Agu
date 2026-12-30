@@ -128,18 +128,21 @@ def calculate_sector_rotation(
             WHERE trade_date <= ? AND source_asof <= ? AND ingested_at <= ?
         ),
         bar_versions AS (
-            SELECT * FROM bar_candidates WHERE version_conflicts = 1
+            SELECT * FROM bar_candidates
             QUALIFY ROW_NUMBER() OVER (
                 PARTITION BY sector_id, trade_date
                 ORDER BY source_asof DESC, ingested_at DESC, source, payload_hash
             ) = 1
+        ),
+        bar_versions_unambiguous AS (
+            SELECT * FROM bar_versions WHERE version_conflicts = 1
         ),
         ranked AS (
             SELECT sector_id, trade_date, close, turnover,
                    ROW_NUMBER() OVER (
                        PARTITION BY sector_id ORDER BY trade_date DESC
                    ) AS rn
-            FROM bar_versions
+            FROM bar_versions_unambiguous
         ),
         performance AS (
             SELECT sector_id,

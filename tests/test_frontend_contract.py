@@ -35,9 +35,6 @@ _TEMPLATE_EXPR_RE = re.compile(r"\$\{[^}]+\}")
 
 _REQUIRED_PR2_PATHS = {
     "/api/v1/workbench/watchlists",
-    "/api/v1/workbench/playbooks",
-    "/api/v1/paper-trading/position-size",
-    "/api/v1/workbench/journal/attribution",
     "/api/v1/workbench/health",
     "/api/v1/workbench/sync/jobs",
 }

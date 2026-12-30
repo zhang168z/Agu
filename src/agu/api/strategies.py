@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from agu.config import Settings
-from agu.storage import open_api_database
+from agu.storage import API_WRITE_LOCK, open_api_database
 from agu.strategy_governance import (
     StrategyVersionEvent,
     StrategyVersionState,
@@ -154,27 +154,28 @@ def create_strategy_router(settings: Settings) -> APIRouter:
     def create_version(
         request: CreateStrategyVersionRequest,
     ) -> StrategyTransitionResponse:
-        connection = open_strategy_database(read_only=False)
-        try:
+        with API_WRITE_LOCK:
+            connection = open_strategy_database(read_only=False)
             try:
-                result = create_strategy_version(
-                    connection,
-                    strategy_id=request.strategy_id,
-                    strategy_name=request.strategy_name,
-                    hypothesis=request.hypothesis,
-                    config=request.config,
-                    code_hash=request.code_hash,
-                    created_by=request.created_by,
-                    parent_version=request.parent_version,
+                try:
+                    result = create_strategy_version(
+                        connection,
+                        strategy_id=request.strategy_id,
+                        strategy_name=request.strategy_name,
+                        hypothesis=request.hypothesis,
+                        config=request.config,
+                        code_hash=request.code_hash,
+                        created_by=request.created_by,
+                        parent_version=request.parent_version,
+                    )
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+                return StrategyTransitionResponse(
+                    version=_version_response(result),
+                    manual_action_required=True,
                 )
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            return StrategyTransitionResponse(
-                version=_version_response(result),
-                manual_action_required=True,
-            )
-        finally:
-            connection.close()
+            finally:
+                connection.close()
 
     @router.get("/versions", response_model=StrategyVersionListResponse)
     def list_versions(
@@ -228,24 +229,25 @@ def create_strategy_router(settings: Settings) -> APIRouter:
         version: int,
         request: ValidationRequest,
     ) -> StrategyTransitionResponse:
-        connection = open_strategy_database(read_only=False)
-        try:
+        with API_WRITE_LOCK:
+            connection = open_strategy_database(read_only=False)
             try:
-                result = record_strategy_validation(
-                    connection,
-                    strategy_id=strategy_id,
-                    version=version,
-                    actor=request.actor,
-                    evidence=request.evidence,
+                try:
+                    result = record_strategy_validation(
+                        connection,
+                        strategy_id=strategy_id,
+                        version=version,
+                        actor=request.actor,
+                        evidence=request.evidence,
+                    )
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+                return StrategyTransitionResponse(
+                    version=_version_response(result),
+                    manual_action_required=result.status == "validated",
                 )
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            return StrategyTransitionResponse(
-                version=_version_response(result),
-                manual_action_required=result.status == "validated",
-            )
-        finally:
-            connection.close()
+            finally:
+                connection.close()
 
     @router.post(
         "/versions/{strategy_id}/{version}/approve",
@@ -256,24 +258,25 @@ def create_strategy_router(settings: Settings) -> APIRouter:
         version: int,
         request: ApprovalRequest,
     ) -> StrategyTransitionResponse:
-        connection = open_strategy_database(read_only=False)
-        try:
+        with API_WRITE_LOCK:
+            connection = open_strategy_database(read_only=False)
             try:
-                result = approve_strategy_version(
-                    connection,
-                    strategy_id=strategy_id,
-                    version=version,
-                    approved_by=request.approved_by,
-                    approval_note=request.approval_note,
+                try:
+                    result = approve_strategy_version(
+                        connection,
+                        strategy_id=strategy_id,
+                        version=version,
+                        approved_by=request.approved_by,
+                        approval_note=request.approval_note,
+                    )
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+                return StrategyTransitionResponse(
+                    version=_version_response(result),
+                    manual_action_required=False,
                 )
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            return StrategyTransitionResponse(
-                version=_version_response(result),
-                manual_action_required=False,
-            )
-        finally:
-            connection.close()
+            finally:
+                connection.close()
 
     @router.post(
         "/versions/{strategy_id}/{version}/reject",
@@ -284,23 +287,24 @@ def create_strategy_router(settings: Settings) -> APIRouter:
         version: int,
         request: RejectionRequest,
     ) -> StrategyTransitionResponse:
-        connection = open_strategy_database(read_only=False)
-        try:
+        with API_WRITE_LOCK:
+            connection = open_strategy_database(read_only=False)
             try:
-                result = reject_strategy_version(
-                    connection,
-                    strategy_id=strategy_id,
-                    version=version,
-                    rejected_by=request.rejected_by,
-                    reason=request.reason,
+                try:
+                    result = reject_strategy_version(
+                        connection,
+                        strategy_id=strategy_id,
+                        version=version,
+                        rejected_by=request.rejected_by,
+                        reason=request.reason,
+                    )
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+                return StrategyTransitionResponse(
+                    version=_version_response(result),
+                    manual_action_required=False,
                 )
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            return StrategyTransitionResponse(
-                version=_version_response(result),
-                manual_action_required=False,
-            )
-        finally:
-            connection.close()
+            finally:
+                connection.close()
 
     return router

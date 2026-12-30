@@ -1,9 +1,9 @@
 export type WorkbenchModule =
+  | "review"
+  | "monitor"
   | "overview"
   | "screening"
   | "stock"
-  | "playbook_paper"
-  | "backtest_patterns"
   | "ai_ops";
 
 interface NavItem {
@@ -13,11 +13,11 @@ interface NavItem {
 }
 
 export const WORKBENCH_MODULES: NavItem[] = [
+  { id: "review", label: "每日复盘", subtitle: "情绪 · 主线 · 空间龙 · 明日关注" },
+  { id: "monitor", label: "盘中盯盘", subtitle: "60秒刷新 · 自选与进场条件" },
   { id: "overview", label: "盘面复盘", subtitle: "情绪温度计 · 指数 · 主线梯队" },
   { id: "screening", label: "选股与自选池", subtitle: "扫描排雷 · 分层自选池" },
   { id: "stock", label: "个股工作台", subtitle: "K 线 · 支撑压力 · 基本面" },
-  { id: "playbook_paper", label: "盘前剧本与模拟盘", subtitle: "If-Then · R 倍数 · T+1" },
-  { id: "backtest_patterns", label: "策略回测与样本库", subtitle: "Walk-forward · 图形库" },
   { id: "ai_ops", label: "AI 研报与数据运维", subtitle: "研报归档 · SQLite/同步" },
 ];
 

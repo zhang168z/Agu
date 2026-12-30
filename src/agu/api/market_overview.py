@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, HTTPException, Query
@@ -54,6 +55,8 @@ from agu.storage import API_WRITE_LOCK, open_api_database
 
 def build_market_overview_router(settings: Settings) -> APIRouter:
     router = APIRouter(prefix="/api/v1/market-data", tags=["market-data"])
+    daily_review_cache: dict[tuple[str, str, str, int, str], MarketDailyReviewResponse] = {}
+    daily_review_lock = threading.Lock()
 
     @router.post(
         "/daily-review/snapshots",
@@ -200,9 +203,36 @@ def build_market_overview_router(settings: Settings) -> APIRouter:
                 detail="Storage is not initialized.",
             ) from exc
         try:
-            index = calculate_index_regime(
-                connection, index_id, trade_date, asof=asof
+            asof_utc = asof.astimezone(UTC)
+            cutoff = asof_utc.replace(tzinfo=None)
+            snap_cnt, snap_max = connection.execute(
+                "SELECT COUNT(*), MAX(source_asof) FROM daily_bars WHERE trade_date = ?",
+                [trade_date],
+            ).fetchone()
+            snap_max_str = "" if snap_max is None else str(snap_max)
+            effective_asof_key = (
+                "latest"
+                if (snap_max is None or cutoff >= snap_max)
+                else asof_utc.isoformat()
             )
+            cache_key = (
+                index_id.strip().upper(),
+                trade_date.isoformat(),
+                effective_asof_key,
+                int(snap_cnt),
+                snap_max_str,
+            )
+            with daily_review_lock:
+                cached = daily_review_cache.get(cache_key)
+            if cached is not None:
+                return cached
+
+            try:
+                index = calculate_index_regime(
+                    connection, index_id, trade_date, asof=asof
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
             breadth = calculate_market_breadth(
                 connection, trade_date, asof=asof
             )
@@ -277,7 +307,12 @@ def build_market_overview_router(settings: Settings) -> APIRouter:
                 unchanged=breadth.unchanged,
                 missing_previous_count=breadth.missing_previous_count,
                 median_return_pct=breadth.median_return_pct,
-                advance_decline_ratio=breadth.advance_decline_ratio,
+                advance_decline_ratio=(
+                    breadth.advance_decline_ratio
+                    if breadth.advance_decline_ratio is None
+                    or breadth.advance_decline_ratio != float("inf")
+                    else None
+                ),
                 advance_ratio_pct=breadth.advance_ratio_pct,
             )
             limit_payload = MarketLimitSummaryResponse(
@@ -363,7 +398,7 @@ def build_market_overview_router(settings: Settings) -> APIRouter:
                 warnings.append(
                     "Fewer than two independent market-regime components are available."
                 )
-            return MarketDailyReviewResponse(
+            response = MarketDailyReviewResponse(
                 trade_date=trade_date,
                 asof=asof.astimezone(UTC),
                 index=index_payload,
@@ -375,6 +410,11 @@ def build_market_overview_router(settings: Settings) -> APIRouter:
                 regime=regime_payload,
                 warnings=warnings,
             )
+            with daily_review_lock:
+                if len(daily_review_cache) >= 16:
+                    daily_review_cache.clear()
+                daily_review_cache[cache_key] = response
+            return response
         finally:
             connection.close()
 

@@ -8,6 +8,8 @@ from datetime import UTC, date, datetime
 
 import duckdb
 
+from agu.adjustments import AdjustmentFactorVersion, apply_forward_adjustment_asof
+
 _DISCLAIMER = (
     "Deterministic rule-based technical indicators and pattern labels computed from "
     "local point-in-time OHLCV bars; research aid only, not a trading signal or price forecast."
@@ -929,6 +931,78 @@ def _compute_relative_strength(
     )
 
 
+def _apply_pit_adjustment_if_available(
+    connection: duckdb.DuckDBPyConnection,
+    instrument_id: str,
+    rows: list[tuple],
+    *,
+    cutoff: datetime,
+    warnings: list[str],
+) -> list[tuple]:
+    if not rows:
+        return rows
+    has_table = int(
+        connection.execute(
+            """
+            SELECT COUNT(*) FROM information_schema.tables
+            WHERE table_schema = 'main' AND table_name = 'adjustment_factor_versions'
+            """
+        ).fetchone()[0]
+    )
+    if not has_table:
+        warnings.append("unadjusted_prices_no_factor")
+        return rows
+    start_d, end_d = rows[0][0], rows[-1][0]
+    f_rows = connection.execute(
+        """
+        WITH eligible AS (
+            SELECT trade_date, adj_factor, source, source_asof, ingested_at, payload_hash,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY trade_date
+                       ORDER BY source_asof DESC, ingested_at DESC, payload_hash
+                   ) AS rn
+            FROM adjustment_factor_versions
+            WHERE instrument_id = ?
+              AND trade_date <= ?
+              AND source_asof <= ?
+              AND ingested_at <= ?
+        )
+        SELECT trade_date, adj_factor, source, source_asof, ingested_at, payload_hash
+        FROM eligible
+        WHERE rn = 1
+        ORDER BY trade_date
+        """,
+        [instrument_id, end_d, cutoff, cutoff],
+    ).fetchall()
+    if not f_rows:
+        warnings.append("unadjusted_prices_no_factor")
+        return rows
+    # Keep a single factor source to avoid mixing incompatible vendor conventions.
+    primary_source = str(f_rows[-1][2])
+    factors = [
+        AdjustmentFactorVersion(
+            instrument_id=instrument_id,
+            trade_date=r[0],
+            adj_factor=r[1],
+            source=str(r[2]),
+            source_asof=r[3].replace(tzinfo=UTC),
+            ingested_at=r[4].replace(tzinfo=UTC),
+            payload_hash=str(r[5]),
+        )
+        for r in f_rows
+        if str(r[2]) == primary_source and r[0] <= end_d
+    ]
+    if not factors or all(f.trade_date < start_d for f in factors):
+        warnings.append("unadjusted_prices_no_factor")
+        return rows
+    raw_ohlc = [(r[0], float(r[1]), float(r[2]), float(r[3]), float(r[4])) for r in rows]
+    adj_ohlc = apply_forward_adjustment_asof(raw_ohlc, factors)
+    return [
+        (t_d, op, hi, lo, cl, orig[5], orig[6])
+        for (t_d, op, hi, lo, cl), orig in zip(adj_ohlc, rows, strict=True)
+    ]
+
+
 def _period_return(series: list[TechnicalIndicatorPoint], sessions: int) -> float | None:
     if len(series) <= sessions or series[-(sessions + 1)].close <= 0:
         return None
@@ -1015,6 +1089,9 @@ def calculate_technical_analysis(
     else:
         data_quality = "ready"
 
+    rows = _apply_pit_adjustment_if_available(
+        connection, normalized_id, rows, cutoff=cutoff, warnings=warnings
+    )
     series = _compute_indicator_series(rows)
     signals = _detect_signals(series)
     supports, resistances = _extract_support_resistance(series)

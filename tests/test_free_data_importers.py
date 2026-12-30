@@ -88,7 +88,7 @@ def test_seed_rules_and_classifications_enables_limit_report(tmp_path: Path) -> 
         res = seed_price_limit_rules_and_classifications(
             db, settings, effective_from=date(2026, 12, 20), batch_id_prefix="seed1"
         )
-        assert res["rules_imported"] == 15
+        assert res["rules_imported"] == 20
         assert res["classifications_imported"] == 1
         assert res["historical_board_classifications_imported"] == 1
         assert res["historical_board_source"] == "inferred_code_rule"

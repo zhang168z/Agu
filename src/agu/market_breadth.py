@@ -79,7 +79,9 @@ def calculate_market_breadth(
             COUNT(*) FILTER (WHERE previous_close IS NULL) AS missing_previous_count,
             median(
                 (current_close / previous_close - 1) * 100
-            ) FILTER (WHERE previous_close IS NOT NULL) AS median_return_pct
+            ) FILTER (
+                WHERE previous_close IS NOT NULL AND previous_close > 0
+            ) AS median_return_pct
         FROM comparable
         """,
         [trade_date, cutoff, cutoff],

@@ -1,7 +1,8 @@
 param(
     [string]$TaskName = "AguDailyOps",
-    [string]$StartTime = "16:30",
+    [string]$StartTime = "15:45",
     [switch]$SyncFqgate,
+    [switch]$SyncReview,
     [switch]$Backup,
     [switch]$Apply
 )
@@ -11,6 +12,9 @@ $RunScript = Join-Path $PSScriptRoot "Run-DailyOps.ps1"
 $ActionArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$RunScript`""
 if ($SyncFqgate) {
     $ActionArgs = "$ActionArgs -SyncFqgate"
+}
+if ($SyncReview) {
+    $ActionArgs = "$ActionArgs -SyncReview"
 }
 if ($Backup) {
     $ActionArgs = "$ActionArgs -Backup"

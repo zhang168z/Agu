@@ -56,6 +56,8 @@ def test_database_initializes_core_contracts_and_is_idempotent(tmp_path: Path) -
             "sector_membership_versions",
             "sector_daily_bar_versions",
             "adjustment_convention_versions",
+            "review_stock_snapshots",
+            "review_limit_pool",
             "agu_schema_migrations",
         }
         actual = {
@@ -67,11 +69,11 @@ def test_database_initializes_core_contracts_and_is_idempotent(tmp_path: Path) -
         assert expected.issubset(actual)
         assert connection.execute(
             "SELECT MAX(version) FROM agu_schema_migrations"
-        ).fetchone()[0] == 17
+        ).fetchone()[0] == 18
         initialize_schema(connection)
         assert connection.execute(
             "SELECT COUNT(*) FROM agu_schema_migrations"
-        ).fetchone()[0] == 17
+        ).fetchone()[0] == 18
     finally:
         connection.close()
 
@@ -97,7 +99,7 @@ def test_read_only_connection_does_not_create_temp_directories(tmp_path: Path) -
 
     connection = open_database(settings, read_only=True)
     try:
-        assert connection.execute("SELECT COUNT(*) FROM agu_schema_migrations").fetchone()[0] == 17
+        assert connection.execute("SELECT COUNT(*) FROM agu_schema_migrations").fetchone()[0] == 18
         assert not temp_dir.exists()
     finally:
         connection.close()
@@ -191,7 +193,7 @@ def test_schema_v2_database_migrates_to_v16(tmp_path: Path) -> None:
         initialize_schema(connection)
         assert connection.execute(
             "SELECT MAX(version) FROM agu_schema_migrations"
-        ).fetchone()[0] == 17
+        ).fetchone()[0] == 18
         assert connection.execute(
             """SELECT COUNT(*) FROM information_schema.tables
                WHERE table_name IN (
@@ -269,6 +271,6 @@ def test_schema_v13_migration_backfills_timestamped_index_bars(tmp_path: Path) -
         ).fetchone()[0] == 1
         assert connection.execute(
             "SELECT MAX(version) FROM agu_schema_migrations"
-        ).fetchone()[0] == 17
+        ).fetchone()[0] == 18
     finally:
         connection.close()

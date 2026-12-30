@@ -11,6 +11,7 @@ from agu.config import Settings
 from agu.free_data_importers import (
     seed_price_limit_rules_and_classifications,
     sync_akshare_sectors,
+    sync_baostock_adjustment_factors,
     sync_baostock_financials,
     sync_instrument_lifespans,
 )
@@ -35,6 +36,7 @@ def main() -> int:
     parser.add_argument("--sync-lifespans", action="store_true")
     parser.add_argument("--seed-rules", action="store_true")
     parser.add_argument("--sync-financials", action="store_true")
+    parser.add_argument("--sync-adjust-factors", action="store_true")
     parser.add_argument("--instruments", default=None)
     parser.add_argument("--instruments-file", default=None)
     parser.add_argument("--years", default="2024,2025,2026")
@@ -47,11 +49,15 @@ def main() -> int:
     args = parser.parse_args()
 
     if not (
-        args.sync_lifespans or args.seed_rules or args.sync_financials or args.sync_sectors
+        args.sync_lifespans
+        or args.seed_rules
+        or args.sync_financials
+        or args.sync_adjust_factors
+        or args.sync_sectors
     ):
         raise SystemExit(
             "Select at least one: --sync-lifespans, --seed-rules, "
-            "--sync-financials, --sync-sectors"
+            "--sync-financials, --sync-adjust-factors, --sync-sectors"
         )
 
     settings = Settings.from_env()
@@ -62,6 +68,7 @@ def main() -> int:
             (args.sync_lifespans, "lifespans"),
             (args.seed_rules, "rules"),
             (args.sync_financials, "financials"),
+            (args.sync_adjust_factors, "adjust_factors"),
             (args.sync_sectors, "sectors"),
         )
         if flag
@@ -71,10 +78,11 @@ def main() -> int:
         job_type=f"sync_free_data:{','.join(selected)}",
         status="running",
     )
-    connection = open_database_with_retry(settings, read_only=False)
+    connection = None
     output: dict[str, object] = {}
     try:
         try:
+            connection = open_database_with_retry(settings, read_only=False)
             if args.sync_lifespans:
                 output["instrument_lifespans"] = sync_instrument_lifespans(
                     connection,
@@ -109,6 +117,34 @@ def main() -> int:
                     batch_id_prefix=args.batch_id_prefix,
                 )
 
+            if args.sync_adjust_factors:
+                inst_ids = []
+                if args.instruments:
+                    inst_ids.extend(
+                        i.strip().upper() for i in args.instruments.split(",") if i.strip()
+                    )
+                if args.instruments_file:
+                    inst_ids.extend(_load_instruments_file(args.instruments_file))
+                inst_ids = list(dict.fromkeys(inst_ids))
+                if not inst_ids:
+                    raise SystemExit(
+                        "Provide --instruments or --instruments-file for adjustment factors."
+                    )
+                end_d = date.fromisoformat(args.end_date) if args.end_date else date.today()
+                start_d = (
+                    date.fromisoformat(args.start_date)
+                    if args.start_date
+                    else end_d - timedelta(days=365 * 5)
+                )
+                output["baostock_adjust_factors"] = sync_baostock_adjustment_factors(
+                    connection,
+                    settings,
+                    inst_ids,
+                    start_date=start_d,
+                    end_date=end_d,
+                    batch_id_prefix=args.batch_id_prefix,
+                )
+
             if args.sync_sectors:
                 end_d = date.fromisoformat(args.end_date) if args.end_date else date.today()
                 start_d = (
@@ -130,7 +166,8 @@ def main() -> int:
             raise
         finish_sync_job(meta_conn, job.job_id, status="succeeded", summary=output)
     finally:
-        connection.close()
+        if connection is not None:
+            connection.close()
         meta_conn.close()
 
     print(json.dumps(output, ensure_ascii=False, indent=2))

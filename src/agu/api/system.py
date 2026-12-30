@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
+import duckdb
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
@@ -15,8 +16,11 @@ from agu.providers.fqgate import (
     FqgateSettings,
 )
 from agu.storage import (
+    API_WRITE_LOCK,
     SCHEMA_VERSION,
+    DatabaseBusyError,
     InsufficientDiskSpaceError,
+    _is_lock_conflict,
     initialize_database,
     inspect_storage,
 )
@@ -84,26 +88,31 @@ def build_system_router(settings: Settings) -> APIRouter:
 
     @router.post("/storage/initialize", response_model=StorageInitializeResponse)
     def storage_initialize() -> StorageInitializeResponse:
-        try:
-            connection = initialize_database(settings)
-        except InsufficientDiskSpaceError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        try:
-            tables = [
-                row[0]
-                for row in connection.execute(
-                    "SELECT table_name FROM information_schema.tables "
-                    "WHERE table_schema='main' ORDER BY table_name"
-                ).fetchall()
-            ]
-            return StorageInitializeResponse(
-                status="ready",
-                database_path=str(settings.data_dir / "agu.duckdb"),
-                schema_version=SCHEMA_VERSION,
-                tables=tables,
-            )
-        finally:
-            connection.close()
+        with API_WRITE_LOCK:
+            try:
+                connection = initialize_database(settings)
+            except InsufficientDiskSpaceError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            except duckdb.IOException as exc:
+                if _is_lock_conflict(exc):
+                    raise DatabaseBusyError("数据同步进行中，请稍后重试") from exc
+                raise
+            try:
+                tables = [
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT table_name FROM information_schema.tables "
+                        "WHERE table_schema='main' ORDER BY table_name"
+                    ).fetchall()
+                ]
+                return StorageInitializeResponse(
+                    status="ready",
+                    database_path=str(settings.data_dir / "agu.duckdb"),
+                    schema_version=SCHEMA_VERSION,
+                    tables=tables,
+                )
+            finally:
+                connection.close()
 
     @router.get("/providers/fqgate", response_model=FqgateProviderStatusResponse)
     def fqgate_provider_status(probe: bool = False) -> FqgateProviderStatusResponse:

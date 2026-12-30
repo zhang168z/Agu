@@ -8,6 +8,7 @@ Uses stdlib HTTP only with serial throttling to avoid hammering upstream.
 from __future__ import annotations
 
 import json
+import logging
 import time
 import urllib.error
 import urllib.parse
@@ -15,6 +16,7 @@ import urllib.request
 from collections.abc import Sequence
 from datetime import date
 
+logger = logging.getLogger(__name__)
 _EASTMONEY_STOCK_GET_URL = "https://push2.eastmoney.com/api/qt/stock/get"
 
 
@@ -58,10 +60,18 @@ def fetch_bj_listing_dates(
             headers={"User-Agent": "Mozilla/5.0"},
         )
         last_request_at = time.monotonic()
-        try:
-            with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        payload = None
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+                    payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+                break
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+                if attempt == 2:
+                    logger.warning("EastMoney listing date failed for %s: %s", clean, exc)
+                else:
+                    time.sleep(0.5 * (2**attempt))
+        if payload is None:
             results[clean] = None
             continue
         data = payload.get("data") if isinstance(payload, dict) else None

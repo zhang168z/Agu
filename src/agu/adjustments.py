@@ -108,3 +108,36 @@ def load_adjustment_factor_history(
         )
         for row in rows
     )
+
+
+def apply_forward_adjustment_asof(
+    bars: Sequence[tuple[date, float, float, float, float]],
+    factors: Sequence[AdjustmentFactorVersion],
+) -> list[tuple[date, float, float, float, float]]:
+    """Anchor forward-adjusted OHLC to the latest visible factor in ``factors``.
+
+    Caller MUST pass only factors loaded with ``source_asof <= asof`` and
+    ``ingested_at <= asof`` so the anchor never leaks future splits/dividends.
+    Bars are ``(trade_date, open, high, low, close)``.
+    """
+    if not bars or not factors:
+        return list(bars)
+    ordered_factors = sorted(factors, key=lambda f: f.trade_date)
+    anchor = float(ordered_factors[-1].adj_factor)
+    if anchor <= 0:
+        return list(bars)
+    out: list[tuple[date, float, float, float, float]] = []
+    f_idx = 0
+    current_factor: float | None = None
+    for t_date, op, hi, lo, cl in bars:
+        while f_idx < len(ordered_factors) and ordered_factors[f_idx].trade_date <= t_date:
+            val = float(ordered_factors[f_idx].adj_factor)
+            if val > 0:
+                current_factor = val
+            f_idx += 1
+        if current_factor is None:
+            out.append((t_date, op, hi, lo, cl))
+            continue
+        ratio = current_factor / anchor
+        out.append((t_date, op * ratio, hi * ratio, lo * ratio, cl * ratio))
+    return out

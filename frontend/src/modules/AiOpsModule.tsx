@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getJson,
   postJson,
@@ -15,16 +15,17 @@ import { Panel } from "../components/Panel";
 import { useWorkbench } from "../context";
 
 export function AiOpsModule() {
-  const { tradeDate, resolveAsof, summary, activeInstrument } = useWorkbench();
+  const { tradeDate, indexId, resolveAsof, summary, refreshSummary, activeInstrument, refreshTick } = useWorkbench();
 
   const [agentInstrumentId, setAgentInstrumentId] = useState(activeInstrument || "600519.SH");
-  const [agentBenchmarkId, setAgentBenchmarkId] = useState("000300.SH");
+  const [agentBenchmarkId, setAgentBenchmarkId] = useState(indexId || "000300.SH");
   const [agentFundamentalSource, setAgentFundamentalSource] = useState("");
   const [agentBusy, setAgentBusy] = useState(false);
   const [agentReport, setAgentReport] = useState<MultiAgentResearchReport | null>(null);
   const [agentError, setAgentError] = useState("");
 
   const [magpieUrl, setMagpieUrl] = useState("http://127.0.0.1:3425/v1");
+  const [magpieEnabled, setMagpieEnabled] = useState<boolean | null>(null);
   const [magpieModels, setMagpieModels] = useState<string[]>([]);
   const [magpieModel, setMagpieModel] = useState("");
   const [magpieReviewType, setMagpieReviewType] = useState<"daily_market" | "stock_deep">("daily_market");
@@ -33,6 +34,7 @@ export function AiOpsModule() {
   const [magpiePrompts, setMagpiePrompts] = useState<MagpiePromptTemplate[]>([]);
   const [magpieResult, setMagpieResult] = useState<MagpieReviewResult | null>(null);
   const [magpieMessage, setMagpieMessage] = useState("");
+  const [magpieIsError, setMagpieIsError] = useState(false);
   const [magpieBusy, setMagpieBusy] = useState(false);
 
   const [dailyReports, setDailyReports] = useState<DailyReportFile[]>([]);
@@ -43,6 +45,9 @@ export function AiOpsModule() {
   const [workbenchHealth, setWorkbenchHealth] = useState<WorkbenchHealth | null>(null);
   const [syncJobs, setSyncJobs] = useState<SyncJobLogItem[]>([]);
   const [opsError, setOpsError] = useState("");
+  const [initBusy, setInitBusy] = useState(false);
+
+  const reportAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (activeInstrument) {
@@ -55,8 +60,8 @@ export function AiOpsModule() {
     try {
       const items = await getJson<DailyReportFile[]>("/api/v1/research/daily-reports");
       setDailyReports(items);
-    } catch {
-      // keep silent when uninitialized
+    } catch (err) {
+      setDailyOpsMessage(`读取日报列表失败：${err instanceof Error ? err.message : "请求异常"}`);
     }
   }, []);
 
@@ -74,10 +79,38 @@ export function AiOpsModule() {
     }
   }, []);
 
+  const loadMagpieConfig = useCallback(async () => {
+    try {
+      const status = await getJson<MagpieStatus>("/api/v1/research/magpie/status?probe=false");
+      setMagpieEnabled(status.enabled);
+      setMagpieUrl(status.base_url);
+      if (status.default_model) setMagpieModel((prev) => prev || status.default_model || "");
+    } catch {
+      // ignore initial status check error
+    }
+  }, []);
+
   useEffect(() => {
     void loadDailyReports();
     void loadOpsStatus();
-  }, [loadDailyReports, loadOpsStatus]);
+    void loadMagpieConfig();
+    return () => {
+      reportAbortRef.current?.abort();
+    };
+  }, [loadDailyReports, loadOpsStatus, loadMagpieConfig, refreshTick]);
+
+  const initializeStorage = async () => {
+    setInitBusy(true);
+    setOpsError("");
+    try {
+      await postJson<{ status: string }>("/api/v1/system/storage/initialize", {});
+      await Promise.all([loadOpsStatus(), refreshSummary()]);
+    } catch (err) {
+      setOpsError(`初始化存储失败：${err instanceof Error ? err.message : "请求异常"}`);
+    } finally {
+      setInitBusy(false);
+    }
+  };
 
   const runMultiAgentResearch = async () => {
     const target = agentInstrumentId.trim().toUpperCase();
@@ -120,20 +153,24 @@ export function AiOpsModule() {
   const probeMagpie = async () => {
     setMagpieBusy(true);
     setMagpieMessage("");
+    setMagpieIsError(false);
     try {
       const [status, prompts] = await Promise.all([
         getJson<MagpieStatus>(`/api/v1/research/magpie/status?probe=true&base_url=${encodeURIComponent(magpieUrl)}`),
         getJson<MagpiePromptTemplate[]>("/api/v1/research/magpie/prompts"),
       ]);
+      setMagpieEnabled(status.enabled);
       setMagpiePrompts(prompts);
       if (status.reachable) {
         setMagpieModels(status.models);
         if (!magpieModel && status.models.length > 0) setMagpieModel(status.models[0]);
         setMagpieMessage(`已连接 Magpie，发现 ${status.models.length} 个可用模型。`);
       } else {
+        setMagpieIsError(true);
         setMagpieMessage(`Magpie 暂不可达：${status.error ?? "请确认本地 Magpie 已启动"}`);
       }
     } catch (error) {
+      setMagpieIsError(true);
       setMagpieMessage(error instanceof Error ? error.message : "探测 Magpie 失败。");
     } finally {
       setMagpieBusy(false);
@@ -143,6 +180,7 @@ export function AiOpsModule() {
   const runMagpieLlmReview = async () => {
     setMagpieBusy(true);
     setMagpieMessage("");
+    setMagpieIsError(false);
     setMagpieResult(null);
     try {
       const result = await postJson<MagpieReviewResult>("/api/v1/research/magpie/review", {
@@ -157,6 +195,7 @@ export function AiOpsModule() {
       setMagpieResult(result);
       setMagpieMessage(`复盘完成（模型 ${result.model}），已保存为 ${result.saved_filename}`);
     } catch (error) {
+      setMagpieIsError(true);
       setMagpieMessage(error instanceof Error ? error.message : "大模型复盘失败。");
     } finally {
       setMagpieBusy(false);
@@ -183,10 +222,17 @@ export function AiOpsModule() {
   };
 
   const openDailyReport = async (filename: string) => {
+    reportAbortRef.current?.abort();
+    const controller = new AbortController();
+    reportAbortRef.current = controller;
     try {
-      const result = await getJson<DailyReportContent>(`/api/v1/research/daily-reports/${encodeURIComponent(filename)}`);
-      setSelectedDailyReport(result);
+      const result = await getJson<DailyReportContent>(
+        `/api/v1/research/daily-reports/${encodeURIComponent(filename)}`,
+        controller.signal,
+      );
+      if (!controller.signal.aborted) setSelectedDailyReport(result);
     } catch (error) {
+      if ((error as Error)?.name === "AbortError") return;
       setDailyOpsMessage(error instanceof Error ? error.message : "读取日报失败。");
     }
   };
@@ -243,11 +289,56 @@ export function AiOpsModule() {
                 </article>
               ))}
             </div>
+            <div className="agent-grid">
+              <article className="agent-card">
+                <div className="agent-card-head"><strong>多空辩论 · 多方论据</strong></div>
+                {agentReport.debate.bull_thesis.length > 0
+                  ? agentReport.debate.bull_thesis.map((t) => <small key={t}>+ {t}</small>)
+                  : <small>暂无多方论据</small>}
+              </article>
+              <article className="agent-card">
+                <div className="agent-card-head"><strong>多空辩论 · 空方论据</strong></div>
+                {agentReport.debate.bear_thesis.length > 0
+                  ? agentReport.debate.bear_thesis.map((t) => <small key={t}>- {t}</small>)
+                  : <small>暂无空方论据</small>}
+              </article>
+            </div>
+            <div className="subtle-note">
+              <strong>风控意见：</strong>{agentReport.risk_review.position_guidance}
+              {agentReport.risk_review.risk_flags.length > 0 && ` · 风险项：${agentReport.risk_review.risk_flags.join(" / ")}`}
+            </div>
+            {agentReport.evidence.length > 0 && (
+              <details className="subtle-note">
+                <summary>查看核验证据明细（{agentReport.evidence.length} 条）</summary>
+                <div className="table-wrap" style={{ marginTop: 8 }}>
+                  <table>
+                    <thead><tr><th>ID</th><th>来源</th><th>指标</th><th>数值</th><th>说明</th></tr></thead>
+                    <tbody>
+                      {agentReport.evidence.map((ev) => (
+                        <tr key={ev.evidence_id}>
+                          <td>{ev.evidence_id}</td>
+                          <td>{ev.source_module}</td>
+                          <td>{ev.metric}</td>
+                          <td>{ev.value}</td>
+                          <td>{ev.note}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            )}
           </>
         )}
       </Panel>
 
       <Panel title="Magpie 大模型复盘工作台" hint="OpenAI 兼容本地网关（默认 127.0.0.1:3425/v1）">
+        {magpieEnabled === false && (
+          <div className="warning-strip">
+            <strong>Magpie 网关未启用</strong>
+            <span>请在项目根目录 .env 中设置 <code>AGU_MAGPIE_ENABLED=true</code> 并重启服务后使用。</span>
+          </div>
+        )}
         <div className="sample-upload">
           <label>Magpie 网关地址
             <input value={magpieUrl} onChange={(e) => setMagpieUrl(e.target.value)} />
@@ -279,12 +370,12 @@ export function AiOpsModule() {
             <button type="button" className="secondary-button" disabled={magpieBusy} onClick={() => void probeMagpie()}>
               探测 Magpie 模型
             </button>
-            <button type="button" disabled={magpieBusy} onClick={() => void runMagpieLlmReview()}>
+            <button type="button" disabled={magpieBusy || magpieEnabled === false} onClick={() => void runMagpieLlmReview()}>
               {magpieBusy ? "复盘生成中…" : "执行大模型复盘"}
             </button>
           </div>
         </div>
-        {magpieMessage && <div className="subtle-note">{magpieMessage}</div>}
+        {magpieMessage && <div className={magpieIsError ? "error-strip" : "subtle-note"}>{magpieMessage}</div>}
         {magpieResult && (
           <details open className="subtle-note">
             <summary>复盘结果：{magpieResult.saved_filename}（{magpieResult.model} · 提示词 {magpieResult.prompt_name}）</summary>
@@ -343,12 +434,17 @@ export function AiOpsModule() {
         )}
       </Panel>
 
-      <Panel title="SQLite 元数据健康与同步任务日志" hint="只读展示 · 同步请通过 Sync-FreeData.ps1 / daily_ops.py 执行">
+      <Panel title="SQLite 元数据健康与同步任务日志" hint="包含每日盘后一键同步与命令行同步任务记录">
         <div className="screen-summary">
           <button type="button" className="secondary-button" onClick={() => void loadOpsStatus()}>刷新运维状态</button>
+          {workbenchHealth && !workbenchHealth.duckdb_exists && (
+            <button type="button" disabled={initBusy} onClick={() => void initializeStorage()}>
+              {initBusy ? "初始化中…" : "初始化 DuckDB 存储"}
+            </button>
+          )}
           {workbenchHealth && (
             <>
-              <span>SQLite 模式：{workbenchHealth.meta_sqlite.journal_mode}</span>
+              <span>SQLite 模式：{workbenchHealth.meta_sqlite.journal_mode ?? "未初始化"}</span>
               <span>DuckDB：{workbenchHealth.duckdb_exists ? "就绪" : "未初始化"}</span>
             </>
           )}

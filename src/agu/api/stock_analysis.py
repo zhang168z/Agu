@@ -181,7 +181,7 @@ def build_stock_analysis_router(settings: Settings) -> APIRouter:
                 status_code=422,
                 detail="asof must include a timezone offset",
             )
-        clean_instrument_id = instrument_id.strip()
+        clean_instrument_id = instrument_id.strip().upper()
         if not clean_instrument_id:
             raise HTTPException(
                 status_code=422,
@@ -215,10 +215,11 @@ def build_stock_analysis_router(settings: Settings) -> APIRouter:
                         """
                         SELECT DISTINCT source FROM financial_report_versions
                         WHERE instrument_id = ?
+                          AND announcement_at <= ?
                           AND source_asof <= ? AND ingested_at <= ?
                         ORDER BY source
                         """,
-                        [clean_instrument_id.upper(), cutoff, cutoff],
+                        [clean_instrument_id, cutoff, cutoff, cutoff],
                     ).fetchall()
                 ]
                 if not sources:
@@ -227,10 +228,11 @@ def build_stock_analysis_router(settings: Settings) -> APIRouter:
                         for row in connection.execute(
                             """
                             SELECT DISTINCT source FROM financial_report_versions
-                            WHERE source_asof <= ? AND ingested_at <= ?
+                            WHERE announcement_at <= ?
+                              AND source_asof <= ? AND ingested_at <= ?
                             ORDER BY source
                             """,
-                            [cutoff, cutoff],
+                            [cutoff, cutoff, cutoff],
                         ).fetchall()
                     ]
                 if len(sources) > 1:

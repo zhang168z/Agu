@@ -11,7 +11,7 @@ from agu.config import Settings
 from agu.market_scanner import MarketScanRequest, run_market_scan
 from agu.market_sentiment import calculate_indices_overview, calculate_sentiment_trend
 from agu.research_agents import generate_multi_agent_research_report
-from agu.storage import inspect_storage, open_database
+from agu.storage import inspect_storage, open_database_with_retry
 
 _REPORT_FILENAME_RE = re.compile(r"^daily_report_\d{4}-\d{2}-\d{2}\.md$")
 
@@ -49,6 +49,7 @@ def generate_daily_ops_report(
     asof: datetime,
     top_n: int = 3,
     benchmark_index_id: str | None = "000300.SH",
+    connection=None,
 ) -> DailyOpsReportSummary:
     """Generate a daily market overview, scan shortlist, and top-N agent briefs."""
     if asof.tzinfo is None:
@@ -60,14 +61,19 @@ def generate_daily_ops_report(
     storage_plan = inspect_storage(settings)
     free_gb = round(storage_plan.free_disk_bytes / 1024**3, 2)
 
-    connection = open_database(settings, read_only=True)
+    owns_conn = connection is None
+    conn = (
+        open_database_with_retry(settings, read_only=True)
+        if owns_conn
+        else connection
+    )
     try:
-        overview = calculate_indices_overview(connection, trade_date, asof=asof_utc)
+        overview = calculate_indices_overview(conn, trade_date, asof=asof_utc)
         sentiment = calculate_sentiment_trend(
-            connection, trade_date, asof=asof_utc, lookback_sessions=20
+            conn, trade_date, asof=asof_utc, lookback_sessions=20
         )
         scan = run_market_scan(
-            connection,
+            conn,
             MarketScanRequest(
                 trade_date=trade_date,
                 asof=asof_utc,
@@ -79,7 +85,7 @@ def generate_daily_ops_report(
         )
         top_reports = [
             generate_multi_agent_research_report(
-                connection,
+                conn,
                 instrument_id=item.instrument_id,
                 trade_date=trade_date,
                 asof=asof_utc,
@@ -88,7 +94,8 @@ def generate_daily_ops_report(
             for item in scan.items[:top_n]
         ]
     finally:
-        connection.close()
+        if owns_conn:
+            conn.close()
 
     date_str = trade_date.isoformat()
     md_name = f"daily_report_{date_str}.md"

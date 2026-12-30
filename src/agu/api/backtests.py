@@ -26,7 +26,7 @@ from agu.execution import (
     OrderRequest,
     OrderSide,
 )
-from agu.storage import open_api_database
+from agu.storage import DatabaseBusyError, InsufficientDiskSpaceError, open_api_database
 from agu.technical_strategy import (
     TechnicalMomentumConfig,
     replay_technical_momentum_execution,
@@ -426,6 +426,8 @@ def build_backtests_router(settings: Settings) -> APIRouter:
 
         try:
             connection = open_api_database(settings)
+        except (DatabaseBusyError, InsufficientDiskSpaceError):
+            raise
         except (FileNotFoundError, RuntimeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         try:
@@ -659,6 +661,8 @@ def build_backtests_router(settings: Settings) -> APIRouter:
 
         try:
             connection = open_api_database(settings)
+        except (DatabaseBusyError, InsufficientDiskSpaceError):
+            raise
         except (FileNotFoundError, RuntimeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         try:
@@ -825,6 +829,8 @@ def build_backtests_router(settings: Settings) -> APIRouter:
 
         try:
             connection = open_api_database(settings)
+        except (DatabaseBusyError, InsufficientDiskSpaceError):
+            raise
         except (FileNotFoundError, RuntimeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         try:
@@ -1005,6 +1011,8 @@ def build_backtests_router(settings: Settings) -> APIRouter:
             )
         try:
             connection = open_api_database(settings)
+        except (DatabaseBusyError, InsufficientDiskSpaceError):
+            raise
         except (FileNotFoundError, RuntimeError) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         try:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -65,7 +66,7 @@ class MagpieHttpResponse:
 MagpieTransport = Callable[[MagpieHttpRequest], MagpieHttpResponse]
 
 
-def normalize_magpie_base_url(value: str) -> str:
+def normalize_magpie_base_url(value: str, *, allow_remote: bool = False) -> str:
     raw = value.strip()
     if not raw:
         raise ValueError("Magpie base_url cannot be empty")
@@ -76,6 +77,10 @@ def normalize_magpie_base_url(value: str) -> str:
         raise ValueError("Magpie base_url must not contain embedded credentials")
     if not parsed.hostname:
         raise ValueError("Magpie base_url must include a host")
+    if not allow_remote and parsed.hostname.lower() not in _LOOPBACK_HOSTS:
+        raise ValueError(
+            "Magpie base_url override must target loopback (127.0.0.1, localhost, or ::1)"
+        )
     return raw.rstrip("/")
 
 
@@ -95,7 +100,9 @@ class MagpieSettings:
     timeout_seconds: float = 90.0
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "base_url", normalize_magpie_base_url(self.base_url))
+        object.__setattr__(
+            self, "base_url", normalize_magpie_base_url(self.base_url, allow_remote=True)
+        )
         if not 5.0 <= self.timeout_seconds <= 300.0:
             raise ValueError("timeout_seconds must be between 5.0 and 300.0")
 
@@ -141,7 +148,7 @@ def _default_transport(request: MagpieHttpRequest) -> MagpieHttpResponse:
         return MagpieHttpResponse(status_code=int(exc.code), body=body)
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise MagpieUnavailableError(
-            f"Unable to reach Magpie gateway at {request.url}: {exc}"
+            f"Unable to reach Magpie gateway ({type(exc).__name__})"
         ) from exc
 
 
@@ -173,14 +180,18 @@ def list_magpie_models(
     )
     if resp.status_code >= 400:
         raise MagpieApiError(
-            f"Magpie /models returned HTTP {resp.status_code}: {resp.body[:240]}",
+            f"Magpie /models returned HTTP {resp.status_code}",
             http_status=resp.status_code,
         )
     try:
         payload = json.loads(resp.body)
     except json.JSONDecodeError as exc:
         raise MagpieApiError("Magpie /models returned invalid JSON", http_status=502) from exc
-    data = payload.get("data", []) if isinstance(payload, dict) else []
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, list):
+        raise MagpieApiError(
+            "Magpie /models returned unexpected response format", http_status=502
+        )
     models: list[str] = []
     for item in data:
         if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip():
@@ -532,28 +543,36 @@ def run_magpie_review(
     )
     if resp.status_code >= 400:
         raise MagpieApiError(
-            f"Magpie /chat/completions returned HTTP {resp.status_code}: {resp.body[:280]}",
+            f"Magpie /chat/completions returned HTTP {resp.status_code}",
             http_status=resp.status_code,
         )
     try:
         parsed = json.loads(resp.body)
-        content = str(parsed["choices"][0]["message"]["content"]).strip()
+        raw_content = parsed["choices"][0]["message"]["content"]
     except (json.JSONDecodeError, KeyError, IndexError, TypeError) as exc:
         raise MagpieApiError(
             "Magpie /chat/completions returned unexpected response format",
             http_status=502,
         ) from exc
+    if not isinstance(raw_content, str) or not raw_content.strip():
+        raise MagpieApiError(
+            "Magpie /chat/completions returned empty content",
+            http_status=502,
+        )
+    content = raw_content.strip()
 
     usage = parsed.get("usage", {}) if isinstance(parsed.get("usage"), dict) else {}
     out_dir = (app_settings.data_dir / "reports").resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    suffix = (
-        f"_{instrument_id.strip().upper().replace('.', '_')}"
-        if review_type == "stock_deep" and instrument_id
-        else ""
-    )
+    if review_type == "stock_deep" and instrument_id:
+        safe_inst = re.sub(r"[^A-Z0-9_]", "_", instrument_id.strip().upper().replace(".", "_"))
+        suffix = f"_{safe_inst}" if safe_inst else ""
+    else:
+        suffix = ""
     saved_filename = f"llm_review_{review_type}_{trade_date.isoformat()}{suffix}.md"
-    saved_path = out_dir / saved_filename
+    saved_path = (out_dir / saved_filename).resolve()
+    if not saved_path.is_relative_to(out_dir):
+        raise ValueError("invalid output filename")
     saved_path.write_text(content, encoding="utf-8")
 
     return MagpieReviewResult(

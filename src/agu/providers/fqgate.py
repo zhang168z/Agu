@@ -8,6 +8,7 @@ OHLCV bars (``adjustment="none"``), and never backdates ``source_asof``.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -224,6 +225,7 @@ class FqgateSettings:
     min_interval_ms: int = 50
     max_retries: int = 1
     quote_batch_size: int = 1
+    instance_id: str | None = None
     reviewed_at: date = date(2026, 12, 26)
 
     def __post_init__(self) -> None:
@@ -257,6 +259,7 @@ class FqgateSettings:
             quote_batch_size=_parse_int_env(
                 "AGU_FQGATE_QUOTE_BATCH_SIZE", 1, minimum=1, maximum=_MAX_QUOTE_BATCH
             ),
+            instance_id=os.getenv("AGU_FQGATE_INSTANCE_ID", "").strip() or None,
         )
 
 
@@ -369,9 +372,18 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            newurl, code, f"FQGate redirect refused ({code})", headers, fp
+        )
+
+
 def _default_urllib_transport(request: FqgateHttpRequest) -> FqgateHttpResponse:
-    """Send an HTTP request directly to loopback, bypassing any system HTTP proxy."""
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    """Send an HTTP request directly to loopback, bypassing proxies and redirects."""
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), _NoRedirectHandler()
+    )
     http_req = urllib.request.Request(
         request.url,
         data=request.body,
@@ -393,7 +405,12 @@ def _default_urllib_transport(request: FqgateHttpRequest) -> FqgateHttpResponse:
             body=body,
             received_at=_utc_now(),
         )
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (
+        urllib.error.URLError,
+        TimeoutError,
+        OSError,
+        http.client.HTTPException,
+    ) as exc:
         raise FqgateUnavailableError(
             f"Unable to reach local FQGate service at {request.url}: {exc}"
         ) from exc
@@ -409,6 +426,7 @@ class FqgateHttpClient:
         timeout_seconds: float = 32.0,
         min_interval_ms: int = 50,
         max_retries: int = 1,
+        instance_id: str | None = None,
         transport: FqgateTransport | None = None,
         clock: Callable[[], datetime] | None = None,
         sleeper: Callable[[float], None] | None = None,
@@ -417,6 +435,7 @@ class FqgateHttpClient:
         self.timeout_seconds = timeout_seconds
         self.min_interval_ms = min_interval_ms
         self.max_retries = max_retries
+        self.instance_id = instance_id.strip() if instance_id else None
         self._transport = transport or _default_urllib_transport
         self._clock = clock or _utc_now
         self._sleeper = sleeper or time.sleep
@@ -489,6 +508,11 @@ class FqgateHttpClient:
         body: bytes | None,
         raw_mode: bool,
     ) -> tuple[Any, datetime]:
+        req_headers = (
+            {**headers, "X-FQGate-Instance-Id": self.instance_id}
+            if self.instance_id
+            else headers
+        )
         last_error: Exception | None = None
         for attempt in range(self.max_retries + 1):
             self._throttle()
@@ -497,7 +521,7 @@ class FqgateHttpClient:
             request = FqgateHttpRequest(
                 method=method,
                 url=url,
-                headers=headers,
+                headers=req_headers,
                 body=body,
                 timeout_seconds=self.timeout_seconds,
             )
@@ -510,7 +534,10 @@ class FqgateHttpClient:
                     continue
                 raise
 
-            if response.status_code >= 500 and attempt < self.max_retries:
+            if (
+                (response.status_code >= 500 or response.status_code == 429)
+                and attempt < self.max_retries
+            ):
                 last_error = FqgateUnavailableError(
                     f"FQGate returned HTTP {response.status_code} for {url}"
                 )
@@ -710,6 +737,7 @@ class FqgateMarketDataProvider:
             timeout_seconds=self.settings.timeout_seconds,
             min_interval_ms=self.settings.min_interval_ms,
             max_retries=self.settings.max_retries,
+            instance_id=self.settings.instance_id,
         )
         self.last_fetch_diagnostics: FqgateFetchDiagnostics | None = None
 

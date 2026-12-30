@@ -200,17 +200,20 @@ def _simulate_open_fill(
         return _empty_result(order, ExecutionStatus.UNFILLED, "no_traded_volume")
     if bar.limit_state == LimitState.UNKNOWN:
         return _empty_result(order, ExecutionStatus.UNFILLED, "unknown_price_limit_rule")
-    if bar.limit_state in {
-        LimitState.ONE_WORD_LIMIT_UP,
-        LimitState.ONE_WORD_LIMIT_DOWN,
-    }:
+    if bar.limit_state == LimitState.ONE_WORD_LIMIT_UP and order.side == OrderSide.BUY:
+        return _empty_result(order, ExecutionStatus.UNFILLED, "one_word_limit_no_fill_assumed")
+    if bar.limit_state == LimitState.ONE_WORD_LIMIT_DOWN and order.side == OrderSide.SELL:
         return _empty_result(order, ExecutionStatus.UNFILLED, "one_word_limit_no_fill_assumed")
     if bar.limit_state != LimitState.NO_LIMIT:
         if bar.upper_limit is None or bar.lower_limit is None:
             return _empty_result(
                 order, ExecutionStatus.UNFILLED, "unknown_price_limit_bounds"
             )
-        if bar.open_price >= bar.upper_limit or bar.open_price <= bar.lower_limit:
+        if order.side == OrderSide.BUY and bar.open_price >= bar.upper_limit:
+            return _empty_result(
+                order, ExecutionStatus.UNFILLED, "opening_at_price_limit"
+            )
+        if order.side == OrderSide.SELL and bar.open_price <= bar.lower_limit:
             return _empty_result(
                 order, ExecutionStatus.UNFILLED, "opening_at_price_limit"
             )
@@ -266,7 +269,7 @@ def _simulate_open_fill(
         return _empty_result(
             order, ExecutionStatus.REJECTED, "t_plus_one_restriction"
         )
-    if order.quantity % order.lot_size and order.quantity != total_position:
+    if order.quantity % order.lot_size and order.quantity != sellable_quantity:
         return _empty_result(order, ExecutionStatus.REJECTED, "invalid_sell_lot_size")
     raw_price = bar.open_price * (
         Decimal("1") - config.slippage_bps / Decimal("10000")
@@ -289,6 +292,8 @@ def _simulate_open_fill(
     stamp_tax = _money(notional * config.stamp_tax_rate)
     transfer_fee = _money(notional * config.transfer_fee_rate)
     net_proceeds = notional - commission - stamp_tax - transfer_fee
+    if cash + net_proceeds < 0:
+        return _empty_result(order, ExecutionStatus.REJECTED, "insufficient_cash_for_fees")
     return ExecutionResult(
         status=ExecutionStatus.FILLED,
         reason="open_price_with_configured_slippage",

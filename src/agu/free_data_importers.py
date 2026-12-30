@@ -102,9 +102,9 @@ def classify_board_and_status(instrument_id: str, exchange: str, name: str) -> t
         board = "MAIN"
 
     upper_name = name.strip().upper()
-    if upper_name.startswith("*ST"):
+    if upper_name.startswith(("*ST", "S*ST")):
         status = "*ST"
-    elif upper_name.startswith("ST"):
+    elif upper_name.startswith(("ST", "SST")):
         status = "ST"
     else:
         status = "NORMAL"
@@ -118,8 +118,10 @@ def build_standard_a_share_price_limit_rules(source_asof: datetime) -> list[Pric
     src = "exchange_rules_standard"
     tick = Decimal("0.01")
     rules: list[PriceLimitRule] = [
-        # SSE Main Board
-        PriceLimitRule("SH", "MAIN", "NORMAL", date(1996, 12, 16), None,
+        # SSE Main Board (pre-registration: no 5-day no-limit rule; post 2023-04-10: 5 days)
+        PriceLimitRule("SH", "MAIN", "NORMAL", date(1996, 12, 16), date(2023, 4, 9),
+                       Decimal("0.10"), 0, tick, src, source_asof),
+        PriceLimitRule("SH", "MAIN", "NORMAL", date(2023, 4, 10), None,
                        Decimal("0.10"), 5, tick, src, source_asof),
         PriceLimitRule("SH", "MAIN", "ST", date(1998, 4, 22), None,
                        Decimal("0.05"), 0, tick, src, source_asof),
@@ -132,14 +134,22 @@ def build_standard_a_share_price_limit_rules(source_asof: datetime) -> list[Pric
                        Decimal("0.20"), 0, tick, src, source_asof),
         PriceLimitRule("SH", "STAR", "*ST", date(2019, 7, 22), None,
                        Decimal("0.20"), 0, tick, src, source_asof),
-        # SZSE Main Board
-        PriceLimitRule("SZ", "MAIN", "NORMAL", date(1996, 12, 16), None,
+        # SZSE Main Board (pre-registration vs post 2023-04-10)
+        PriceLimitRule("SZ", "MAIN", "NORMAL", date(1996, 12, 16), date(2023, 4, 9),
+                       Decimal("0.10"), 0, tick, src, source_asof),
+        PriceLimitRule("SZ", "MAIN", "NORMAL", date(2023, 4, 10), None,
                        Decimal("0.10"), 5, tick, src, source_asof),
         PriceLimitRule("SZ", "MAIN", "ST", date(1998, 4, 22), None,
                        Decimal("0.05"), 0, tick, src, source_asof),
         PriceLimitRule("SZ", "MAIN", "*ST", date(2003, 5, 8), None,
                        Decimal("0.05"), 0, tick, src, source_asof),
-        # SZSE ChiNext (20% post-registration reform 2020-08-24)
+        # SZSE ChiNext (pre-reform 10%/5%, post-registration reform 2020-08-24: 20%)
+        PriceLimitRule("SZ", "CHINEXT", "NORMAL", date(2009, 10, 30), date(2020, 8, 23),
+                       Decimal("0.10"), 0, tick, src, source_asof),
+        PriceLimitRule("SZ", "CHINEXT", "ST", date(2009, 10, 30), date(2020, 8, 23),
+                       Decimal("0.05"), 0, tick, src, source_asof),
+        PriceLimitRule("SZ", "CHINEXT", "*ST", date(2009, 10, 30), date(2020, 8, 23),
+                       Decimal("0.05"), 0, tick, src, source_asof),
         PriceLimitRule("SZ", "CHINEXT", "NORMAL", date(2020, 8, 24), None,
                        Decimal("0.20"), 5, tick, src, source_asof),
         PriceLimitRule("SZ", "CHINEXT", "ST", date(2020, 8, 24), None,
@@ -649,8 +659,10 @@ def _default_baostock_fetcher(
     import baostock as bs  # type: ignore[import-untyped]
 
     def _to_dicts(rs: Any) -> list[dict[str, Any]]:
+        if rs.error_code != "0":
+            raise RuntimeError(f"BaoStock query failed ({rs.error_code}): {rs.error_msg}")
         rows: list[dict[str, Any]] = []
-        while rs.error_code == "0" and rs.next():
+        while rs.next():
             rows.append(dict(zip(rs.fields, rs.get_row_data(), strict=False)))
         return rows
 
@@ -774,22 +786,32 @@ def sync_baostock_financials(
     }
 
 
-def _sector_id_for_name(sector_name: str, board_code: str | None) -> str:
+def _sector_id_for_name(
+    sector_name: str,
+    board_code: str | None,
+    *,
+    board_kind: str = "industry",
+) -> str:
+    prefix = "EMC" if board_kind == "concept" else "EM"
     if board_code and board_code.strip():
-        return f"EM_{board_code.strip().upper()}"
+        return f"{prefix}_{board_code.strip().upper()}"
     digest = hashlib.sha1(sector_name.encode("utf-8")).hexdigest()[:8].upper()
-    return f"EM_{digest}"
+    return f"{prefix}_{digest}"
 
 
 def _exchange_for_symbol(symbol: str) -> str:
     code = symbol.strip()
-    if code.startswith(("6", "9", "5")):
+    if code.startswith(("4", "8", "92")):
+        return "BJ"
+    if code.startswith(("6", "5", "900")):
         return "SH"
     if code.startswith(("0", "2", "3")):
         return "SZ"
-    if code.startswith(("4", "8")):
-        return "BJ"
     return "SH"
+
+
+def _is_rate_limit_error(exc: BaseException) -> bool:
+    return type(exc).__name__ == "Push2RateLimitError" or "限流" in str(exc)
 
 
 def _default_akshare_sector_fetcher(
@@ -798,12 +820,27 @@ def _default_akshare_sector_fetcher(
     end_date: date,
     max_sectors: int,
     include_members: bool,
+    board_kind: str = "industry",
+    request_interval_seconds: float = 1.5,
+    skip_hist_names: set[str] | None = None,
+    skip_member_names: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]], dict[str, list[str]], list[str]]:
+    import time
+
     import akshare as ak  # type: ignore[import-untyped]
 
-    board_df = ak.stock_board_industry_name_em()
+    if board_kind == "concept":
+        board_df = ak.stock_board_concept_name_em()
+        hist_fn = ak.stock_board_concept_hist_em
+        cons_fn = ak.stock_board_concept_cons_em
+    else:
+        board_df = ak.stock_board_industry_name_em()
+        hist_fn = ak.stock_board_industry_hist_em
+        cons_fn = ak.stock_board_industry_cons_em
+
+    rows_iter = board_df.head(max_sectors) if max_sectors > 0 else board_df
     boards: list[dict[str, Any]] = []
-    for _, row in board_df.head(max_sectors).iterrows():
+    for _, row in rows_iter.iterrows():
         name = str(row.get("板块名称", "")).strip()
         code = str(row.get("板块代码", "")).strip() or None
         if name:
@@ -814,24 +851,34 @@ def _default_akshare_sector_fetcher(
     errors: list[str] = []
     s_str = start_date.strftime("%Y%m%d")
     e_str = end_date.strftime("%Y%m%d")
+    skip_hist = skip_hist_names or set()
+    skip_mem = skip_member_names or set()
 
     for b in boards:
         name = b["sector_name"]
-        try:
-            hist_df = ak.stock_board_industry_hist_em(
-                symbol=name,
-                start_date=s_str,
-                end_date=e_str,
-                period="日k",
-                adjust="",
-            )
-            bars_by_sector[name] = hist_df.to_dict(orient="records")
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"hist[{name}]: {exc}")
-
-        if include_members:
+        if name not in skip_hist:
+            if request_interval_seconds > 0:
+                time.sleep(request_interval_seconds)
             try:
-                cons_df = ak.stock_board_industry_cons_em(symbol=name)
+                hist_df = hist_fn(
+                    symbol=name,
+                    start_date=s_str,
+                    end_date=e_str,
+                    period="daily" if board_kind == "concept" else "日k",
+                    adjust="",
+                )
+                bars_by_sector[name] = hist_df.to_dict(orient="records")
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"hist[{name}]: {exc}")
+                if _is_rate_limit_error(exc):
+                    errors.append("stopped_early: eastmoney rate limit triggered")
+                    break
+
+        if include_members and name not in skip_mem:
+            if request_interval_seconds > 0:
+                time.sleep(request_interval_seconds)
+            try:
+                cons_df = cons_fn(symbol=name)
                 codes: list[str] = []
                 for _, crow in cons_df.iterrows():
                     sym = str(crow.get("代码", "")).strip().zfill(6)
@@ -840,8 +887,60 @@ def _default_akshare_sector_fetcher(
                 members_by_sector[name] = codes
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"cons[{name}]: {exc}")
+                if _is_rate_limit_error(exc):
+                    errors.append("stopped_early: eastmoney rate limit triggered")
+                    break
 
     return boards, bars_by_sector, members_by_sector, errors
+
+
+def _load_recent_checkpoints(
+    connection: duckdb.DuckDBPyConnection,
+    *,
+    provider_id: str,
+    dataset: str,
+    min_date: date,
+) -> set[str]:
+    rows = connection.execute(
+        """
+        SELECT scope_key, cursor_value
+        FROM provider_checkpoints
+        WHERE provider_id = ? AND dataset = ?
+        """,
+        [provider_id, dataset],
+    ).fetchall()
+    fresh: set[str] = set()
+    for scope_key, cursor_value in rows:
+        parsed = _safe_date(cursor_value)
+        if parsed is not None and parsed >= min_date:
+            fresh.add(str(scope_key))
+    return fresh
+
+
+def _save_sector_checkpoints(
+    connection: duckdb.DuckDBPyConnection,
+    *,
+    provider_id: str,
+    dataset: str,
+    scope_keys: list[str],
+    cursor_date: date,
+    now_utc: datetime,
+) -> None:
+    if not scope_keys:
+        return
+    cursor = cursor_date.isoformat()
+    connection.executemany(
+        """
+        INSERT INTO provider_checkpoints (
+            provider_id, dataset, scope_key, cursor_value, last_success_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (provider_id, dataset, scope_key) DO UPDATE SET
+            cursor_value = excluded.cursor_value,
+            last_success_at = excluded.last_success_at,
+            updated_at = excluded.updated_at
+        """,
+        [(provider_id, dataset, k, cursor, now_utc, now_utc) for k in scope_keys],
+    )
 
 
 def sync_akshare_sectors(
@@ -852,28 +951,58 @@ def sync_akshare_sectors(
     end_date: date,
     max_sectors: int = 30,
     include_members: bool = True,
+    board_kind: str = "industry",
+    request_interval_seconds: float = 1.5,
+    member_refresh_days: int = 7,
     batch_id_prefix: str | None = None,
     fetcher: Callable[..., tuple[Any, Any, Any, list[str]]] | None = None,
 ) -> dict[str, object]:
-    """Fetch, archive, and import AkShare industry sectors, bars, and daily constituents."""
+    """Fetch, archive, and import AkShare industry/concept sectors, bars, and constituents."""
+    if board_kind not in {"industry", "concept"}:
+        raise ValueError("board_kind must be 'industry' or 'concept'")
     now_utc = datetime.now(UTC)
     capture_date = now_utc.astimezone(_SHANGHAI_TZ).date()
-    prefix = batch_id_prefix or now_utc.strftime("akshare-sectors-%Y%m%dT%H%M%SZ")
+    prefix = batch_id_prefix or now_utc.strftime(f"akshare-{board_kind}-%Y%m%dT%H%M%SZ")
     fn = fetcher or _default_akshare_sector_fetcher
-    boards, bars_by_sector, members_by_sector, errors = fn(
-        start_date=start_date,
-        end_date=end_date,
-        max_sectors=max_sectors,
-        include_members=include_members,
-    )
+    hist_dataset = f"sector_hist_{board_kind}"
+    mem_dataset = f"sector_members_{board_kind}"
+    if fetcher is None:
+        from datetime import timedelta
+
+        skip_hist = _load_recent_checkpoints(
+            connection, provider_id="akshare_em", dataset=hist_dataset, min_date=end_date
+        )
+        skip_mem = _load_recent_checkpoints(
+            connection,
+            provider_id="akshare_em",
+            dataset=mem_dataset,
+            min_date=capture_date - timedelta(days=member_refresh_days),
+        )
+        boards, bars_by_sector, members_by_sector, errors = fn(
+            start_date=start_date,
+            end_date=end_date,
+            max_sectors=max_sectors,
+            include_members=include_members,
+            board_kind=board_kind,
+            request_interval_seconds=request_interval_seconds,
+            skip_hist_names=skip_hist,
+            skip_member_names=skip_mem,
+        )
+    else:
+        boards, bars_by_sector, members_by_sector, errors = fn(
+            start_date=start_date,
+            end_date=end_date,
+            max_sectors=max_sectors,
+            include_members=include_members,
+        )
 
     sectors: list[Sector] = []
     sector_id_by_name: dict[str, str] = {}
     for b in boards:
         name = str(b["sector_name"]).strip()
-        sec_id = _sector_id_for_name(name, b.get("board_code"))
+        sec_id = _sector_id_for_name(name, b.get("board_code"), board_kind=board_kind)
         sector_id_by_name[name] = sec_id
-        sectors.append(Sector(sec_id, name, "industry", now_utc))
+        sectors.append(Sector(sec_id, name, board_kind, now_utc))
 
     sector_bars: list[SectorBar] = []
     for name, raw_bars in bars_by_sector.items():
@@ -967,13 +1096,138 @@ def sync_akshare_sectors(
         if memberships
         else 0
     )
+    non_empty_bar_scopes = [k for k, v in bars_by_sector.items() if v]
+    if non_empty_bar_scopes:
+        _save_sector_checkpoints(
+            connection,
+            provider_id="akshare_em",
+            dataset=hist_dataset,
+            scope_keys=non_empty_bar_scopes,
+            cursor_date=end_date,
+            now_utc=now_utc,
+        )
+    non_empty_member_scopes = [k for k, v in members_by_sector.items() if v]
+    if non_empty_member_scopes:
+        _save_sector_checkpoints(
+            connection,
+            provider_id="akshare_em",
+            dataset=mem_dataset,
+            scope_keys=non_empty_member_scopes,
+            cursor_date=capture_date,
+            now_utc=now_utc,
+        )
 
     return {
         "source": "akshare_em",
+        "board_kind": board_kind,
         "capture_date": capture_date.isoformat(),
         "sectors_imported": sec_count,
         "sector_bars_imported": bar_count,
         "memberships_imported": mem_count,
         "archives": {"master": sectors_csv, "bars": bars_csv, "members": members_csv},
+        "errors": errors,
+    }
+
+
+def _default_baostock_adjust_factor_fetcher(
+    instrument_ids: Sequence[str],
+    start_date: date,
+    end_date: date,
+) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
+    import baostock as bs  # type: ignore[import-untyped]
+
+    results: dict[str, list[dict[str, Any]]] = {}
+    errors: list[str] = []
+    lg = bs.login()
+    if lg.error_code != "0":
+        raise RuntimeError(f"BaoStock login failed: {lg.error_msg}")
+    try:
+        for inst_id in instrument_ids:
+            bs_code = to_baostock_code(inst_id)
+            if bs_code is None:
+                continue
+            try:
+                rs = bs.query_adjust_factor(
+                    code=bs_code,
+                    start_date=start_date.isoformat(),
+                    end_date=end_date.isoformat(),
+                )
+                if rs.error_code != "0":
+                    errors.append(f"{inst_id}: ({rs.error_code}) {rs.error_msg}")
+                    continue
+                rows: list[dict[str, Any]] = []
+                while rs.next():
+                    rows.append(dict(zip(rs.fields, rs.get_row_data(), strict=False)))
+                results[inst_id] = rows
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{inst_id}: {exc}")
+    finally:
+        bs.logout()
+    return results, errors
+
+
+def sync_baostock_adjustment_factors(
+    connection: duckdb.DuckDBPyConnection,
+    settings: Settings,
+    instrument_ids: Sequence[str],
+    *,
+    start_date: date,
+    end_date: date,
+    batch_id_prefix: str | None = None,
+    fetcher: Callable[..., tuple[dict[str, list[dict[str, Any]]], list[str]]] | None = None,
+) -> dict[str, object]:
+    """Fetch, archive, and import BaoStock adjustment factors (fore/back) into DuckDB."""
+    from agu.reference_data import AdjustmentFactor, import_adjustment_factors
+
+    normalized_ids = list(dict.fromkeys(i.strip().upper() for i in instrument_ids if i.strip()))
+    if not normalized_ids:
+        raise ValueError("instrument_ids cannot be empty")
+    now_utc = datetime.now(UTC)
+    prefix = batch_id_prefix or now_utc.strftime("baostock-adj-%Y%m%dT%H%M%SZ")
+    fn = fetcher or _default_baostock_adjust_factor_fetcher
+    raw_by_inst, errors = fn(normalized_ids, start_date, end_date)
+
+    factors: list[AdjustmentFactor] = []
+    archive_rows: list[tuple[object, ...]] = []
+    for inst_id, rows in raw_by_inst.items():
+        for row in rows:
+            t_date = _safe_date(row.get("dividOperateDate"))
+            # Use cumulative back-adjust factor (monotone, never drifts when future splits occur).
+            adj = _safe_decimal(row.get("backAdjustFactor"))
+            if adj is None:
+                adj = _safe_decimal(row.get("adjustFactor"))
+            if t_date is None or adj is None or adj <= 0:
+                continue
+            factors.append(
+                AdjustmentFactor(
+                    instrument_id=inst_id,
+                    trade_date=t_date,
+                    adj_factor=adj,
+                    source_asof=now_utc,
+                )
+            )
+            archive_rows.append((inst_id, t_date.isoformat(), str(adj), now_utc.isoformat()))
+
+    archive_csv = _archive_csv(
+        settings.data_dir / "archives" / "baostock",
+        f"adjust_factors_{end_date.isoformat()}.csv",
+        ("instrument_id", "trade_date", "adj_factor", "source_asof"),
+        archive_rows,
+    )
+    imported = (
+        import_adjustment_factors(
+            connection,
+            factors,
+            source="baostock",
+            batch_id=f"{prefix}-adjust-factors",
+        ).rows_processed
+        if factors
+        else 0
+    )
+    return {
+        "source": "baostock",
+        "requested": len(normalized_ids),
+        "factors_imported": imported,
+        "archive": archive_csv,
         "errors": errors,
     }

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from agu.config import Settings
 from agu.daily_ops import (
@@ -123,7 +123,7 @@ class MagpieReviewRequest(BaseModel):
     model: str | None = None
     instrument_id: str | None = None
     benchmark_index_id: str | None = "000300.SH"
-    custom_instructions: str | None = None
+    custom_instructions: str | None = Field(default=None, max_length=1000)
     base_url: str | None = None
 
 
@@ -265,17 +265,23 @@ def build_research_router(settings: Settings) -> APIRouter:
                 detail="asof must include a timezone offset",
             )
         try:
-            summary = generate_daily_ops_report(
-                settings,
-                trade_date=request.trade_date,
-                asof=request.asof,
-                top_n=request.top_n,
-                benchmark_index_id=request.benchmark_index_id,
-            )
+            connection = open_api_database(settings)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=409, detail="Storage is not initialized.") from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        try:
+            try:
+                summary = generate_daily_ops_report(
+                    settings,
+                    trade_date=request.trade_date,
+                    asof=request.asof,
+                    top_n=request.top_n,
+                    benchmark_index_id=request.benchmark_index_id,
+                    connection=connection,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        finally:
+            connection.close()
         return DailyReportContentResponse(
             filename=summary.markdown_filename,
             markdown_content=summary.markdown_content,
@@ -308,17 +314,22 @@ def build_research_router(settings: Settings) -> APIRouter:
         probe: bool = False,
         base_url: str | None = None,
     ) -> MagpieStatusResponse:
-        env_cfg = MagpieSettings.from_env()
+        try:
+            env_cfg = MagpieSettings.from_env()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         effective_url = env_cfg.base_url
+        use_override = False
         if base_url and base_url.strip():
             try:
-                effective_url = normalize_magpie_base_url(base_url)
+                effective_url = normalize_magpie_base_url(base_url, allow_remote=False)
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
+            use_override = effective_url != env_cfg.base_url
         cfg = MagpieSettings(
             enabled=env_cfg.enabled,
             base_url=effective_url,
-            api_key=env_cfg.api_key,
+            api_key=None if use_override else env_cfg.api_key,
             default_model=env_cfg.default_model,
             timeout_seconds=env_cfg.timeout_seconds,
         )
@@ -327,12 +338,16 @@ def build_research_router(settings: Settings) -> APIRouter:
         models: list[str] = []
         error_msg: str | None = None
         if probe:
-            try:
-                models = list(list_magpie_models(cfg))
-                reachable = True
-            except (MagpieUnavailableError, MagpieApiError) as exc:
+            if not cfg.enabled:
                 reachable = False
-                error_msg = str(exc)
+                error_msg = "Magpie gateway is disabled (AGU_MAGPIE_ENABLED=false)."
+            else:
+                try:
+                    models = list(list_magpie_models(cfg))
+                    reachable = True
+                except (MagpieUnavailableError, MagpieApiError) as exc:
+                    reachable = False
+                    error_msg = str(exc)
         return MagpieStatusResponse(
             enabled=cfg.enabled,
             base_url=cfg.base_url,
@@ -358,17 +373,27 @@ def build_research_router(settings: Settings) -> APIRouter:
                 status_code=422,
                 detail="asof must include a timezone offset",
             )
-        env_cfg = MagpieSettings.from_env()
+        try:
+            env_cfg = MagpieSettings.from_env()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if not env_cfg.enabled:
+            raise HTTPException(
+                status_code=409,
+                detail="Magpie LLM gateway is disabled. Set AGU_MAGPIE_ENABLED=true in .env.",
+            )
         effective_url = env_cfg.base_url
+        use_override = False
         if request.base_url and request.base_url.strip():
             try:
-                effective_url = normalize_magpie_base_url(request.base_url)
+                effective_url = normalize_magpie_base_url(request.base_url, allow_remote=False)
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
+            use_override = effective_url != env_cfg.base_url
         cfg = MagpieSettings(
-            enabled=True,
+            enabled=env_cfg.enabled,
             base_url=effective_url,
-            api_key=env_cfg.api_key,
+            api_key=None if use_override else env_cfg.api_key,
             default_model=env_cfg.default_model,
             timeout_seconds=env_cfg.timeout_seconds,
         )
@@ -390,6 +415,10 @@ def build_research_router(settings: Settings) -> APIRouter:
                     custom_instructions=request.custom_instructions,
                     benchmark_index_id=request.benchmark_index_id,
                 )
+            except FileNotFoundError as exc:
+                raise HTTPException(
+                    status_code=500, detail=f"Prompt template missing: {exc}"
+                ) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
             except MagpieUnavailableError as exc:

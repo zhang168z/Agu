@@ -145,14 +145,14 @@ def observe_daily_limit(
             if open_price == high == low == close
             else LimitState.LIMIT_UP
         )
-    elif high >= upper:
-        state = LimitState.TOUCHED_UP_UNSEALED
     elif close == lower:
         state = (
             LimitState.ONE_WORD_LIMIT_DOWN
             if open_price == high == low == close
             else LimitState.LIMIT_DOWN
         )
+    elif high >= upper:
+        state = LimitState.TOUCHED_UP_UNSEALED
     elif low <= lower:
         state = LimitState.TOUCHED_DOWN_UNSEALED
     else:

@@ -17,3 +17,11 @@ test("pit mode returns Shanghai timezone cutoff", () => {
     "2026-12-25T15:30:00+08:00",
   );
 });
+
+test("pit mode falls back when date or time is cleared", () => {
+  const fixedNow = new Date("2026-12-28T15:00:00.000Z");
+  assert.equal(
+    resolveAsofValue("pit", "", "", fixedNow),
+    "2026-12-28T15:30:00+08:00",
+  );
+});

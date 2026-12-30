@@ -147,9 +147,18 @@ def sync_provider_daily_bars(
         for offset in range(0, len(group_ids), instrument_chunk_size):
             chunk_ids = group_ids[offset : offset + instrument_chunk_size]
             chunk_seq += 1
-            bars: list[DailyBar] = list(
-                provider.fetch_daily_bars(eff_start, end_date, chunk_ids)
-            )
+            try:
+                bars: list[DailyBar] = list(
+                    provider.fetch_daily_bars(eff_start, end_date, chunk_ids)
+                )
+            except Exception:  # noqa: BLE001
+                # Isolate bad instruments so one failure does not abort the whole chunk.
+                bars = []
+                for single_id in chunk_ids:
+                    try:
+                        bars.extend(provider.fetch_daily_bars(eff_start, end_date, [single_id]))
+                    except Exception:  # noqa: BLE001
+                        empty_instruments += 1
             max_date_by_id: dict[str, date] = {}
             for bar in bars:
                 inst = bar.instrument_id.strip().upper()

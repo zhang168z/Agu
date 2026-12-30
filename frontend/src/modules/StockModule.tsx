@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EChartsOption } from "echarts";
-import ReactECharts from "echarts-for-react";
 import {
   getJson,
+  postJson,
   type FundamentalSnapshotResult,
   type TechnicalAnalysisResult,
+  type WatchlistItem,
+  type WatchlistTier,
 } from "../api";
+import { EChart } from "../components/EChart";
 import { Metric } from "../components/Metric";
 import { Panel } from "../components/Panel";
 import { useWorkbench } from "../context";
@@ -24,13 +27,16 @@ export function StockModule() {
     asofMode,
     asofDate,
     asofTime,
+    indexId,
     resolveAsof,
     summary,
     activeInstrument,
+    selectInstrument,
+    refreshTick,
   } = useWorkbench();
 
   const [taInstrumentId, setTaInstrumentId] = useState(activeInstrument || "600519.SH");
-  const [taBenchmarkId, setTaBenchmarkId] = useState("000300.SH");
+  const [taBenchmarkId, setTaBenchmarkId] = useState(indexId || "000300.SH");
   const [taLookback, setTaLookback] = useState("120");
   const [taSubchart, setTaSubchart] = useState<"MACD" | "KDJ">("MACD");
   const [taShowBoll, setTaShowBoll] = useState(false);
@@ -44,6 +50,11 @@ export function StockModule() {
   const [fundamentalBusy, setFundamentalBusy] = useState(false);
   const [fundamentalResult, setFundamentalResult] = useState<FundamentalSnapshotResult | null>(null);
   const [fundamentalError, setFundamentalError] = useState("");
+  const [wlTier, setWlTier] = useState<WatchlistTier>("leader");
+  const [wlMessage, setWlMessage] = useState("");
+
+  const taAbortRef = useRef<AbortController | null>(null);
+  const fundAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (summary?.financial_sources?.length === 1 && !fundamentalSource) {
@@ -60,7 +71,14 @@ export function StockModule() {
     }
     if (overrideInstrument) {
       setTaInstrumentId(targetInstrument);
+      setFundamentalInstrumentId(targetInstrument);
+      setFundamentalResult(null);
+      setFundamentalError("");
     }
+    taAbortRef.current?.abort();
+    const controller = new AbortController();
+    taAbortRef.current = controller;
+
     const lookbackNum = Math.min(250, Math.max(20, Number(taLookback) || 120));
     const effectiveAsof = resolveAsof();
     setTaBusy(true);
@@ -78,36 +96,49 @@ export function StockModule() {
     try {
       const result = await getJson<TechnicalAnalysisResult>(
         `/api/v1/market-data/technical/analysis?${query.toString()}`,
+        controller.signal,
       );
-      setTaResult(result);
+      if (!controller.signal.aborted) setTaResult(result);
     } catch (error) {
-      setTaResult(null);
-      setTaError(error instanceof Error ? error.message : "技术分析请求失败。");
+      if ((error as Error)?.name === "AbortError") return;
+      if (!controller.signal.aborted) {
+        setTaResult(null);
+        setTaError(error instanceof Error ? error.message : "技术分析请求失败。");
+      }
     } finally {
-      setTaBusy(false);
+      if (!controller.signal.aborted) setTaBusy(false);
     }
   }, [taInstrumentId, taBenchmarkId, taLookback, tradeDate, resolveAsof]);
 
+  // Sync activeInstrument & re-run on global date/asof/refresh changes.
   useEffect(() => {
-    if (activeInstrument) {
-      setTaInstrumentId(activeInstrument);
-      setFundamentalInstrumentId(activeInstrument);
-      void runTechnicalAnalysis(activeInstrument);
-    }
-    // Only auto-run when activeInstrument changes from navigation
+    if (!activeInstrument) return;
+    setTaInstrumentId(activeInstrument);
+    setFundamentalInstrumentId(activeInstrument);
+    setFundamentalResult(null);
+    setFundamentalError("");
+    void runTechnicalAnalysis(activeInstrument);
+    return () => {
+      taAbortRef.current?.abort();
+      fundAbortRef.current?.abort();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeInstrument]);
+  }, [activeInstrument, tradeDate, asofMode, asofDate, asofTime, refreshTick]);
 
   const runFundamentalAnalysis = async () => {
-    if (!fundamentalInstrumentId.trim()) {
+    const clean = fundamentalInstrumentId.trim().toUpperCase();
+    if (!clean) {
       setFundamentalError("请输入证券代码。");
       setFundamentalResult(null);
       return;
     }
+    fundAbortRef.current?.abort();
+    const controller = new AbortController();
+    fundAbortRef.current = controller;
     setFundamentalBusy(true);
     setFundamentalError("");
     const query = new URLSearchParams({
-      instrument_id: fundamentalInstrumentId.trim(),
+      instrument_id: clean,
       asof: resolveAsof(),
     });
     if (fundamentalSource.trim()) {
@@ -116,17 +147,38 @@ export function StockModule() {
     try {
       const result = await getJson<FundamentalSnapshotResult>(
         `/api/v1/market-data/fundamentals/analysis/asof?${query.toString()}`,
+        controller.signal,
       );
-      setFundamentalResult(result);
+      if (!controller.signal.aborted) setFundamentalResult(result);
     } catch (error) {
-      setFundamentalResult(null);
-      setFundamentalError(error instanceof Error ? error.message : "基本面分析失败。");
+      if ((error as Error)?.name === "AbortError") return;
+      if (!controller.signal.aborted) {
+        setFundamentalResult(null);
+        setFundamentalError(error instanceof Error ? error.message : "基本面分析失败。");
+      }
     } finally {
-      setFundamentalBusy(false);
+      if (!controller.signal.aborted) setFundamentalBusy(false);
     }
   };
 
-  const taMainOption = useMemo<EChartsOption>(() => {
+  const addToWatchlist = async () => {
+    const clean = (taResult?.instrument_id ?? taInstrumentId).trim().toUpperCase();
+    if (!clean) return;
+    setWlMessage("");
+    try {
+      await postJson<WatchlistItem>("/api/v1/workbench/watchlists", {
+        tier: wlTier,
+        instrument_id: clean,
+        notes: `${tradeDate} 个股工作台添加`,
+      });
+      setWlMessage(`已将 ${clean} 加入自选池`);
+    } catch (err) {
+      setWlMessage(err instanceof Error ? err.message : "加入自选池失败。");
+    }
+  };
+
+  // Single 3-grid ECharts option so K-line, volume, and MACD/KDJ share crosshair & dataZoom.
+  const combinedOption = useMemo<EChartsOption>(() => {
     const pts = taResult?.series ?? [];
     const dates = pts.map((p) => p.trade_date);
     const markLines = [
@@ -134,19 +186,21 @@ export function StockModule() {
         yAxis: lvl.price,
         name: `支撑 ${lvl.basis}`,
         lineStyle: { color: "#49b882", type: "dashed" as const, width: 1 },
-        label: { formatter: `支撑 ${lvl.price.toFixed(2)}`, color: "#72d5a2" },
+        label: { position: "insideEndTop" as const, formatter: `支撑 ${lvl.price.toFixed(2)}`, color: "#72d5a2" },
       })),
       ...(taResult?.resistance_levels ?? []).map((lvl) => ({
         yAxis: lvl.price,
         name: `压力 ${lvl.basis}`,
         lineStyle: { color: "#e25d5d", type: "dashed" as const, width: 1 },
-        label: { formatter: `压力 ${lvl.price.toFixed(2)}`, color: "#f08c8c" },
+        label: { position: "insideEndTop" as const, formatter: `压力 ${lvl.price.toFixed(2)}`, color: "#f08c8c" },
       })),
     ];
     const overlaySeries: EChartsOption["series"] = [
       {
         name: "K线",
         type: "candlestick",
+        xAxisIndex: 0,
+        yAxisIndex: 0,
         data: pts.map((p) => [p.open, p.close, p.low, p.high]),
         itemStyle: {
           color: "#e25d5d",
@@ -156,73 +210,68 @@ export function StockModule() {
         },
         markLine: { symbol: "none", silent: true, data: markLines },
       },
-      { name: "MA5", type: "line", showSymbol: false, smooth: true, lineStyle: { width: 1.2 }, data: pts.map((p) => p.ma5) },
-      { name: "MA10", type: "line", showSymbol: false, smooth: true, lineStyle: { width: 1.2 }, data: pts.map((p) => p.ma10) },
-      { name: "MA20", type: "line", showSymbol: false, smooth: true, lineStyle: { width: 1.4 }, data: pts.map((p) => p.ma20) },
-      { name: "MA60", type: "line", showSymbol: false, smooth: true, lineStyle: { width: 1.4 }, data: pts.map((p) => p.ma60) },
+      { name: "MA5", type: "line", xAxisIndex: 0, yAxisIndex: 0, showSymbol: false, smooth: true, lineStyle: { width: 1.2 }, data: pts.map((p) => p.ma5) },
+      { name: "MA10", type: "line", xAxisIndex: 0, yAxisIndex: 0, showSymbol: false, smooth: true, lineStyle: { width: 1.2 }, data: pts.map((p) => p.ma10) },
+      { name: "MA20", type: "line", xAxisIndex: 0, yAxisIndex: 0, showSymbol: false, smooth: true, lineStyle: { width: 1.4 }, data: pts.map((p) => p.ma20) },
+      { name: "MA60", type: "line", xAxisIndex: 0, yAxisIndex: 0, showSymbol: false, smooth: true, lineStyle: { width: 1.4 }, data: pts.map((p) => p.ma60) },
     ];
     if (taShowBoll) {
       overlaySeries.push(
-        { name: "BOLL上轨", type: "line", showSymbol: false, lineStyle: { width: 1, type: "dashed", color: "#9c88ff" }, data: pts.map((p) => p.boll_upper) },
-        { name: "BOLL下轨", type: "line", showSymbol: false, lineStyle: { width: 1, type: "dashed", color: "#9c88ff" }, data: pts.map((p) => p.boll_lower) },
+        { name: "BOLL上轨", type: "line", xAxisIndex: 0, yAxisIndex: 0, showSymbol: false, lineStyle: { width: 1, type: "dashed", color: "#9c88ff" }, data: pts.map((p) => p.boll_upper) },
+        { name: "BOLL下轨", type: "line", xAxisIndex: 0, yAxisIndex: 0, showSymbol: false, lineStyle: { width: 1, type: "dashed", color: "#9c88ff" }, data: pts.map((p) => p.boll_lower) },
       );
     }
-    return {
-      tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
-      legend: { top: 0, textStyle: { color: "#9aa8b8", fontSize: 11 } },
-      grid: { left: 60, right: 24, top: 34, bottom: 52 },
-      xAxis: { type: "category", data: dates, boundaryGap: true, axisLabel: { color: "#9aa8b8" }, axisLine: { lineStyle: { color: "#344354" } } },
-      yAxis: { scale: true, axisLabel: { color: "#9aa8b8" }, splitLine: { lineStyle: { color: "#263544" } } },
-      dataZoom: [
-        { type: "inside", start: 0, end: 100 },
-        { type: "slider", height: 18, bottom: 10, start: 0, end: 100 },
-      ],
-      series: overlaySeries,
-    };
-  }, [taResult, taShowBoll]);
-
-  const taSubOption = useMemo<EChartsOption>(() => {
-    const pts = taResult?.series ?? [];
-    const dates = pts.map((p) => p.trade_date);
     const oscSeries: EChartsOption["series"] = taSubchart === "MACD"
       ? [
           {
             name: "MACD柱",
             type: "bar",
-            xAxisIndex: 1,
-            yAxisIndex: 1,
+            xAxisIndex: 2,
+            yAxisIndex: 2,
             data: pts.map((p) => ({
               value: p.macd_hist,
               itemStyle: { color: (p.macd_hist ?? 0) >= 0 ? "#e25d5d" : "#49b882" },
             })),
           },
-          { name: "DIF", type: "line", xAxisIndex: 1, yAxisIndex: 1, showSymbol: false, lineStyle: { width: 1.3, color: "#f6c95e" }, data: pts.map((p) => p.macd_dif) },
-          { name: "DEA", type: "line", xAxisIndex: 1, yAxisIndex: 1, showSymbol: false, lineStyle: { width: 1.3, color: "#5ec2f6" }, data: pts.map((p) => p.macd_dea) },
+          { name: "DIF", type: "line", xAxisIndex: 2, yAxisIndex: 2, showSymbol: false, lineStyle: { width: 1.3, color: "#f6c95e" }, data: pts.map((p) => p.macd_dif) },
+          { name: "DEA", type: "line", xAxisIndex: 2, yAxisIndex: 2, showSymbol: false, lineStyle: { width: 1.3, color: "#5ec2f6" }, data: pts.map((p) => p.macd_dea) },
         ]
       : [
-          { name: "K", type: "line", xAxisIndex: 1, yAxisIndex: 1, showSymbol: false, lineStyle: { width: 1.3, color: "#f6c95e" }, data: pts.map((p) => p.kdj_k) },
-          { name: "D", type: "line", xAxisIndex: 1, yAxisIndex: 1, showSymbol: false, lineStyle: { width: 1.3, color: "#5ec2f6" }, data: pts.map((p) => p.kdj_d) },
-          { name: "J", type: "line", xAxisIndex: 1, yAxisIndex: 1, showSymbol: false, lineStyle: { width: 1.2, color: "#d48cf5" }, data: pts.map((p) => p.kdj_j) },
+          { name: "K", type: "line", xAxisIndex: 2, yAxisIndex: 2, showSymbol: false, lineStyle: { width: 1.3, color: "#f6c95e" }, data: pts.map((p) => p.kdj_k) },
+          { name: "D", type: "line", xAxisIndex: 2, yAxisIndex: 2, showSymbol: false, lineStyle: { width: 1.3, color: "#5ec2f6" }, data: pts.map((p) => p.kdj_d) },
+          { name: "J", type: "line", xAxisIndex: 2, yAxisIndex: 2, showSymbol: false, lineStyle: { width: 1.2, color: "#d48cf5" }, data: pts.map((p) => p.kdj_j) },
         ];
     return {
+      animation: false,
       tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
+      axisPointer: { link: [{ xAxisIndex: "all" }] },
+      legend: { top: 0, textStyle: { color: "#9aa8b8", fontSize: 11 } },
       grid: [
-        { left: 60, right: 24, top: 14, height: "34%" },
-        { left: 60, right: 24, top: "58%", height: "30%" },
+        { left: 60, right: 24, top: 34, height: "48%" },
+        { left: 60, right: 24, top: "57%", height: "14%" },
+        { left: 60, right: 24, top: "75%", height: "16%" },
       ],
       xAxis: [
-        { type: "category", data: dates, axisLabel: { show: false }, axisLine: { lineStyle: { color: "#344354" } } },
-        { type: "category", gridIndex: 1, data: dates, axisLabel: { color: "#9aa8b8" }, axisLine: { lineStyle: { color: "#344354" } } },
+        { type: "category", gridIndex: 0, data: dates, boundaryGap: true, axisLabel: { show: false }, axisLine: { lineStyle: { color: "#344354" } } },
+        { type: "category", gridIndex: 1, data: dates, boundaryGap: true, axisLabel: { show: false }, axisLine: { lineStyle: { color: "#344354" } } },
+        { type: "category", gridIndex: 2, data: dates, boundaryGap: true, axisLabel: { color: "#9aa8b8" }, axisLine: { lineStyle: { color: "#344354" } } },
       ],
       yAxis: [
-        { scale: true, splitNumber: 2, axisLabel: { color: "#9aa8b8", fontSize: 10 }, splitLine: { lineStyle: { color: "#263544" } } },
+        { gridIndex: 0, scale: true, axisLabel: { color: "#9aa8b8" }, splitLine: { lineStyle: { color: "#263544" } } },
         { gridIndex: 1, scale: true, splitNumber: 2, axisLabel: { color: "#9aa8b8", fontSize: 10 }, splitLine: { lineStyle: { color: "#263544" } } },
+        { gridIndex: 2, scale: true, splitNumber: 2, axisLabel: { color: "#9aa8b8", fontSize: 10 }, splitLine: { lineStyle: { color: "#263544" } } },
       ],
-      dataZoom: [{ type: "inside", xAxisIndex: [0, 1], start: 0, end: 100 }],
+      dataZoom: [
+        { type: "inside", xAxisIndex: [0, 1, 2], start: 0, end: 100 },
+        { type: "slider", xAxisIndex: [0, 1, 2], height: 18, bottom: 6, start: 0, end: 100 },
+      ],
       series: [
+        ...overlaySeries,
         {
           name: "成交量",
           type: "bar",
+          xAxisIndex: 1,
+          yAxisIndex: 1,
           data: pts.map((p) => ({
             value: p.volume,
             itemStyle: { color: p.close >= p.open ? "#b84a4a" : "#3a8f67" },
@@ -231,12 +280,12 @@ export function StockModule() {
         ...oscSeries,
       ],
     };
-  }, [taResult, taSubchart]);
+  }, [taResult, taShowBoll, taSubchart]);
 
   return (
     <>
       <div id="ta-workbench-anchor" />
-      <Panel title="个股技术分析与形态诊断" hint="严格时点 OHLCV · 确定性指标与形态 · 非交易建议">
+      <Panel title="个股技术分析与形态诊断" hint="严格时点 OHLCV · 三图联动缩放 · 确定性指标与形态">
         <div className="sample-upload">
           <label>证券代码
             <input value={taInstrumentId} onChange={(e) => setTaInstrumentId(e.target.value.toUpperCase())} placeholder="例如 600519.SH" />
@@ -256,7 +305,7 @@ export function StockModule() {
         <div className="quick-chips">
           <span>快捷标的：</span>
           {["600519.SH", "000001.SZ", "300750.SZ", "002594.SZ", "920566.BJ"].map((code) => (
-            <button key={code} type="button" onClick={() => void runTechnicalAnalysis(code)}>
+            <button key={code} type="button" onClick={() => selectInstrument(code)}>
               {code}
             </button>
           ))}
@@ -269,6 +318,14 @@ export function StockModule() {
           <button type="button" className={taShowBoll ? "active-chip" : ""} onClick={() => setTaShowBoll((prev) => !prev)}>
             {taShowBoll ? "隐藏布林带" : "显示布林带"}
           </button>
+          <select value={wlTier} onChange={(e) => setWlTier(e.target.value as WatchlistTier)} style={{ height: 28, borderRadius: 6, background: "#15212c", color: "#e8eef5", border: "1px solid #344657", padding: "0 6px" }}>
+            <option value="leader">龙头核心</option>
+            <option value="pullback">回踩观察</option>
+            <option value="holding">当前持仓</option>
+            <option value="blacklist">排雷黑名单</option>
+          </select>
+          <button type="button" onClick={() => void addToWatchlist()}>+加入自选</button>
+          {wlMessage && <span className="snapshot-status">{wlMessage}</span>}
         </div>
         {taError && <div className="error-strip">{taError}</div>}
         {taResult && (
@@ -308,8 +365,7 @@ export function StockModule() {
                     tone={taResult.relative_strength.rs_20d_pct == null ? "normal" : taResult.relative_strength.rs_20d_pct >= 0 ? "positive" : "negative"}
                   />
                 </div>
-                <ReactECharts option={taMainOption} style={{ height: 340, marginTop: 14 }} notMerge />
-                <ReactECharts option={taSubOption} style={{ height: 220 }} notMerge />
+                <EChart option={combinedOption} style={{ height: 520, marginTop: 14 }} notMerge />
                 <h3 className="subsection-title">确定性形态与技术信号（{taResult.signals.length}）</h3>
                 {taResult.signals.length > 0 ? (
                   <div className="signal-list">
@@ -362,7 +418,7 @@ export function StockModule() {
       <Panel title="基本面质量诊断" hint="财报公告/入库时点约束 · 风险提示，不是估值或买卖评级">
         <div className="sample-upload">
           <label>证券代码
-            <input value={fundamentalInstrumentId} onChange={(e) => setFundamentalInstrumentId(e.target.value)} placeholder="例如 600000.SH" />
+            <input value={fundamentalInstrumentId} onChange={(e) => setFundamentalInstrumentId(e.target.value.toUpperCase())} placeholder="例如 600000.SH" />
           </label>
           <label>数据源标识
             <select value={fundamentalSource} onChange={(e) => setFundamentalSource(e.target.value)}>

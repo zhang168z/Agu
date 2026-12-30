@@ -5,14 +5,14 @@ import { WorkbenchNav, type WorkbenchModule } from "./components/WorkbenchNav";
 import { WorkbenchContext } from "./context";
 import { formatNumber, shanghaiToday } from "./format";
 import { AiOpsModule } from "./modules/AiOpsModule";
-import { BacktestPatternsModule } from "./modules/BacktestPatternsModule";
+import { MonitorModule } from "./modules/MonitorModule";
 import { OverviewModule } from "./modules/OverviewModule";
-import { PlaybookPaperModule } from "./modules/PlaybookPaperModule";
+import { ReviewModule } from "./modules/ReviewModule";
 import { ScreeningModule } from "./modules/ScreeningModule";
 import { StockModule } from "./modules/StockModule";
 
 export default function App() {
-  const [activeModule, setActiveModule] = useState<WorkbenchModule>("overview");
+  const [activeModule, setActiveModule] = useState<WorkbenchModule>("review");
   const [tradeDate, setTradeDate] = useState(shanghaiToday);
   const [asofMode, setAsofMode] = useState<AsofMode>("latest");
   const [asofDate, setAsofDate] = useState(shanghaiToday);
@@ -20,10 +20,10 @@ export default function App() {
   const [indexId, setIndexId] = useState("000001.SH");
   const [activeInstrument, setActiveInstrument] = useState("600519.SH");
   const [summary, setSummary] = useState<MarketDataSummary | null>(null);
+  const [summaryReady, setSummaryReady] = useState(false);
   const [autoLandedNotice, setAutoLandedNotice] = useState("");
   const [error, setError] = useState("");
-  const [snapshotBusy, setSnapshotBusy] = useState(false);
-  const [snapshotMessage, setSnapshotMessage] = useState("");
+  const [initBusy, setInitBusy] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
   const summaryAbortRef = useRef<AbortController | null>(null);
 
@@ -47,6 +47,20 @@ export default function App() {
     }
   }, []);
 
+  const initializeStorage = useCallback(async () => {
+    setInitBusy(true);
+    setError("");
+    try {
+      await postJson<{ status: string }>("/api/v1/system/storage/initialize", {});
+      await refreshSummary();
+      setRefreshTick((t) => t + 1);
+    } catch (err) {
+      setError(`初始化失败：${err instanceof Error ? err.message : "请求异常"}`);
+    } finally {
+      setInitBusy(false);
+    }
+  }, [refreshSummary]);
+
   // One-shot mount auto-landing to latest available trade date.
   useEffect(() => {
     const controller = new AbortController();
@@ -65,6 +79,8 @@ export default function App() {
       } catch (err) {
         if ((err as Error)?.name === "AbortError") return;
         setError(`存储概览：${err instanceof Error ? err.message : "请求失败"}`);
+      } finally {
+        if (!controller.signal.aborted) setSummaryReady(true);
       }
     })();
     return () => {
@@ -81,31 +97,18 @@ export default function App() {
     setActiveModule("stock");
   }, []);
 
-  const saveDailyReview = useCallback(async () => {
-    setSnapshotBusy(true);
-    setSnapshotMessage("");
-    const query = `index_id=${encodeURIComponent(indexId)}&trade_date=${tradeDate}&asof=${encodeURIComponent(resolveAsof())}`;
-    try {
-      const report = await getJson<Record<string, unknown>>(`/api/v1/market-data/daily-review?${query}`);
-      const result = await postJson<{ created: boolean; snapshot: { snapshot_id: string } }>(
-        "/api/v1/market-data/daily-review/snapshots",
-        report,
-      );
-      setSnapshotMessage(
-        result.created ? `复盘已保存 · ${result.snapshot.snapshot_id.slice(0, 12)}` : "相同复盘已存在，无需重复保存。",
-      );
-    } catch (err) {
-      setSnapshotMessage(err instanceof Error ? err.message : "保存复盘失败。");
-    } finally {
-      setSnapshotBusy(false);
-    }
-  }, [tradeDate, indexId, resolveAsof]);
+  const handleTradeDateChange = useCallback((nextDate: string) => {
+    setTradeDate(nextDate);
+    setAutoLandedNotice("");
+    setAsofDate((prev) => (nextDate && prev > nextDate ? nextDate : prev));
+  }, []);
 
   const ctxValue = useMemo(
     () => ({
       activeModule,
       setActiveModule,
       tradeDate,
+      setTradeDate: handleTradeDateChange,
       asofMode,
       asofDate,
       asofTime,
@@ -117,8 +120,26 @@ export default function App() {
       selectInstrument,
       refreshTick,
     }),
-    [activeModule, tradeDate, asofMode, asofDate, asofTime, indexId, resolveAsof, summary, refreshSummary, activeInstrument, selectInstrument, refreshTick],
+    [
+      activeModule,
+      tradeDate,
+      handleTradeDateChange,
+      asofMode,
+      asofDate,
+      asofTime,
+      indexId,
+      resolveAsof,
+      summary,
+      refreshSummary,
+      activeInstrument,
+      selectInstrument,
+      refreshTick,
+    ],
   );
+
+  const showQueryBar = activeModule !== "monitor";
+  const showPitControls = activeModule === "overview" || activeModule === "screening" || activeModule === "stock" || activeModule === "ai_ops";
+  const isUninitialized = error.includes("尚未初始化");
 
   return (
     <WorkbenchContext.Provider value={ctxValue}>
@@ -140,35 +161,37 @@ export default function App() {
                 <h1>市场全景</h1>
                 <p>所有指标按指定交易日与信息截止时间计算；缺失数据不自动填零。</p>
               </div>
-              <form
-                className="query-bar"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void refreshSummary();
-                  setRefreshTick((t) => t + 1);
-                }}
-              >
-                <label>
-                  查询模式
-                  <div className="asof-mode-toggle" role="group" aria-label="查询模式">
-                    <button type="button" className={asofMode === "latest" ? "active" : ""} onClick={() => setAsofMode("latest")}>日常复盘</button>
-                    <button type="button" className={asofMode === "pit" ? "active" : ""} onClick={() => setAsofMode("pit")}>严格 PIT</button>
-                  </div>
-                </label>
-                <label>交易日<input type="date" value={tradeDate} onChange={(e) => { setTradeDate(e.target.value); setAutoLandedNotice(""); }} /></label>
-                {asofMode === "pit" && (
-                  <>
-                    <label>截止日期<input type="date" value={asofDate} onChange={(e) => setAsofDate(e.target.value)} /></label>
-                    <label>截止时间<input type="time" value={asofTime} onChange={(e) => setAsofTime(e.target.value)} /></label>
-                  </>
-                )}
-                <label>基准指数<input value={indexId} onChange={(e) => setIndexId(e.target.value.toUpperCase())} /></label>
-                <button type="submit">刷新数据</button>
-                <button type="button" className="secondary-button" disabled={snapshotBusy} onClick={() => void saveDailyReview()}>
-                  {snapshotBusy ? "保存中…" : "保存复盘"}
-                </button>
-                {snapshotMessage && <p className="snapshot-status">{snapshotMessage}</p>}
-              </form>
+              {showQueryBar && (
+                <form
+                  className="query-bar"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void refreshSummary();
+                    setRefreshTick((t) => t + 1);
+                  }}
+                >
+                  {showPitControls && (
+                    <label>
+                      查询模式
+                      <div className="asof-mode-toggle" role="group" aria-label="查询模式">
+                        <button type="button" className={asofMode === "latest" ? "active" : ""} onClick={() => setAsofMode("latest")}>日常复盘</button>
+                        <button type="button" className={asofMode === "pit" ? "active" : ""} onClick={() => setAsofMode("pit")}>严格 PIT</button>
+                      </div>
+                    </label>
+                  )}
+                  <label>交易日<input type="date" value={tradeDate} onChange={(e) => handleTradeDateChange(e.target.value)} /></label>
+                  {showPitControls && asofMode === "pit" && (
+                    <>
+                      <label>截止日期<input type="date" value={asofDate} onChange={(e) => setAsofDate(e.target.value)} /></label>
+                      <label>截止时间<input type="time" value={asofTime} onChange={(e) => setAsofTime(e.target.value)} /></label>
+                    </>
+                  )}
+                  {showPitControls && (
+                    <label>基准指数<input value={indexId} onChange={(e) => setIndexId(e.target.value.toUpperCase())} /></label>
+                  )}
+                  <button type="submit">刷新数据</button>
+                </form>
+              )}
             </section>
 
             {autoLandedNotice && <div className="info-strip"><strong>自动定位</strong><span>{autoLandedNotice}</span></div>}
@@ -187,13 +210,27 @@ export default function App() {
                 <span>{summary?.unknown_listing_date_count} 只股票缺上市日期，已从证券池排除，请运行 Sync-FreeData.ps1 -SyncLifespans -SeedRules。</span>
               </div>
             )}
-            {error && <div className="error-strip">{error}</div>}
+            {error && (
+              <div className="error-strip" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                <span>{error}</span>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {isUninitialized && (
+                    <button type="button" onClick={() => void initializeStorage()} disabled={initBusy}>
+                      {initBusy ? "初始化中…" : "初始化存储"}
+                    </button>
+                  )}
+                  <button type="button" className="secondary-button" onClick={() => void refreshSummary()}>
+                    重试
+                  </button>
+                </div>
+              </div>
+            )}
 
+            {activeModule === "review" && (summaryReady ? <ReviewModule /> : <div className="info-strip">正在连接本地存储…</div>)}
+            {activeModule === "monitor" && <MonitorModule />}
             {activeModule === "overview" && <OverviewModule />}
             {activeModule === "screening" && <ScreeningModule />}
             {activeModule === "stock" && <StockModule />}
-            {activeModule === "playbook_paper" && <PlaybookPaperModule />}
-            {activeModule === "backtest_patterns" && <BacktestPatternsModule />}
             {activeModule === "ai_ops" && <AiOpsModule />}
 
             <footer>Agu 是研究与分析工具，不执行自动交易。数据源许可、历史规则完整性和市场覆盖率须在生产使用前单独验收。</footer>

@@ -180,18 +180,6 @@ export interface SentimentTrend {
   items: SentimentTrendPoint[];
 }
 
-export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(path, {
-    headers: { Accept: "application/json" },
-    signal,
-  });
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(`HTTP ${response.status}: ${detail.slice(0, 240)}`);
-  }
-  return (await response.json()) as T;
-}
-
 export interface TechnicalCandidate {
   instrument_id: string;
   name: string;
@@ -327,65 +315,6 @@ export interface DailyReportFile {
 export interface DailyReportContent {
   filename: string;
   markdown_content: string;
-}
-
-export interface PaperAccount {
-  account_id: string;
-  name: string;
-  initial_cash: string;
-  cash: string;
-  realized_pnl_total: string;
-  total_fees_paid: string;
-  max_single_position_pct: string;
-  max_total_exposure_pct: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface PaperPosition {
-  instrument_id: string;
-  quantity: number;
-  avg_cost: string;
-  market_price: string;
-  price_source: string;
-  market_value: string;
-  unrealized_pnl: string;
-  unrealized_pnl_pct: string | null;
-  weight_pct: string | null;
-  last_buy_date: string | null;
-}
-
-export interface PaperOrder {
-  order_id: string;
-  account_id: string;
-  trade_date: string;
-  instrument_id: string;
-  side: string;
-  quantity: number;
-  price: string;
-  status: string;
-  reason: string | null;
-  gross_notional: string;
-  commission: string;
-  stamp_tax: string;
-  transfer_fee: string;
-  total_fees: string;
-  realized_pnl: string | null;
-  strategy_ref: string | null;
-  notes: string | null;
-  created_at: string;
-}
-
-export interface PaperAccountSummary {
-  account: PaperAccount;
-  market_value: string;
-  total_equity: string;
-  total_return_pct: string | null;
-  exposure_pct: string | null;
-  filled_orders: number;
-  rejected_orders: number;
-  positions: PaperPosition[];
-  warnings: string[];
 }
 
 export interface ResearchEvidenceItem {
@@ -526,386 +455,13 @@ export interface DailyReview {
   };
 }
 
-export interface ChartSample {
-  sample_id: string;
-  instrument_id: string | null;
-  trade_date: string | null;
-  timeframe: string;
-  label: "preferred" | "rejected" | "neutral";
-  original_filename: string;
-  content_type: string;
-  image_sha256: string;
-  file_size_bytes: number;
-  notes: string | null;
-  tags: string[];
-  created_at: string;
-  updated_at: string;
-  image_url: string;
-}
-
-export interface ChartSampleList {
-  items: ChartSample[];
-  count: number;
-}
-
-export interface SimilarPatternMatch {
-  instrument_id: string;
-  name: string;
-  exchange: string;
-  start_date: string;
-  end_date: string;
-  similarity_pct: number;
-}
-
-export interface PatternPreferenceScanResult {
+export interface DailyReviewSnapshotItem {
+  snapshot_id: string;
   trade_date: string;
   asof: string;
-  window_sessions: number;
-  profile: {
-    total_samples: number;
-    preferred_samples: number;
-    rejected_samples: number;
-    neutral_samples: number;
-    usable_preferred_signatures: number;
-    usable_rejected_signatures: number;
-    unusable_sample_ids: string[];
-  };
-  candidates_scanned: number;
-  matches: Array<{
-    instrument_id: string;
-    name: string;
-    exchange: string;
-    start_date: string;
-    end_date: string;
-    best_preferred_similarity_pct: number | null;
-    best_preferred_sample_id: string | null;
-    best_rejected_similarity_pct: number | null;
-    best_rejected_sample_id: string | null;
-    preference_score: number;
-  }>;
-  warnings: string[];
-  limitations: string[];
-}
-
-export interface SimilarPatternResult {
-  sample_id: string;
-  sample_label: "preferred" | "rejected" | "neutral";
-  sample_instrument_id: string;
-  sample_trade_date: string;
-  asof: string;
-  window_sessions: number;
-  candidates_scanned: number;
-  method: string;
-  limitations: string[];
-  matches: SimilarPatternMatch[];
-}
-
-
-export async function postJson<T>(
-  path: string,
-  body: unknown,
-  signal?: AbortSignal,
-): Promise<T> {
-  const response = await fetch(path, {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-    signal,
-  });
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(`HTTP ${response.status}: ${detail.slice(0, 240)}`);
-  }
-  return (await response.json()) as T;
-}
-
-export async function patchJson<T>(
-  path: string,
-  body: unknown,
-  signal?: AbortSignal,
-): Promise<T> {
-  const response = await fetch(path, {
-    method: "PATCH",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-    signal,
-  });
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(`HTTP ${response.status}: ${detail.slice(0, 240)}`);
-  }
-  return (await response.json()) as T;
-}
-
-export async function putJson<T>(
-  path: string,
-  body: unknown,
-  signal?: AbortSignal,
-): Promise<T> {
-  const response = await fetch(path, {
-    method: "PUT",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-    signal,
-  });
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(`HTTP ${response.status}: ${detail.slice(0, 240)}`);
-  }
-  return (await response.json()) as T;
-}
-
-export async function deleteJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(path, {
-    method: "DELETE",
-    headers: { Accept: "application/json" },
-    signal,
-  });
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(`HTTP ${response.status}: ${detail.slice(0, 240)}`);
-  }
-  return (await response.json()) as T;
-}
-
-export type WatchlistTier = "leader" | "pullback" | "holding" | "blacklist";
-
-export interface WatchlistItem {
-  item_id: string;
-  tier: WatchlistTier;
-  instrument_id: string;
-  notes: string | null;
-  added_at: string;
-  updated_at: string;
-}
-
-export interface TradePlaybookItem {
-  playbook_id: string;
-  trade_date: string;
-  instrument_id: string;
-  thesis: string;
-  entry_trigger: string | null;
-  stop_loss: string | null;
-  target_price: string | null;
-  invalidation_rule: string | null;
-  status: "planned" | "triggered" | "executed" | "cancelled";
-  created_at: string;
-  updated_at: string;
-}
-
-export interface SyncJobLogItem {
-  job_id: string;
-  job_type: string;
-  status: string;
-  started_at: string;
-  finished_at: string | null;
-  summary: Record<string, unknown> | null;
-  error_message: string | null;
-}
-
-export interface WorkbenchHealth {
-  meta_sqlite: {
-    path: string;
-    journal_mode: string;
-    row_counts: Record<string, number>;
-  };
-  duckdb_exists: boolean;
-  duckdb_path: string;
-}
-
-export interface PositionSizeResult {
-  instrument_id: string;
-  is_star_market: boolean;
-  total_equity: string;
-  risk_pct: string;
-  risk_budget: string;
-  entry_price: string;
-  stop_loss_price: string;
-  stop_distance: string;
-  target_price: string | null;
-  reward_risk_ratio: string | null;
-  recommended_shares: number;
-  position_notional: string;
-  position_weight_pct: string;
-  estimated_max_loss: string;
-  capped_by_position_limit: boolean;
-  warnings: string[];
-}
-
-export interface JournalOrderTag {
-  strategy_tag: string | null;
-  discipline_tag: string | null;
-  emotion_tag: string | null;
-  notes: string | null;
-  updated_at: string;
-}
-
-export interface JournalAttributionBucket {
-  label: string;
-  trades: number;
-  wins: number;
-  losses: number;
-  win_rate_pct: number;
-  total_pnl: number;
-  profit_factor: number | null;
-}
-
-export interface JournalAttributionResult {
-  closed_trades: number;
-  by_strategy: JournalAttributionBucket[];
-  by_discipline: JournalAttributionBucket[];
-}
-
-
-export interface BacktestMetrics {
-  order_count: number;
-  filled_order_count: number;
-  unfilled_order_count: number;
-  rejected_order_count: number;
-  fill_rate_pct: string | null;
-  total_fees: string;
-  final_equity: string | null;
-  total_return_pct: string | null;
-  max_drawdown_pct: string | null;
-  annualized_return_pct: string | null;
-  annualized_volatility_pct: string | null;
-  sharpe_ratio: string | null;
-  calmar_ratio: string | null;
-  stale_position_days: number;
-  unpriced_position_days: number;
-}
-
-export interface BacktestBenchmarkComparison {
   index_id: string;
-  observation_count: number;
-  benchmark_total_return_pct: string | null;
-  benchmark_annualized_return_pct: string | null;
-  excess_return_pct: string | null;
-  beta: string | null;
-  tracking_error_pct: string | null;
-  information_ratio: string | null;
-  available: boolean;
-  unavailable_reason: string | null;
+  created_at: string;
 }
-
-export interface BacktestExitAttribution {
-  signal_reason: string | null;
-  sell_order_count: number;
-  filled_exit_count: number;
-  unfilled_exit_count: number;
-  rejected_exit_count: number;
-  profitable_exit_count: number;
-  losing_exit_count: number;
-  total_realized_pnl: string;
-  total_exit_fees: string;
-  win_rate_pct: string | null;
-  average_realized_pnl: string | null;
-}
-
-export interface BacktestTrade {
-  signal_date: string;
-  execution_date: string;
-  instrument_id: string;
-  side: string;
-  status: string;
-  reason: string;
-  signal_reason: string | null;
-  filled_quantity: number;
-  fill_price: string | null;
-  gross_notional: string;
-  commission: string;
-  stamp_tax: string;
-  transfer_fee: string;
-  total_fees: string;
-  cash_delta: string;
-  realized_pnl: string | null;
-}
-
-export interface TechnicalMomentumBacktestResult {
-  strategy_name: string;
-  data_asof: string;
-  start_date: string;
-  end_date: string;
-  session_count: number;
-  screen_count: number;
-  selected_signal_count: number;
-  candidate_signal_count: number;
-  coverage: Record<string, number>;
-  metrics: BacktestMetrics;
-  benchmark_comparison: BacktestBenchmarkComparison;
-  exit_attribution: BacktestExitAttribution[];
-  trades: BacktestTrade[];
-  equity_curve: Array<{
-    trade_date: string;
-    cash: string;
-    market_value: string | null;
-    equity: string | null;
-    stale_position_count: number;
-    unpriced_position_count: number;
-  }>;
-  warnings: string[];
-  assumptions: string[];
-}
-
-export interface CostSensitivityScenario {
-  name: string;
-  commission_rate: string;
-  minimum_commission: string;
-  stamp_tax_rate: string;
-  transfer_fee_rate: string;
-  slippage_bps: string;
-  metrics: BacktestMetrics;
-  delta_total_return_pct: string | null;
-  delta_total_fees: string;
-}
-
-export interface CostSensitivityResult {
-  data_asof: string;
-  start_date: string;
-  end_date: string;
-  baseline: CostSensitivityScenario;
-  scenarios: CostSensitivityScenario[];
-  assumptions: string[];
-}
-
-
-export interface WalkForwardFold {
-  fold_number: number;
-  train_start: string;
-  train_end: string;
-  test_start: string;
-  test_end: string;
-  session_count: number;
-  screen_count: number;
-  candidate_signal_count: number;
-  metrics: BacktestMetrics;
-  benchmark_comparison: BacktestBenchmarkComparison;
-  exit_attribution: BacktestExitAttribution[];
-}
-
-export interface WalkForwardBacktestResult {
-  data_asof: string;
-  fold_count: number;
-  folds: WalkForwardFold[];
-  stitched_equity_curve: Array<{
-    trade_date: string;
-    fold_number: number;
-    equity_index: string | null;
-  }>;
-  stitched_total_return_pct: string | null;
-  stitched_max_drawdown_pct: string | null;
-  assumptions: string[];
-}
-
 
 export interface FundamentalSnapshotResult {
   instrument_id: string;
@@ -932,4 +488,132 @@ export interface FundamentalSnapshotResult {
   gross_margin_pct: string | null;
   net_margin_pct: string | null;
   warnings: string[];
+}
+
+export type WatchlistTier = "leader" | "pullback" | "holding" | "blacklist";
+
+export interface WatchlistItem {
+  item_id: string;
+  tier: WatchlistTier;
+  instrument_id: string;
+  notes: string | null;
+  added_at: string;
+  updated_at: string;
+}
+
+export interface LiveQuoteItem {
+  instrument_id: string;
+  name: string;
+  price: number;
+  prev_close: number;
+  pct_change: number;
+  turnover_yi: number | null;
+  quote_time: string;
+}
+
+export interface SyncJobLogItem {
+  job_id: string;
+  job_type: string;
+  status: string;
+  started_at: string;
+  finished_at: string | null;
+  summary: Record<string, unknown> | null;
+  error_message: string | null;
+}
+
+export interface WorkbenchHealth {
+  meta_sqlite: {
+    path: string;
+    exists?: boolean;
+    journal_mode: string | null;
+    row_counts: Record<string, number>;
+  };
+  duckdb_exists: boolean;
+  duckdb_path: string;
+}
+
+async function parseErrorMessage(response: Response): Promise<string> {
+  const raw = await response.text();
+  let detail = raw;
+  try {
+    const parsed = JSON.parse(raw) as { detail?: unknown };
+    if (typeof parsed.detail === "string" && parsed.detail.trim()) {
+      detail = parsed.detail.trim();
+    }
+  } catch {
+    // keep raw text fallback
+  }
+  if (detail === "Storage is not initialized.") {
+    return "本地数据库尚未初始化，请先点击「初始化存储」。";
+  }
+  return `HTTP ${response.status}: ${detail.slice(0, 240)}`;
+}
+
+async function requestJson<T>(
+  method: "GET" | "POST" | "DELETE",
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+  timeoutMs = 20_000,
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(new DOMException("请求超时", "TimeoutError")), timeoutMs);
+  const onExternalAbort = () => controller.abort(signal?.reason);
+  if (signal) {
+    if (signal.aborted) {
+      window.clearTimeout(timer);
+      controller.abort(signal.reason);
+    } else {
+      signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  try {
+    const response = await fetch(path, {
+      method,
+      headers:
+        body !== undefined
+          ? { Accept: "application/json", "Content-Type": "application/json" }
+          : { Accept: "application/json" },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(await parseErrorMessage(response));
+    }
+    return (await response.json()) as T;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "TimeoutError") {
+      throw new Error(`请求超时（>${Math.round(timeoutMs / 1000)}s），请检查服务或网络后重试。`);
+    }
+    if (signal?.aborted) {
+      const abortErr = new Error("请求已取消");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
+    if (controller.signal.aborted && controller.signal.reason instanceof DOMException && controller.signal.reason.name === "TimeoutError") {
+      throw new Error(`请求超时（>${Math.round(timeoutMs / 1000)}s），请检查服务或网络后重试。`);
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+    if (signal) signal.removeEventListener("abort", onExternalAbort);
+  }
+}
+
+export function getJson<T>(path: string, signal?: AbortSignal, timeoutMs = 20_000): Promise<T> {
+  return requestJson<T>("GET", path, undefined, signal, timeoutMs);
+}
+
+export function postJson<T>(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+  timeoutMs = 120_000,
+): Promise<T> {
+  return requestJson<T>("POST", path, body, signal, timeoutMs);
+}
+
+export function deleteJson<T>(path: string, signal?: AbortSignal, timeoutMs = 20_000): Promise<T> {
+  return requestJson<T>("DELETE", path, undefined, signal, timeoutMs);
 }

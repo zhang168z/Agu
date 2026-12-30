@@ -3,6 +3,7 @@
 Entry screens use information available before the next open. Risk exits are
 confirmed after each close; later screens refill vacant slots on the next open.
 """
+
 from __future__ import annotations  # noqa: I001
 
 from collections.abc import Sequence
@@ -82,12 +83,8 @@ class TechnicalMomentumConfig:
             raise ValueError("trend_exit_sessions must be between 5 and 60")
         if not 1 <= self.rebalance_every_screens <= 20:
             raise ValueError("rebalance_every_screens must be between 1 and 20")
-        normalized_exchanges = tuple(
-            exchange.strip().upper() for exchange in self.exchanges
-        )
-        if not normalized_exchanges or len(set(normalized_exchanges)) != len(
-            normalized_exchanges
-        ):
+        normalized_exchanges = tuple(exchange.strip().upper() for exchange in self.exchanges)
+        if not normalized_exchanges or len(set(normalized_exchanges)) != len(normalized_exchanges):
             raise ValueError("exchanges must be non-empty and unique")
         if any(not exchange for exchange in normalized_exchanges):
             raise ValueError("exchange identifiers cannot be empty")
@@ -153,9 +150,7 @@ def load_a_share_sessions(
         raise ValueError("asof must be timezone-aware")
     if start_date > end_date:
         raise ValueError("start_date must not be after end_date")
-    normalized_exchanges = tuple(
-        dict.fromkeys(exchange.strip().upper() for exchange in exchanges)
-    )
+    normalized_exchanges = tuple(dict.fromkeys(exchange.strip().upper() for exchange in exchanges))
     if not normalized_exchanges or any(not item.strip() for item in normalized_exchanges):
         raise ValueError("exchanges must contain non-empty identifiers")
     cutoff = asof.astimezone(UTC).replace(tzinfo=None)
@@ -213,24 +208,18 @@ def load_a_share_sessions(
         ],
     ).fetchall()
 
-    by_exchange: dict[str, list[tuple]] = {
-        exchange: [] for exchange in normalized_exchanges
-    }
+    by_exchange: dict[str, list[tuple]] = {exchange: [] for exchange in normalized_exchanges}
     for row in rows:
         if row[2] is None:
             raise LookupError(
                 f"calendar for {row[0]} on {row[1]} was not known by session pre-open"
             )
         if row[4] is None or int(row[4]) != 1:
-            raise LookupError(
-                f"ambiguous point-in-time calendar for {row[0]} on {row[1]}"
-            )
+            raise LookupError(f"ambiguous point-in-time calendar for {row[0]} on {row[1]}")
         by_exchange[row[0]].append(row)
 
     session_sets = {
-        exchange: tuple(
-            row[1] for row in values if row[2] and row[1] >= start_date
-        )
+        exchange: tuple(row[1] for row in values if row[2] and row[1] >= start_date)
         for exchange, values in by_exchange.items()
     }
     if any(not sessions for sessions in session_sets.values()):
@@ -244,9 +233,7 @@ def load_a_share_sessions(
         open_rows = [row for row in values if row[2]]
         for previous, current in zip(open_rows, open_rows[1:], strict=False):
             if current[3] != previous[1]:
-                raise LookupError(
-                    f"calendar continuity gap for {exchange} before {current[1]}"
-                )
+                raise LookupError(f"calendar continuity gap for {exchange} before {current[1]}")
     return sessions
 
 
@@ -285,12 +272,7 @@ def _next_session_is_known(
         """,
         [exchange, next_session, cutoff, cutoff],
     ).fetchone()
-    return bool(
-        row is not None
-        and bool(row[0])
-        and row[1] == signal_date
-        and int(row[2]) == 1
-    )
+    return bool(row is not None and bool(row[0]) and row[1] == signal_date and int(row[2]) == 1)
 
 
 def generate_technical_order_schedule(
@@ -316,13 +298,9 @@ def generate_technical_order_schedule(
         raise ValueError("initial_cash must be positive")
 
     per_position_budget = (
-        initial_cash
-        * config.allocation_fraction
-        * (Decimal("1") - config.cash_buffer_fraction)
+        initial_cash * config.allocation_fraction * (Decimal("1") - config.cash_buffer_fraction)
     )
-    remaining_allocation_budget = (
-        initial_cash * (Decimal("1") - config.cash_buffer_fraction)
-    )
+    remaining_allocation_budget = initial_cash * (Decimal("1") - config.cash_buffer_fraction)
     orders: list[BacktestOrder] = []
     decisions: list[TechnicalSignalDecision] = []
     entry_candidates: list[TechnicalSignalDecision] = []
@@ -367,35 +345,23 @@ def generate_technical_order_schedule(
 
         for candidate in screen.items:
             if candidate.trade_date != signal_date:
-                excluded["event_date_mismatch"] = (
-                    excluded.get("event_date_mismatch", 0) + 1
-                )
+                excluded["event_date_mismatch"] = excluded.get("event_date_mismatch", 0) + 1
                 continue
             if candidate.quality_status != "ready" or candidate.score is None:
                 excluded["quality_gate"] = excluded.get("quality_gate", 0) + 1
                 continue
             if candidate.score < config.minimum_score:
-                excluded["score_below_minimum"] = (
-                    excluded.get("score_below_minimum", 0) + 1
-                )
+                excluded["score_below_minimum"] = excluded.get("score_below_minimum", 0) + 1
                 continue
-            blocked_flags = set(candidate.risk_flags).intersection(
-                config.excluded_risk_flags
-            )
+            blocked_flags = set(candidate.risk_flags).intersection(config.excluded_risk_flags)
             if blocked_flags:
-                excluded["excluded_risk_flags"] = (
-                    excluded.get("excluded_risk_flags", 0) + 1
-                )
+                excluded["excluded_risk_flags"] = excluded.get("excluded_risk_flags", 0) + 1
                 continue
             if candidate.instrument_id in selected_this_screen:
-                excluded["duplicate_candidate"] = (
-                    excluded.get("duplicate_candidate", 0) + 1
-                )
+                excluded["duplicate_candidate"] = excluded.get("duplicate_candidate", 0) + 1
                 continue
             if candidate.exchange not in config.exchanges:
-                excluded["exchange_not_configured"] = (
-                    excluded.get("exchange_not_configured", 0) + 1
-                )
+                excluded["exchange_not_configured"] = excluded.get("exchange_not_configured", 0) + 1
                 continue
             if selected_this_date >= config.max_positions:
                 excluded["screen_candidate_limit_reached"] = (
@@ -409,9 +375,7 @@ def generate_technical_order_schedule(
                 next_session=next_session,
                 asof=decision_asof,
             ):
-                excluded["next_session_not_known"] = (
-                    excluded.get("next_session_not_known", 0) + 1
-                )
+                excluded["next_session_not_known"] = excluded.get("next_session_not_known", 0) + 1
                 continue
 
             if (
@@ -434,9 +398,7 @@ def generate_technical_order_schedule(
             )
             quantity = int(lots) * config.lot_size
             if quantity <= 0:
-                excluded["budget_below_one_lot"] = (
-                    excluded.get("budget_below_one_lot", 0) + 1
-                )
+                excluded["budget_below_one_lot"] = excluded.get("budget_below_one_lot", 0) + 1
                 continue
 
             order = OrderRequest(
@@ -513,7 +475,6 @@ def generate_technical_order_schedule(
     )
 
 
-
 def _load_point_in_time_exit_bars(connection, instrument_ids, sessions):
     """Load exit-observation OHLC fields as known by each next-session pre-open."""
     ordered_sessions = tuple(sessions)
@@ -521,9 +482,7 @@ def _load_point_in_time_exit_bars(connection, instrument_ids, sessions):
         return {}
     trade_dates = list(ordered_sessions[:-1])
     cutoffs = [
-        _decision_cutoff(ordered_sessions[index + 1])
-        .astimezone(UTC)
-        .replace(tzinfo=None)
+        _decision_cutoff(ordered_sessions[index + 1]).astimezone(UTC).replace(tzinfo=None)
         for index in range(len(trade_dates))
     ]
     cutoff_values = ", ".join("(?, ?)" for _ in trade_dates)
@@ -605,9 +564,9 @@ def _build_exit_callback(
         orders = []
         risk_exit_ids: set[str] = set()
         for instrument_id, lots in lots_by_id.items():
-            point_in_time_bar = point_in_time_bars_by_date.get(
-                state.trade_date, {}
-            ).get(instrument_id)
+            point_in_time_bar = point_in_time_bars_by_date.get(state.trade_date, {}).get(
+                instrument_id
+            )
             mark = point_in_time_bar[1] if point_in_time_bar is not None else None
             if point_in_time_bar is not None:
                 high_water[instrument_id] = max(
@@ -627,45 +586,38 @@ def _build_exit_callback(
                     - session_index.get(first_acquired, session_index[state.trade_date])
                     + 1
                 )
-                fixed_stop = mark <= average_cost * (
-                    Decimal("1") - config.stop_loss_fraction
-                )
-                trailing_stop = mark <= peak * (
-                    Decimal("1") - config.trailing_stop_fraction
-                )
+                fixed_stop = mark <= average_cost * (Decimal("1") - config.stop_loss_fraction)
+                trailing_stop = mark <= peak * (Decimal("1") - config.trailing_stop_fraction)
                 time_exit = held_sessions >= config.max_holding_sessions
                 current_index = session_index[state.trade_date]
                 trend_start = current_index - config.trend_exit_sessions + 1
                 trend_closes = []
                 if trend_start >= 0:
                     for session in sessions[trend_start : current_index + 1]:
-                        historical_bar = point_in_time_bars_by_date.get(
-                            session, {}
-                        ).get(instrument_id)
+                        historical_bar = point_in_time_bars_by_date.get(session, {}).get(
+                            instrument_id
+                        )
                         if historical_bar is not None:
                             trend_closes.append(historical_bar[1])
-                trend_exit = (
-                    len(trend_closes) == config.trend_exit_sessions
-                    and mark
-                    < sum(trend_closes, start=Decimal("0"))
-                    / Decimal(config.trend_exit_sessions)
-                )
+                trend_exit = len(trend_closes) == config.trend_exit_sessions and mark < sum(
+                    trend_closes, start=Decimal("0")
+                ) / Decimal(config.trend_exit_sessions)
                 if fixed_stop or trailing_stop or time_exit or trend_exit:
                     pending_exits.add(instrument_id)
                     pending_exit_reasons[instrument_id] = (
-                        "stop_loss" if fixed_stop
-                        else "trailing_stop" if trailing_stop
-                        else "max_holding_period" if time_exit
+                        "stop_loss"
+                        if fixed_stop
+                        else "trailing_stop"
+                        if trailing_stop
+                        else "max_holding_period"
+                        if time_exit
                         else "moving_average_trend"
                     )
 
             if instrument_id not in pending_exits:
                 continue
             risk_exit_ids.add(instrument_id)
-            sellable = sum(
-                lot.quantity for lot in lots
-                if lot.acquired_date < state.next_session
-            )
+            sellable = sum(lot.quantity for lot in lots if lot.acquired_date < state.next_session)
             if sellable:
                 orders.append(
                     OrderRequest(
@@ -674,9 +626,7 @@ def _build_exit_callback(
                         side=OrderSide.SELL,
                         quantity=sellable,
                         lot_size=config.lot_size,
-                        signal_reason=pending_exit_reasons.get(
-                            instrument_id, "risk_exit"
-                        ),
+                        signal_reason=pending_exit_reasons.get(instrument_id, "risk_exit"),
                     )
                 )
         screen_ordinal = screen_ordinals.get(state.trade_date)
@@ -702,18 +652,22 @@ def _build_exit_callback(
             if fully_marked and candidates:
                 equity = state.cash + marked_value
                 target_value = (
-                    equity * (Decimal("1") - config.cash_buffer_fraction)
-                    / Decimal(len(candidates))
+                    equity * (Decimal("1") - config.cash_buffer_fraction) / Decimal(len(candidates))
                 )
                 pending_target_quantities.clear()
-                pending_target_quantities.update(
-                    {instrument_id: 0 for instrument_id in lots_by_id}
-                )
+                pending_target_quantities.update({instrument_id: 0 for instrument_id in lots_by_id})
                 pending_target_prices.clear()
                 for candidate in candidates:
                     current_lots = lots_by_id.get(candidate.instrument_id, ())
+                    pit_bar = point_in_time_bars_by_date.get(state.trade_date, {}).get(
+                        candidate.instrument_id
+                    )
                     price = (
-                        state.marks.get(candidate.instrument_id)
+                        (
+                            pit_bar[1]
+                            if pit_bar is not None
+                            else state.marks.get(candidate.instrument_id)
+                        )
                         if current_lots
                         else candidate.reference_close
                     )
@@ -731,7 +685,8 @@ def _build_exit_callback(
         marked_value = Decimal("0")
         fully_marked = True
         for instrument_id, lots in lots_by_id.items():
-            mark = state.marks.get(instrument_id)
+            pit_bar = point_in_time_bars_by_date.get(state.trade_date, {}).get(instrument_id)
+            mark = pit_bar[1] if pit_bar is not None else state.marks.get(instrument_id)
             if mark is None:
                 fully_marked = False
                 break
@@ -749,9 +704,7 @@ def _build_exit_callback(
         for instrument_id in tuple(pending_target_quantities):
             if instrument_id in risk_exit_ids:
                 pending_target_quantities[instrument_id] = 0
-            current_quantity = sum(
-                lot.quantity for lot in lots_by_id.get(instrument_id, ())
-            )
+            current_quantity = sum(lot.quantity for lot in lots_by_id.get(instrument_id, ()))
             target_quantity = pending_target_quantities[instrument_id]
             difference = target_quantity - current_quantity
             if difference == 0:
@@ -781,10 +734,7 @@ def _build_exit_callback(
                 continue
             if instrument_id in risk_exit_ids or marked_equity is None:
                 continue
-            price = (
-                state.marks.get(instrument_id)
-                or pending_target_prices.get(instrument_id)
-            )
+            price = state.marks.get(instrument_id) or pending_target_prices.get(instrument_id)
             if price is None or price <= 0:
                 continue
             quantity = difference // config.lot_size * config.lot_size
@@ -837,9 +787,7 @@ def _build_exit_callback(
                     continue
                 budget = min(per_position_budget, available_budget)
                 lots = (
-                    budget
-                    / candidate.reference_close
-                    / Decimal(config.lot_size)
+                    budget / candidate.reference_close / Decimal(config.lot_size)
                 ).to_integral_value(rounding=ROUND_FLOOR)
                 quantity = int(lots) * config.lot_size
                 if quantity <= 0:
@@ -874,9 +822,7 @@ def _execute_technical_schedule(
     sessions = execution_data.sessions
     entry_candidates_by_date: dict[date, list[TechnicalSignalDecision]] = {}
     for candidate in schedule.entry_candidates:
-        entry_candidates_by_date.setdefault(candidate.signal_date, []).append(
-            candidate
-        )
+        entry_candidates_by_date.setdefault(candidate.signal_date, []).append(candidate)
     return run_backtest(
         schedule.orders,
         sessions=sessions,
@@ -985,23 +931,13 @@ def run_technical_momentum_backtest(
         asof=data_asof,
     )
     if execution_data.sessions != sessions:
-        raise LookupError(
-            "execution-data sessions differ from the point-in-time signal calendar"
-        )
+        raise LookupError("execution-data sessions differ from the point-in-time signal calendar")
 
-    point_in_time_exit_bars = _load_point_in_time_exit_bars(
-        connection, instrument_ids, sessions
-    )
-    signal_start_index = (
-        0 if signal_start_date is None else sessions.index(signal_start_date)
-    )
-    first_signal_index = max(
-        strategy_config.lookback_sessions - 1, signal_start_index
-    )
+    point_in_time_exit_bars = _load_point_in_time_exit_bars(connection, instrument_ids, sessions)
+    signal_start_index = 0 if signal_start_date is None else sessions.index(signal_start_date)
+    first_signal_index = max(strategy_config.lookback_sessions - 1, signal_start_index)
     first_signal_date = (
-        sessions[first_signal_index]
-        if first_signal_index < len(sessions) - 1
-        else None
+        sessions[first_signal_index] if first_signal_index < len(sessions) - 1 else None
     )
     result = _execute_technical_schedule(
         schedule,

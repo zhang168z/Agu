@@ -12,7 +12,7 @@ import duckdb
 
 from agu.config import Settings
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 API_WRITE_LOCK = threading.RLock()
 
 
@@ -267,9 +267,7 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
         if current_version < 1:
             for statement in _CORE_DDL:
                 connection.execute(statement)
-            connection.execute(
-                "INSERT INTO agu_schema_migrations (version) VALUES (1)"
-            )
+            connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (1)")
         if current_version < 2:
             connection.execute(
                 """
@@ -284,9 +282,7 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                 )
                 """
             )
-            connection.execute(
-                "INSERT INTO agu_schema_migrations (version) VALUES (2)"
-            )
+            connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (2)")
         if current_version < 3:
             connection.execute(
                 """
@@ -306,9 +302,7 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                 )
                 """
             )
-            connection.execute(
-                "INSERT INTO agu_schema_migrations (version) VALUES (3)"
-            )
+            connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (3)")
         if current_version < 4:
             connection.execute(
                 """
@@ -354,9 +348,7 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                 )
                 """
             )
-            connection.execute(
-                "INSERT INTO agu_schema_migrations (version) VALUES (4)"
-            )
+            connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (4)")
         if current_version < 5:
             connection.execute(
                 """
@@ -458,9 +450,7 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                 )
                 """
             )
-            connection.execute(
-                "INSERT INTO agu_schema_migrations (version) VALUES (8)"
-            )
+            connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (8)")
 
         if current_version < 9:
             connection.execute(
@@ -488,9 +478,7 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                 )
                 """
             )
-            connection.execute(
-                "INSERT INTO agu_schema_migrations (version) VALUES (9)"
-            )
+            connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (9)")
 
         if current_version < 10:
             connection.execute(
@@ -509,9 +497,7 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                 )
                 """
             )
-            connection.execute(
-                "INSERT INTO agu_schema_migrations (version) VALUES (10)"
-            )
+            connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (10)")
 
         if current_version < 11:
             connection.execute(
@@ -556,9 +542,7 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                 )
                 """
             )
-            connection.execute(
-                "INSERT INTO agu_schema_migrations (version) VALUES (11)"
-            )
+            connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (11)")
 
         if current_version < 12:
             connection.execute(
@@ -584,9 +568,7 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                 )
                 """
             )
-            connection.execute(
-                "INSERT INTO agu_schema_migrations (version) VALUES (12)"
-            )
+            connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (12)")
 
         if current_version < 13:
             connection.execute(
@@ -610,9 +592,7 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                 )
                 """
             )
-            connection.execute(
-                "INSERT INTO agu_schema_migrations (version) VALUES (13)"
-            )
+            connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (13)")
         if current_version < 14:
             connection.execute(
                 """
@@ -671,10 +651,7 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                 ON CONFLICT DO NOTHING
                 """
             )
-            connection.execute(
-                "INSERT INTO agu_schema_migrations (version) VALUES (14)"
-            )
-
+            connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (14)")
 
         if current_version < 15:
             connection.execute("""
@@ -805,9 +782,7 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                     )
                 )
             """)
-            connection.execute(
-                "INSERT INTO agu_schema_migrations (version) VALUES (16)"
-            )
+            connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (16)")
 
         if current_version < 17:
             connection.execute("""
@@ -867,9 +842,41 @@ def initialize_schema(connection: duckdb.DuckDBPyConnection) -> None:
                     CHECK (price > 0)
                 )
             """)
-            connection.execute(
-                "INSERT INTO agu_schema_migrations (version) VALUES (17)"
-            )
+            connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (17)")
+
+        if current_version < 18:
+            # shortcut: non-versioned daily snapshots for beginner review UI;
+            # move to versioned tables if strict PIT replay is needed.
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS review_stock_snapshots (
+                    trade_date DATE NOT NULL,
+                    instrument_id VARCHAR NOT NULL,
+                    float_mv DECIMAL(24, 4),
+                    total_mv DECIMAL(24, 4),
+                    turnover_rate DECIMAL(12, 4),
+                    source VARCHAR NOT NULL,
+                    source_asof TIMESTAMP NOT NULL,
+                    PRIMARY KEY (trade_date, instrument_id)
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS review_limit_pool (
+                    trade_date DATE NOT NULL,
+                    instrument_id VARCHAR NOT NULL,
+                    pool VARCHAR NOT NULL,
+                    first_seal_time VARCHAR,
+                    last_seal_time VARCHAR,
+                    open_count INTEGER,
+                    seal_amount DECIMAL(24, 4),
+                    board_count INTEGER,
+                    industry VARCHAR,
+                    source VARCHAR NOT NULL,
+                    source_asof TIMESTAMP NOT NULL,
+                    PRIMARY KEY (trade_date, instrument_id, pool),
+                    CHECK (pool IN ('zt', 'zb', 'dt'))
+                )
+            """)
+            connection.execute("INSERT INTO agu_schema_migrations (version) VALUES (18)")
 
         connection.execute("COMMIT")
     except Exception:

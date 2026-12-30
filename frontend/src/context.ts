@@ -7,6 +7,7 @@ export interface WorkbenchContextValue {
   activeModule: WorkbenchModule;
   setActiveModule: (module: WorkbenchModule) => void;
   tradeDate: string;
+  setTradeDate: (date: string) => void;
   asofMode: AsofMode;
   asofDate: string;
   asofTime: string;

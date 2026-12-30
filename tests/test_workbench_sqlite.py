@@ -1,22 +1,12 @@
 from __future__ import annotations
 
-from datetime import date
-from decimal import Decimal
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from agu.config import Settings
 from agu.main import create_app
-from agu.meta_store import (
-    default_meta_db_path,
-    get_meta_db_health,
-    migrate_duckdb_paper_state_to_sqlite,
-    open_meta_db,
-    upsert_paper_trade_tag,
-)
-from agu.paper_trading import create_paper_account, submit_paper_order
-from agu.storage import initialize_database
+from agu.meta_store import default_meta_db_path, get_meta_db_health
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -26,6 +16,11 @@ def _settings(tmp_path: Path) -> Settings:
 def test_sqlite_wal_meta_store_and_workbench_api(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     db_path = default_meta_db_path(settings.data_dir)
+    # Read-only health check before initialization must not create the file.
+    missing_health = get_meta_db_health(db_path, create_if_missing=False)
+    assert missing_health["exists"] is False
+    assert not db_path.exists()
+
     health = get_meta_db_health(db_path)
     assert health["journal_mode"].lower() == "wal"
 
@@ -71,7 +66,7 @@ def test_sqlite_wal_meta_store_and_workbench_api(tmp_path: Path) -> None:
     assert pb_patch.status_code == 200
     assert pb_patch.json()["status"] == "triggered"
 
-    # Sync jobs endpoint is read-only (POST /sync/trigger removed in PR-2)
+    # Sync jobs endpoint is read-only
     jobs = client.get("/api/v1/workbench/sync/jobs")
     assert jobs.status_code == 200
     assert jobs.json()["count"] == 0
@@ -82,74 +77,12 @@ def test_sqlite_wal_meta_store_and_workbench_api(tmp_path: Path) -> None:
     assert w_del.json()["deleted"] is True
 
 
-def test_duckdb_paper_state_migration_to_sqlite(tmp_path: Path) -> None:
+def test_workbench_health_does_not_create_data_dir_on_cold_start(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
-    duck = initialize_database(settings)
-    meta_path = default_meta_db_path(settings.data_dir)
-    try:
-        acc = create_paper_account(duck, name="MigAcc", initial_cash=Decimal("200000"))
-        order = submit_paper_order(
-            duck,
-            account_id=acc.account_id,
-            trade_date=date(2026, 12, 22),
-            instrument_id="600519.SH",
-            side="buy",
-            quantity=100,
-            price=Decimal("100"),
-            strategy_ref="momentum_pullback",
-            notes="follow plan",
-        )
-        res = migrate_duckdb_paper_state_to_sqlite(duck, meta_path)
-        assert res["migrated_order_tags"] == 1
-        # Idempotent second run
-        res2 = migrate_duckdb_paper_state_to_sqlite(duck, meta_path)
-        assert res2["migrated_order_tags"] == 0
-
-        meta = open_meta_db(meta_path)
-        try:
-            upsert_paper_trade_tag(
-                meta,
-                order_id=order.order_id,
-                strategy_tag="momentum_pullback",
-                discipline_tag="followed_plan",
-            )
-            row = meta.execute(
-                "SELECT strategy_tag, discipline_tag FROM paper_trade_tags WHERE order_id = ?",
-                (order.order_id,),
-            ).fetchone()
-            assert row["strategy_tag"] == "momentum_pullback"
-            assert row["discipline_tag"] == "followed_plan"
-        finally:
-            meta.close()
-
-        # Verify journal tagging & attribution API over filled sell orders
-        sell = submit_paper_order(
-            duck,
-            account_id=acc.account_id,
-            trade_date=date(2026, 12, 23),
-            instrument_id="600519.SH",
-            side="sell",
-            quantity=100,
-            price=Decimal("110"),
-            strategy_ref="momentum_pullback",
-        )
-    finally:
-        duck.close()
-
     client = TestClient(create_app(settings))
-    t_resp = client.put(
-        f"/api/v1/workbench/journal/orders/{sell.order_id}/tags",
-        json={
-            "strategy_tag": "momentum_pullback",
-            "discipline_tag": "followed_plan",
-            "emotion_tag": "calm",
-        },
-    )
-    assert t_resp.status_code == 200
-    attr = client.get("/api/v1/workbench/journal/attribution")
-    assert attr.status_code == 200
-    payload = attr.json()
-    assert payload["closed_trades"] == 1
-    assert payload["by_strategy"][0]["label"] == "momentum_pullback"
-    assert payload["by_strategy"][0]["win_rate_pct"] == 100.0
-    assert payload["by_discipline"][0]["label"] == "followed_plan"
+    resp = client.get("/api/v1/workbench/health")
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["meta_sqlite"]["exists"] is False
+    assert payload["duckdb_exists"] is False
+    assert not settings.data_dir.exists()

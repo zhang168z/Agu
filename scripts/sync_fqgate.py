@@ -60,6 +60,7 @@ def _build_settings(args: argparse.Namespace) -> FqgateSettings:
         min_interval_ms=base.min_interval_ms,
         max_retries=base.max_retries,
         quote_batch_size=base.quote_batch_size,
+        instance_id=base.instance_id,
         reviewed_at=base.reviewed_at,
     )
 

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import duckdb
 
+from agu.adjustments import AdjustmentFactorVersion, apply_forward_adjustment_asof
 from agu.technical_analysis import (
     _compute_indicator_series,
     _detect_signals,
@@ -228,6 +230,21 @@ def _load_master_names(
     return {str(r[0]): (str(r[1]), str(r[2])) for r in rows}
 
 
+_SCAN_SNAPSHOT_CACHE: dict[tuple, dict] = {}
+_SCAN_CACHE_LOCK = threading.Lock()
+
+
+def _db_identity(connection: duckdb.DuckDBPyConnection) -> str:
+    try:
+        rows = connection.execute("PRAGMA database_list").fetchall()
+        for r in rows:
+            if len(r) >= 3 and r[2]:
+                return str(r[2])
+    except Exception:  # noqa: BLE001
+        pass
+    return ":memory:"
+
+
 def _load_scan_bars(
     connection: duckdb.DuckDBPyConnection,
     *,
@@ -239,101 +256,307 @@ def _load_scan_bars(
     warnings: list[str] = []
     source_filter = " AND source = ?" if source is not None else ""
     source_params: list[object] = [source] if source is not None else []
+    # Bound the scan window to avoid reading full multi-year history from 5M+ version rows.
+    lookback_start = trade_date - timedelta(days=int(lookback_sessions * 2.2) + 45)
 
     version_count = int(
         connection.execute(
-            f"SELECT COUNT(*) FROM daily_bar_versions WHERE trade_date <= ?{source_filter}",
-            [trade_date, *source_params],
+            f"SELECT COUNT(*) FROM daily_bar_versions "
+            f"WHERE trade_date BETWEEN ? AND ?{source_filter}",
+            [lookback_start, trade_date, *source_params],
         ).fetchone()[0]
     )
     if version_count > 0:
-        base_sql = f"""
+        rows = connection.execute(
+            f"""
             WITH eligible AS (
                 SELECT instrument_id, trade_date, open, high, low, close, volume, turnover,
                        source_asof, payload_hash
                 FROM daily_bar_versions
-                WHERE trade_date <= ?
+                WHERE trade_date BETWEEN ? AND ?
                   AND source_asof <= ?
                   AND ingested_at <= ?{source_filter}
             ),
-            latest_ts AS (
-                SELECT instrument_id, trade_date, MAX(source_asof) AS latest_asof
+            per_key AS (
+                SELECT
+                    instrument_id,
+                    trade_date,
+                    open,
+                    high,
+                    low,
+                    close,
+                    volume,
+                    turnover,
+                    source_asof,
+                    payload_hash,
+                    MAX(source_asof) OVER (
+                        PARTITION BY instrument_id, trade_date
+                    ) AS latest_asof
                 FROM eligible
-                GROUP BY instrument_id, trade_date
             ),
-            variants AS (
-                SELECT e.instrument_id, e.trade_date, COUNT(DISTINCT e.payload_hash) AS cnt
-                FROM eligible e
-                JOIN latest_ts t
-                  ON t.instrument_id = e.instrument_id
-                 AND t.trade_date = e.trade_date
-                 AND t.latest_asof = e.source_asof
-                GROUP BY e.instrument_id, e.trade_date
+            latest_only AS (
+                SELECT
+                    instrument_id,
+                    trade_date,
+                    open,
+                    high,
+                    low,
+                    close,
+                    volume,
+                    turnover,
+                    COUNT(DISTINCT payload_hash) OVER (
+                        PARTITION BY instrument_id, trade_date
+                    ) AS variant_cnt,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY instrument_id, trade_date
+                        ORDER BY payload_hash
+                    ) AS key_rn
+                FROM per_key
+                WHERE source_asof = latest_asof
+            ),
+            ranked_bars AS (
+                SELECT
+                    instrument_id,
+                    trade_date,
+                    open,
+                    high,
+                    low,
+                    close,
+                    volume,
+                    turnover,
+                    variant_cnt,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY instrument_id ORDER BY trade_date DESC
+                    ) AS rn
+                FROM latest_only
+                WHERE key_rn = 1
             )
-        """
-        params: list[object] = [trade_date, cutoff, cutoff, *source_params]
-        ambiguous_keys = int(
-            connection.execute(
-                base_sql + "SELECT COUNT(*) FROM variants WHERE cnt > 1",
-                params,
-            ).fetchone()[0]
-        )
+            SELECT instrument_id, trade_date, open, high, low, close, volume, turnover, variant_cnt
+            FROM ranked_bars
+            WHERE rn <= ? OR variant_cnt > 1
+            ORDER BY instrument_id, trade_date ASC
+            """,
+            [lookback_start, trade_date, cutoff, cutoff, *source_params, lookback_sessions],
+        ).fetchall()
+        grouped: dict[str, list[tuple]] = {}
+        ambiguous_keys = 0
+        for row in rows:
+            if int(row[8]) > 1:
+                ambiguous_keys += 1
+                continue
+            grouped.setdefault(str(row[0]), []).append(row[1:8])
         if ambiguous_keys > 0:
             warnings.append(f"ambiguous_daily_bar_versions_excluded:{ambiguous_keys}")
+        return grouped, ambiguous_keys, warnings
 
-        rows = connection.execute(
-            base_sql
-            + """
-            , ranked_bars AS (
-                SELECT e.instrument_id, e.trade_date, e.open, e.high, e.low, e.close,
-                       e.volume, e.turnover,
-                       ROW_NUMBER() OVER (
-                           PARTITION BY e.instrument_id ORDER BY e.trade_date DESC
-                       ) AS rn
-                FROM eligible e
-                JOIN latest_ts t
-                  ON t.instrument_id = e.instrument_id
-                 AND t.trade_date = e.trade_date
-                 AND t.latest_asof = e.source_asof
-                JOIN variants v
-                  ON v.instrument_id = e.instrument_id
-                 AND v.trade_date = e.trade_date
-                 AND v.cnt = 1
-            )
-            SELECT instrument_id, trade_date, open, high, low, close, volume, turnover
-            FROM ranked_bars
-            WHERE rn <= ?
-            ORDER BY instrument_id, trade_date ASC
-            """,
-            [*params, lookback_sessions],
-        ).fetchall()
-    else:
-        warnings.append("canonical_daily_bars_fallback_used")
-        ambiguous_keys = 0
-        rows = connection.execute(
-            f"""
-            WITH ranked_bars AS (
-                SELECT instrument_id, trade_date, open, high, low, close, volume, turnover,
-                       ROW_NUMBER() OVER (
-                           PARTITION BY instrument_id ORDER BY trade_date DESC
-                       ) AS rn
-                FROM daily_bars
-                WHERE trade_date <= ?
-                  AND source_asof IS NOT NULL
-                  AND source_asof <= ?{source_filter}
-            )
-            SELECT instrument_id, trade_date, open, high, low, close, volume, turnover
-            FROM ranked_bars
-            WHERE rn <= ?
-            ORDER BY instrument_id, trade_date ASC
-            """,
-            [trade_date, cutoff, *source_params, lookback_sessions],
-        ).fetchall()
+    warnings.append("canonical_daily_bars_fallback_used")
+    ambiguous_keys = 0
+    rows = connection.execute(
+        f"""
+        WITH ranked_bars AS (
+            SELECT instrument_id, trade_date, open, high, low, close, volume, turnover,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY instrument_id ORDER BY trade_date DESC
+                   ) AS rn
+            FROM daily_bars
+            WHERE trade_date BETWEEN ? AND ?
+              AND source_asof IS NOT NULL
+              AND source_asof <= ?{source_filter}
+        )
+        SELECT instrument_id, trade_date, open, high, low, close, volume, turnover
+        FROM ranked_bars
+        WHERE rn <= ?
+        ORDER BY instrument_id, trade_date ASC
+        """,
+        [lookback_start, trade_date, cutoff, *source_params, lookback_sessions],
+    ).fetchall()
 
-    grouped: dict[str, list[tuple]] = {}
+    grouped = {}
     for row in rows:
         grouped.setdefault(str(row[0]), []).append(row[1:])
     return grouped, ambiguous_keys, warnings
+
+
+def _build_scan_snapshot(
+    connection: duckdb.DuckDBPyConnection,
+    *,
+    trade_date: date,
+    cutoff: datetime,
+    lookback_sessions: int,
+    source: str | None,
+    bench_id: str | None,
+) -> dict:
+    names = _load_master_names(connection, cutoff)
+    grouped, ambiguous_keys, warnings = _load_scan_bars(
+        connection,
+        trade_date=trade_date,
+        cutoff=cutoff,
+        lookback_sessions=lookback_sessions,
+        source=source,
+    )
+
+    benchmark_closes: dict[date, float] = {}
+    if bench_id is not None:
+        benchmark_closes, bench_reason = _load_benchmark_closes(
+            connection,
+            index_id=bench_id,
+            trade_date=trade_date,
+            cutoff=cutoff,
+            lookback_sessions=lookback_sessions,
+        )
+        if bench_reason is not None:
+            warnings.append(bench_reason)
+
+    factors_by_inst: dict[str, list[AdjustmentFactorVersion]] = {}
+    has_factor_table = int(
+        connection.execute(
+            """
+            SELECT COUNT(*) FROM information_schema.tables
+            WHERE table_schema = 'main' AND table_name = 'adjustment_factor_versions'
+            """
+        ).fetchone()[0]
+    )
+    if has_factor_table and grouped:
+        f_rows = connection.execute(
+            """
+            WITH eligible AS (
+                SELECT instrument_id, trade_date, adj_factor, source,
+                       source_asof, ingested_at, payload_hash,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY instrument_id, trade_date
+                           ORDER BY source_asof DESC, ingested_at DESC, payload_hash
+                       ) AS rn
+                FROM adjustment_factor_versions
+                WHERE trade_date <= ?
+                  AND source_asof <= ?
+                  AND ingested_at <= ?
+            )
+            SELECT instrument_id, trade_date, adj_factor, source,
+                   source_asof, ingested_at, payload_hash
+            FROM eligible
+            WHERE rn = 1
+            ORDER BY instrument_id, trade_date
+            """,
+            [trade_date, cutoff, cutoff],
+        ).fetchall()
+        for r in f_rows:
+            factors_by_inst.setdefault(str(r[0]), []).append(
+                AdjustmentFactorVersion(
+                    instrument_id=str(r[0]),
+                    trade_date=r[1],
+                    adj_factor=r[2],
+                    source=str(r[3]),
+                    source_asof=r[4].replace(tzinfo=UTC),
+                    ingested_at=r[5].replace(tzinfo=UTC),
+                    payload_hash=str(r[6]),
+                )
+            )
+    if not factors_by_inst:
+        warnings.append("unadjusted_prices_no_factor")
+
+    records: list[tuple[MarketScanCandidate, bool, frozenset[str]]] = []
+    for inst_id, bar_rows in grouped.items():
+        name, exchange = names.get(inst_id, (inst_id, inst_id.rsplit(".", 1)[-1]))
+        is_st = _is_st_name(name)
+        inst_factors = factors_by_inst.get(inst_id)
+        if inst_factors:
+            primary_source = inst_factors[-1].source
+            same_source = [f for f in inst_factors if f.source == primary_source]
+            raw_ohlc = [
+                (r[0], float(r[1]), float(r[2]), float(r[3]), float(r[4])) for r in bar_rows
+            ]
+            adj_ohlc = apply_forward_adjustment_asof(raw_ohlc, same_source)
+            bar_rows = [
+                (t_d, op, hi, lo, cl, orig[5], orig[6])
+                for (t_d, op, hi, lo, cl), orig in zip(adj_ohlc, bar_rows, strict=True)
+            ]
+        series = _compute_indicator_series(bar_rows)
+        latest = series[-1]
+        signals = _detect_signals(series)
+        signal_codes = tuple(sig.code for sig in signals)
+        signal_names = tuple(sig.name for sig in signals)
+        signal_code_set = frozenset(signal_codes)
+
+        ret_5d = (
+            round((series[-1].close / series[-6].close - 1.0) * 100.0, 2)
+            if len(series) >= 6 and series[-6].close > 0
+            else None
+        )
+        ret_20d = (
+            round((series[-1].close / series[-21].close - 1.0) * 100.0, 2)
+            if len(series) >= 21 and series[-21].close > 0
+            else None
+        )
+        rs_20d: float | None = None
+        if benchmark_closes:
+            aligned = [
+                (pt.close, benchmark_closes[pt.trade_date])
+                for pt in series
+                if pt.trade_date in benchmark_closes and benchmark_closes[pt.trade_date] > 0
+            ]
+            if len(aligned) >= 21:
+                s_ret = (aligned[-1][0] / aligned[-21][0] - 1.0) * 100.0
+                b_ret = (aligned[-1][1] / aligned[-21][1] - 1.0) * 100.0
+                rs_20d = round(s_ret - b_ret, 2)
+
+        recent_turnovers = [
+            float(pt.turnover)
+            for pt in series[-20:]
+            if pt.turnover is not None and pt.turnover >= 0
+        ]
+        avg_turnover_20 = (
+            round(sum(recent_turnovers) / len(recent_turnovers), 2)
+            if recent_turnovers
+            else None
+        )
+
+        risk_flags: list[str] = []
+        if is_st:
+            risk_flags.append("special_treatment_name")
+        if latest.rsi14 is not None and latest.rsi14 >= 75.0:
+            risk_flags.append("rsi_overbought")
+        if latest.atr14_pct is not None and latest.atr14_pct >= 8.0:
+            risk_flags.append("high_volatility_atr14")
+        if avg_turnover_20 is not None and avg_turnover_20 < 30_000_000.0:
+            risk_flags.append("low_liquidity_20d")
+        if latest.change_pct is not None and latest.change_pct >= 9.5:
+            risk_flags.append("limit_up_chase")
+        if latest.trade_date.month in {1, 4, 8, 10}:
+            risk_flags.append("earnings_window")
+
+        score = _compute_score(latest, ret_5d, ret_20d, signals)
+        cand = MarketScanCandidate(
+            instrument_id=inst_id,
+            name=name,
+            exchange=exchange,
+            trade_date=latest.trade_date,
+            close=latest.close,
+            change_pct=latest.change_pct,
+            observed_bars=len(series),
+            return_5d_pct=ret_5d,
+            return_20d_pct=ret_20d,
+            rs_20d_pct=rs_20d,
+            ma20=latest.ma20,
+            ma60=latest.ma60,
+            rsi14=latest.rsi14,
+            macd_dif=latest.macd_dif,
+            kdj_k=latest.kdj_k,
+            volume_ratio_20=latest.volume_ratio_20,
+            atr14_pct=latest.atr14_pct,
+            avg_turnover_20=avg_turnover_20,
+            score=score,
+            signals=signal_names,
+            signal_codes=signal_codes,
+            risk_flags=tuple(risk_flags),
+        )
+        records.append((cand, is_st, signal_code_set))
+
+    return {
+        "total_scanned": len(grouped),
+        "ambiguous_keys": ambiguous_keys,
+        "warnings": tuple(warnings),
+        "records": records,
+    }
 
 
 def run_market_scan(
@@ -401,155 +624,92 @@ def run_market_scan(
     asof_utc = request.asof.astimezone(UTC)
     cutoff = asof_utc.replace(tzinfo=None)
 
-    names = _load_master_names(connection, cutoff)
-    grouped, ambiguous_keys, warnings = _load_scan_bars(
-        connection,
-        trade_date=request.trade_date,
-        cutoff=cutoff,
-        lookback_sessions=request.lookback_sessions,
-        source=source,
+    snap_cnt, snap_max = connection.execute(
+        "SELECT COUNT(*), MAX(source_asof) FROM daily_bars WHERE trade_date = ?",
+        [request.trade_date],
+    ).fetchone()
+    db_id = _db_identity(connection)
+    snap_max_str = "" if snap_max is None else str(snap_max)
+    effective_cutoff_key = (
+        "latest" if (snap_max is None or cutoff >= snap_max) else asof_utc.isoformat()
     )
-
-    benchmark_closes: dict[date, float] = {}
-    if bench_id is not None:
-        benchmark_closes, bench_reason = _load_benchmark_closes(
+    cache_key = (
+        db_id,
+        request.trade_date.isoformat(),
+        source or "",
+        request.lookback_sessions,
+        bench_id or "",
+        effective_cutoff_key,
+        int(snap_cnt),
+        snap_max_str,
+    )
+    snapshot = None
+    if db_id != ":memory:":
+        with _SCAN_CACHE_LOCK:
+            snapshot = _SCAN_SNAPSHOT_CACHE.get(cache_key)
+    if snapshot is None:
+        snapshot = _build_scan_snapshot(
             connection,
-            index_id=bench_id,
             trade_date=request.trade_date,
             cutoff=cutoff,
             lookback_sessions=request.lookback_sessions,
+            source=source,
+            bench_id=bench_id,
         )
-        if bench_reason is not None:
-            warnings.append(bench_reason)
+        if db_id != ":memory:":
+            with _SCAN_CACHE_LOCK:
+                if len(_SCAN_SNAPSHOT_CACHE) >= 4:
+                    _SCAN_SNAPSHOT_CACHE.clear()
+                _SCAN_SNAPSHOT_CACHE[cache_key] = snapshot
 
-    total_scanned = len(grouped)
+    total_scanned = snapshot["total_scanned"]
+    ambiguous_keys = snapshot["ambiguous_keys"]
+    warnings = snapshot["warnings"]
     eligible_count = 0
     excluded_st_count = 0
     insufficient_history_count = 0
     matched: list[MarketScanCandidate] = []
 
-    for inst_id, bar_rows in grouped.items():
-        name, exchange = names.get(inst_id, (inst_id, inst_id.rsplit(".", 1)[-1]))
-        if allowed_exchanges is not None and exchange.upper() not in allowed_exchanges:
+    for cand, is_st, signal_code_set in snapshot["records"]:
+        if allowed_exchanges is not None and cand.exchange.upper() not in allowed_exchanges:
             continue
-        is_st = _is_st_name(name)
         if request.exclude_st and is_st:
             excluded_st_count += 1
             continue
-        if len(bar_rows) < request.min_bars:
+        if cand.observed_bars < request.min_bars:
             insufficient_history_count += 1
             continue
 
         eligible_count += 1
-        series = _compute_indicator_series(bar_rows)
-        latest = series[-1]
-        signals = _detect_signals(series)
-        signal_codes = tuple(sig.code for sig in signals)
-        signal_names = tuple(sig.name for sig in signals)
-        signal_code_set = set(signal_codes)
-
-        ret_5d = (
-            round((series[-1].close / series[-6].close - 1.0) * 100.0, 2)
-            if len(series) >= 6 and series[-6].close > 0
-            else None
-        )
-        ret_20d = (
-            round((series[-1].close / series[-21].close - 1.0) * 100.0, 2)
-            if len(series) >= 21 and series[-21].close > 0
-            else None
-        )
-        rs_20d: float | None = None
-        if benchmark_closes:
-            aligned = [
-                (pt.close, benchmark_closes[pt.trade_date])
-                for pt in series
-                if pt.trade_date in benchmark_closes and benchmark_closes[pt.trade_date] > 0
-            ]
-            if len(aligned) >= 21:
-                s_ret = (aligned[-1][0] / aligned[-21][0] - 1.0) * 100.0
-                b_ret = (aligned[-1][1] / aligned[-21][1] - 1.0) * 100.0
-                rs_20d = round(s_ret - b_ret, 2)
-
-        if not _in_range(latest.close, request.min_close, request.max_close):
+        if not _in_range(cand.close, request.min_close, request.max_close):
             continue
-        if not _in_range(latest.change_pct, request.min_change_pct, request.max_change_pct):
+        if not _in_range(cand.change_pct, request.min_change_pct, request.max_change_pct):
             continue
-        if not _in_range(ret_5d, request.min_return_5d_pct, request.max_return_5d_pct):
+        if not _in_range(cand.return_5d_pct, request.min_return_5d_pct, request.max_return_5d_pct):
             continue
-        if not _in_range(ret_20d, min_ret_20d, request.max_return_20d_pct):
+        if not _in_range(cand.return_20d_pct, min_ret_20d, request.max_return_20d_pct):
             continue
-        if not _in_range(latest.rsi14, request.min_rsi14, max_rsi):
+        if not _in_range(cand.rsi14, request.min_rsi14, max_rsi):
             continue
         if not _in_range(
-            latest.volume_ratio_20, request.min_volume_ratio_20, request.max_volume_ratio_20
+            cand.volume_ratio_20, request.min_volume_ratio_20, request.max_volume_ratio_20
         ):
             continue
-        if not _in_range(latest.atr14_pct, request.min_atr14_pct, request.max_atr14_pct):
+        if not _in_range(cand.atr14_pct, request.min_atr14_pct, request.max_atr14_pct):
             continue
         if request.min_rs_20d_pct is not None and (
-            rs_20d is None or rs_20d < request.min_rs_20d_pct
+            cand.rs_20d_pct is None or cand.rs_20d_pct < request.min_rs_20d_pct
         ):
             continue
-        recent_turnovers = [
-            float(pt.turnover)
-            for pt in series[-20:]
-            if pt.turnover is not None and pt.turnover >= 0
-        ]
-        avg_turnover_20 = (
-            round(sum(recent_turnovers) / len(recent_turnovers), 2)
-            if recent_turnovers
-            else None
-        )
         if request.min_avg_turnover_20 is not None and (
-            avg_turnover_20 is None or avg_turnover_20 < request.min_avg_turnover_20
+            cand.avg_turnover_20 is None or cand.avg_turnover_20 < request.min_avg_turnover_20
         ):
             continue
         if required_signals and not all(code in signal_code_set for code in required_signals):
             continue
         if any_signals and not any(code in signal_code_set for code in any_signals):
             continue
-
-        risk_flags: list[str] = []
-        if is_st:
-            risk_flags.append("special_treatment_name")
-        if latest.rsi14 is not None and latest.rsi14 >= 75.0:
-            risk_flags.append("rsi_overbought")
-        if latest.atr14_pct is not None and latest.atr14_pct >= 8.0:
-            risk_flags.append("high_volatility_atr14")
-        if avg_turnover_20 is not None and avg_turnover_20 < 30_000_000.0:
-            risk_flags.append("low_liquidity_20d")
-        if latest.change_pct is not None and latest.change_pct >= 9.5:
-            risk_flags.append("limit_up_chase")
-        if latest.trade_date.month in {1, 4, 8, 10}:
-            risk_flags.append("earnings_window")
-
-        score = _compute_score(latest, ret_5d, ret_20d, signals)
-        matched.append(
-            MarketScanCandidate(
-                instrument_id=inst_id,
-                name=name,
-                exchange=exchange,
-                trade_date=latest.trade_date,
-                close=latest.close,
-                change_pct=latest.change_pct,
-                observed_bars=len(series),
-                return_5d_pct=ret_5d,
-                return_20d_pct=ret_20d,
-                rs_20d_pct=rs_20d,
-                ma20=latest.ma20,
-                ma60=latest.ma60,
-                rsi14=latest.rsi14,
-                macd_dif=latest.macd_dif,
-                kdj_k=latest.kdj_k,
-                volume_ratio_20=latest.volume_ratio_20,
-                atr14_pct=latest.atr14_pct,
-                avg_turnover_20=avg_turnover_20,
-                score=score,
-                signals=signal_names,
-                signal_codes=signal_codes,
-                risk_flags=tuple(risk_flags),
-            )
-        )
+        matched.append(cand)
 
     matched.sort(
         key=lambda item: (

@@ -194,10 +194,12 @@ def _import_batch[T](
     connection.execute("BEGIN TRANSACTION")
     try:
         existing = connection.execute(
-            "SELECT 1 FROM data_batches WHERE batch_id = ?", [batch_id]
+            "SELECT status FROM data_batches WHERE batch_id = ?", [batch_id]
         ).fetchone()
-        if existing:
-            raise ValueError(f"batch_id already exists: {batch_id}")
+        if existing is not None:
+            if str(existing[0]) != "failed":
+                raise ValueError(f"batch_id already exists: {batch_id}")
+            connection.execute("DELETE FROM data_batches WHERE batch_id = ?", [batch_id])
         connection.execute(
             """
             INSERT INTO data_batches (batch_id, dataset, source, status, started_at)

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EChartsOption } from "echarts";
-import ReactECharts from "echarts-for-react";
 import {
   getJson,
+  postJson,
   type DailyReview,
+  type DailyReviewSnapshotItem,
   type IndicesOverview,
   type LimitLadder,
   type MarketActivity,
@@ -14,6 +15,7 @@ import {
   type SentimentTrend,
   type TurnoverExpansion,
 } from "../api";
+import { EChart } from "../components/EChart";
 import { Metric } from "../components/Metric";
 import { Panel } from "../components/Panel";
 import { useWorkbench } from "../context";
@@ -26,7 +28,6 @@ interface OverviewData {
   limits: MarketLimits | null;
   ladder: LimitLadder | null;
   regime: MarketRegime | null;
-  sectors: SectorRotationItem[];
   indicesOverview: IndicesOverview | null;
   sentimentTrend: SentimentTrend | null;
   reviewWarnings: string[];
@@ -39,36 +40,93 @@ const emptyOverview: OverviewData = {
   limits: null,
   ladder: null,
   regime: null,
-  sectors: [],
   indicesOverview: null,
   sentimentTrend: null,
   reviewWarnings: [],
+};
+
+const REGIME_LABELS: Record<string, string> = {
+  hot: "过热",
+  strong: "偏强",
+  neutral: "震荡中性",
+  weak: "偏弱",
+  risk_off: "退潮/避险",
+  insufficient_data: "数据不足",
+};
+
+const TREND_LABELS: Record<string, string> = {
+  above_moving_averages: "均线上方多头",
+  below_moving_averages: "均线下方空头",
+  mixed: "震荡分歧",
+  no_data: "无数据",
+  insufficient_history: "历史不足",
+};
+
+const STYLE_LABELS: Record<string, string> = {
+  growth_led: "成长占优",
+  large_cap_led: "大盘占优",
+  balanced: "风格均衡",
+  unavailable: "暂无数据",
+};
+
+const STAGE_LABELS: Record<string, string> = {
+  leading: "领涨",
+  improving: "改善",
+  weakening: "转弱",
+  lagging: "落后",
+  insufficient_history: "历史不足",
+};
+
+const SECTOR_SORT_META: Record<string, { label: string; isPct: boolean }> = {
+  return_5d_pct: { label: "5日涨幅", isPct: true },
+  return_1d_pct: { label: "1日涨幅", isPct: true },
+  return_20d_pct: { label: "20日涨幅", isPct: true },
+  rs_5d_pct: { label: "5日超额RS", isPct: true },
+  rank_change: { label: "排名跃升", isPct: false },
 };
 
 export function OverviewModule() {
   const { tradeDate, indexId, resolveAsof, summary, refreshTick } = useWorkbench();
   const [sectorSortBy, setSectorSortBy] = useState("return_5d_pct");
   const [data, setData] = useState<OverviewData>(emptyOverview);
+  const [sectors, setSectors] = useState<SectorRotationItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [sectorLoading, setSectorLoading] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
+  const [snapshotBusy, setSnapshotBusy] = useState(false);
+  const [snapshotMessage, setSnapshotMessage] = useState("");
+  const [snapshots, setSnapshots] = useState<DailyReviewSnapshotItem[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+  const sectorAbortRef = useRef<AbortController | null>(null);
 
-  const load = useCallback(async () => {
+  const loadSnapshots = useCallback(async () => {
+    try {
+      const res = await getJson<{ items: DailyReviewSnapshotItem[] }>(
+        "/api/v1/market-data/daily-review/snapshots?limit=10",
+      );
+      setSnapshots(res.items);
+    } catch {
+      // ignore if table/storage not ready
+    }
+  }, []);
+
+  const loadOverview = useCallback(async () => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     const { signal } = controller;
     const asof = resolveAsof();
+    setLoading(true);
     const requests = await Promise.allSettled([
-      getJson<DailyReview>(`/api/v1/market-data/daily-review?index_id=${encodeURIComponent(indexId)}&trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`, signal),
-      getJson<{ items: SectorRotationItem[] }>(`/api/v1/market-data/sectors/rotation?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&limit=20&sort_by=${encodeURIComponent(sectorSortBy)}`, signal),
-      getJson<IndicesOverview>(`/api/v1/market-data/indices/overview?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`, signal),
-      getJson<SentimentTrend>(`/api/v1/market-data/sentiment/trend?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&lookback_sessions=20`, signal),
+      getJson<DailyReview>(`/api/v1/market-data/daily-review?index_id=${encodeURIComponent(indexId)}&trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`, signal, 90_000),
+      getJson<IndicesOverview>(`/api/v1/market-data/indices/overview?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}`, signal, 60_000),
+      getJson<SentimentTrend>(`/api/v1/market-data/sentiment/trend?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&lookback_sessions=20`, signal, 60_000),
     ]);
     if (signal.aborted) return;
 
     const next: OverviewData = { ...emptyOverview };
     const failures: string[] = [];
-    const labels = ["每日综合复盘", "行业轮动", "多指数全景", "情绪趋势"];
+    const labels = ["每日综合复盘", "多指数全景", "情绪趋势"];
     const assign = <T,>(index: number, setter: (value: T) => void) => {
       const result = requests[index];
       if (result.status === "fulfilled") setter(result.value as T);
@@ -85,19 +143,71 @@ export function OverviewModule() {
       next.regime = value.regime;
       next.reviewWarnings = value.warnings;
     });
-    assign<{ items: SectorRotationItem[] }>(1, (value) => { next.sectors = value.items; });
-    assign<IndicesOverview>(2, (value) => { next.indicesOverview = value; });
-    assign<SentimentTrend>(3, (value) => { next.sentimentTrend = value; });
+    assign<IndicesOverview>(1, (value) => { next.indicesOverview = value; });
+    assign<SentimentTrend>(2, (value) => { next.sentimentTrend = value; });
     setData(next);
-    setErrors(failures);
+    setErrors((prev) => [...failures, ...prev.filter((e) => e.startsWith("行业轮动："))]);
+    setLoading(false);
+  }, [tradeDate, indexId, resolveAsof]);
+
+  const loadSectors = useCallback(async () => {
+    sectorAbortRef.current?.abort();
+    const controller = new AbortController();
+    sectorAbortRef.current = controller;
+    setSectorLoading(true);
+    const asof = resolveAsof();
+    try {
+      const res = await getJson<{ items: SectorRotationItem[] }>(
+        `/api/v1/market-data/sectors/rotation?trade_date=${tradeDate}&asof=${encodeURIComponent(asof)}&limit=20&sort_by=${encodeURIComponent(sectorSortBy)}&benchmark_index_id=${encodeURIComponent(indexId)}`,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setSectors(res.items);
+      setErrors((prev) => prev.filter((e) => !e.startsWith("行业轮动：")));
+    } catch (err) {
+      if ((err as Error)?.name === "AbortError") return;
+      setSectors([]);
+      setErrors((prev) => [...prev.filter((e) => !e.startsWith("行业轮动：")), `行业轮动：${err instanceof Error ? err.message : "请求失败"}`]);
+    } finally {
+      if (!controller.signal.aborted) setSectorLoading(false);
+    }
   }, [tradeDate, indexId, sectorSortBy, resolveAsof]);
 
   useEffect(() => {
-    void load();
+    void loadOverview();
+    void loadSnapshots();
     return () => {
       abortRef.current?.abort();
     };
-  }, [load, refreshTick]);
+  }, [loadOverview, loadSnapshots, refreshTick]);
+
+  useEffect(() => {
+    void loadSectors();
+    return () => {
+      sectorAbortRef.current?.abort();
+    };
+  }, [loadSectors, refreshTick]);
+
+  const saveSnapshot = async () => {
+    setSnapshotBusy(true);
+    setSnapshotMessage("");
+    const query = `index_id=${encodeURIComponent(indexId)}&trade_date=${tradeDate}&asof=${encodeURIComponent(resolveAsof())}`;
+    try {
+      const report = await getJson<Record<string, unknown>>(`/api/v1/market-data/daily-review?${query}`, undefined, 90_000);
+      const result = await postJson<{ created: boolean; snapshot: { snapshot_id: string } }>(
+        "/api/v1/market-data/daily-review/snapshots",
+        report,
+      );
+      setSnapshotMessage(
+        result.created ? `复盘快照已保存 · ${result.snapshot.snapshot_id.slice(0, 12)}` : "相同快照已存在，无需重复保存。",
+      );
+      void loadSnapshots();
+    } catch (err) {
+      setSnapshotMessage(err instanceof Error ? err.message : "保存复盘失败。");
+    } finally {
+      setSnapshotBusy(false);
+    }
+  };
 
   const sentimentTrendOption = useMemo<EChartsOption>(() => {
     const items = data.sentimentTrend?.items ?? [];
@@ -149,37 +259,55 @@ export function OverviewModule() {
     };
   }, [data.sentimentTrend]);
 
+  const sortMeta = SECTOR_SORT_META[sectorSortBy] ?? SECTOR_SORT_META.return_5d_pct;
   const sectorOption = useMemo<EChartsOption>(() => ({
-    tooltip: { trigger: "axis", formatter: "{b}<br/>{a}: {c}%" },
+    tooltip: { trigger: "axis", formatter: sortMeta.isPct ? "{b}<br/>{a}: {c}%" : "{b}<br/>{a}: {c}" },
     grid: { left: 58, right: 24, top: 24, bottom: 56 },
     xAxis: {
       type: "category",
-      data: data.sectors.map((item) => item.sector_name),
+      data: sectors.map((item) => item.sector_name),
       axisLabel: { interval: 0, rotate: 28, color: "#9aa8b8" },
       axisLine: { lineStyle: { color: "#344354" } },
     },
     yAxis: {
       type: "value",
-      axisLabel: { color: "#9aa8b8", formatter: "{value}%" },
+      axisLabel: { color: "#9aa8b8", formatter: sortMeta.isPct ? "{value}%" : "{value}" },
       splitLine: { lineStyle: { color: "#263544" } },
     },
     series: [{
       type: "bar",
-      name: "5日涨跌幅",
-      data: data.sectors.map((item) => item.return_5d_pct),
+      name: sortMeta.label,
+      data: sectors.map((item) => {
+        const val = item[sectorSortBy as keyof SectorRotationItem];
+        return typeof val === "number" ? val : null;
+      }),
       itemStyle: { borderRadius: [5, 5, 0, 0] },
     }],
-  }), [data.sectors]);
+  }), [sectors, sectorSortBy, sortMeta]);
 
-  const regimeLabel = data.regime?.phase ?? "暂无数据";
-  const regimeTone = regimeLabel === "hot" || regimeLabel === "strong"
+  const rawPhase = data.regime?.phase ?? "";
+  const regimeLabel = REGIME_LABELS[rawPhase] ?? (rawPhase || (loading ? "加载中…" : "暂无数据"));
+  const regimeTone = rawPhase === "hot" || rawPhase === "strong"
     ? "positive"
-    : regimeLabel === "weak" || regimeLabel === "risk_off"
+    : rawPhase === "weak" || rawPhase === "risk_off"
       ? "negative"
       : "normal";
 
   return (
     <>
+      <div className="info-strip" style={{ justifyContent: "space-between" }}>
+        <span>{loading ? "正在加载盘面全景数据…" : `严格时点盘面复盘 · 基准 ${indexId} · 交易日 ${tradeDate}`}</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          {snapshotMessage && <span className="snapshot-status">{snapshotMessage}</span>}
+          <button type="button" className="secondary-button" disabled={snapshotBusy} onClick={() => void saveSnapshot()}>
+            {snapshotBusy ? "保存中…" : "保存复盘快照"}
+          </button>
+          <button type="button" className="secondary-button" onClick={() => { void loadOverview(); void loadSectors(); }}>
+            重试刷新
+          </button>
+        </div>
+      </div>
+
       {errors.length > 0 && (
         <div className="error-strip">
           <strong>部分复盘数据暂不可用</strong>
@@ -220,36 +348,30 @@ export function OverviewModule() {
           </div>
         </Panel>
 
-        <Panel title="行业轮动" hint="多周期相对强弱 · 严格时点版本">
+        <Panel title="行业轮动" hint={sectorLoading ? "排序刷新中…" : "多周期相对强弱 · 严格时点版本"}>
           <div className="quick-chips">
             <span>排序依据：</span>
-            {[
-              ["return_5d_pct", "5日涨幅"],
-              ["return_1d_pct", "1日涨幅"],
-              ["return_20d_pct", "20日涨幅"],
-              ["rs_5d_pct", "5日超额RS"],
-              ["rank_change", "排名跃升"],
-            ].map(([key, label]) => (
+            {Object.entries(SECTOR_SORT_META).map(([key, meta]) => (
               <button
                 key={key}
                 type="button"
                 className={sectorSortBy === key ? "active-chip" : ""}
                 onClick={() => setSectorSortBy(key)}
               >
-                {label}
+                {meta.label}
               </button>
             ))}
           </div>
-          {data.sectors.length > 0 ? (
+          {sectors.length > 0 ? (
             <>
-              <ReactECharts option={sectorOption} style={{ height: 260 }} notMerge />
+              <EChart option={sectorOption} style={{ height: 260 }} notMerge />
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr><th>行业</th><th>1日</th><th>5日</th><th>10日</th><th>20日</th><th>RS5日</th><th>阶段</th></tr>
                   </thead>
                   <tbody>
-                    {data.sectors.slice(0, 12).map((item) => (
+                    {sectors.slice(0, 12).map((item) => (
                       <tr key={item.sector_id}>
                         <td>{item.sector_name}</td>
                         <td>{item.return_1d_pct == null ? "—" : `${formatNumber(item.return_1d_pct)}%`}</td>
@@ -257,7 +379,7 @@ export function OverviewModule() {
                         <td>{item.return_10d_pct == null ? "—" : `${formatNumber(item.return_10d_pct)}%`}</td>
                         <td>{item.return_20d_pct == null ? "—" : `${formatNumber(item.return_20d_pct)}%`}</td>
                         <td>{item.rs_5d_pct == null ? "—" : `${formatNumber(item.rs_5d_pct)}%`}</td>
-                        <td>{item.rotation_stage ?? "—"}</td>
+                        <td>{item.rotation_stage ? (STAGE_LABELS[item.rotation_stage] ?? item.rotation_stage) : "—"}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -276,7 +398,7 @@ export function OverviewModule() {
             <span>多头 {data.indicesOverview?.bullish_count ?? 0}</span>
             <span>震荡 {data.indicesOverview?.mixed_count ?? 0}</span>
             <span>空头 {data.indicesOverview?.bearish_count ?? 0}</span>
-            <span>风格倾向：{data.indicesOverview?.style_divergence.style_bias ?? "—"}</span>
+            <span>风格倾向：{data.indicesOverview?.style_divergence.style_bias ? (STYLE_LABELS[data.indicesOverview.style_divergence.style_bias] ?? data.indicesOverview.style_divergence.style_bias) : "—"}</span>
             <span>5日成长-大盘：{data.indicesOverview?.style_divergence.growth_vs_large_5d_pct == null ? "—" : `${formatNumber(data.indicesOverview.style_divergence.growth_vs_large_5d_pct, 2)}%`}</span>
           </div>
           <div className="table-wrap">
@@ -292,7 +414,7 @@ export function OverviewModule() {
                     <td>{item.return_5d_pct == null ? "—" : `${formatNumber(item.return_5d_pct, 2)}%`}</td>
                     <td>{item.return_20d_pct == null ? "—" : `${formatNumber(item.return_20d_pct, 2)}%`}</td>
                     <td>{item.annualized_volatility_20d_pct == null ? "—" : `${formatNumber(item.annualized_volatility_20d_pct, 2)}%`}</td>
-                    <td>{item.trend_signal}</td>
+                    <td>{TREND_LABELS[item.trend_signal] ?? item.trend_signal}</td>
                   </tr>
                 ))}
                 {!(data.indicesOverview?.items.length) && (
@@ -311,10 +433,31 @@ export function OverviewModule() {
             <span>最新净强势(±5%) {data.sentimentTrend?.latest_net_strong_count ?? "—"}</span>
           </div>
           {data.sentimentTrend?.items.length
-            ? <ReactECharts option={sentimentTrendOption} style={{ height: 260 }} notMerge />
+            ? <EChart option={sentimentTrendOption} style={{ height: 260 }} notMerge />
             : <div className="empty-state">暂无情绪时序数据。</div>}
         </Panel>
       </section>
+
+      {snapshots.length > 0 && (
+        <Panel title="已保存的盘面复盘快照（最近 10 条）">
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>快照 ID</th><th>交易日</th><th>基准指数</th><th>截止时间 (asof)</th><th>保存时间</th></tr></thead>
+              <tbody>
+                {snapshots.map((s) => (
+                  <tr key={s.snapshot_id}>
+                    <td>{s.snapshot_id.slice(0, 12)}</td>
+                    <td>{s.trade_date}</td>
+                    <td>{s.index_id}</td>
+                    <td>{s.asof.slice(0, 19).replace("T", " ")}</td>
+                    <td>{s.created_at.slice(0, 19).replace("T", " ")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
     </>
   );
 }

@@ -171,15 +171,11 @@ def run_smoke(settings: Settings) -> tuple[list[SmokeResult], dict[str, object]]
         fin_params,
         lambda p: (True, f"source={p.get('source')} reports={p.get('report_count')}"),
     )
-    check_get("GET /patterns/samples", "/api/v1/patterns/samples", {"limit": 50})
-    check_get("GET /paper-trading/accounts", "/api/v1/paper-trading/accounts")
     check_get("GET /research/daily-reports", "/api/v1/research/daily-reports")
     check_get("GET /workbench/health", "/api/v1/workbench/health")
     check_get("GET /workbench/watchlists", "/api/v1/workbench/watchlists")
     check_get("GET /workbench/playbooks", "/api/v1/workbench/playbooks", {"limit": 50})
     check_get("GET /workbench/sync/jobs", "/api/v1/workbench/sync/jobs", {"limit": 30})
-    check_get("GET /workbench/journal/orders/tags", "/api/v1/workbench/journal/orders/tags")
-    check_get("GET /workbench/journal/attribution", "/api/v1/workbench/journal/attribution")
 
     return results, summary_dict
 

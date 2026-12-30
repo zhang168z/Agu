@@ -12,16 +12,18 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import duckdb
-
 WATCHLIST_TIERS = frozenset({"leader", "pullback", "holding", "blacklist"})
 PLAYBOOK_STATUSES = frozenset({"planned", "triggered", "executed", "cancelled"})
+
+_META_INIT_LOCK = threading.Lock()
+_INITIALIZED_META_PATHS: set[Path] = set()
 
 
 def _utc_now_iso() -> str:
@@ -32,14 +34,9 @@ def default_meta_db_path(data_dir: Path) -> Path:
     return (data_dir / "agu_meta.sqlite3").expanduser().resolve()
 
 
-def open_meta_db(db_path: Path) -> sqlite3.Connection:
-    """Open SQLite metadata database in WAL mode and ensure schema exists."""
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path), timeout=15.0)
-    conn.row_factory = sqlite3.Row
+def _init_meta_schema(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
-    conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS watchlist_items (
@@ -75,18 +72,29 @@ def open_meta_db(db_path: Path) -> sqlite3.Connection:
             summary_json TEXT,
             error_message TEXT
         );
-
-        CREATE TABLE IF NOT EXISTS paper_trade_tags (
-            order_id TEXT PRIMARY KEY,
-            strategy_tag TEXT,
-            discipline_tag TEXT,
-            emotion_tag TEXT,
-            notes TEXT,
-            updated_at TEXT NOT NULL
-        );
         """
     )
     conn.commit()
+
+
+def open_meta_db(db_path: Path) -> sqlite3.Connection:
+    """Open SQLite metadata database in WAL mode; initialize schema once per path."""
+    resolved = db_path.expanduser().resolve()
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    need_init = resolved not in _INITIALIZED_META_PATHS or not resolved.is_file()
+    if need_init:
+        with _META_INIT_LOCK:
+            if resolved not in _INITIALIZED_META_PATHS or not resolved.is_file():
+                init_conn = sqlite3.connect(str(resolved), timeout=15.0)
+                try:
+                    init_conn.execute("PRAGMA foreign_keys = ON")
+                    _init_meta_schema(init_conn)
+                finally:
+                    init_conn.close()
+                _INITIALIZED_META_PATHS.add(resolved)
+    conn = sqlite3.connect(str(resolved), timeout=15.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
 
@@ -407,97 +415,21 @@ def list_sync_jobs(conn: sqlite3.Connection, *, limit: int = 30) -> list[SyncJob
     ]
 
 
-def upsert_paper_trade_tag(
-    conn: sqlite3.Connection,
-    *,
-    order_id: str,
-    strategy_tag: str | None = None,
-    discipline_tag: str | None = None,
-    emotion_tag: str | None = None,
-    notes: str | None = None,
-) -> dict[str, Any]:
-    clean_id = order_id.strip()
-    if not clean_id:
-        raise ValueError("order_id cannot be empty")
-    now = _utc_now_iso()
-    conn.execute(
-        """
-        INSERT INTO paper_trade_tags (
-            order_id, strategy_tag, discipline_tag, emotion_tag, notes, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT (order_id) DO UPDATE SET
-            strategy_tag = excluded.strategy_tag,
-            discipline_tag = excluded.discipline_tag,
-            emotion_tag = excluded.emotion_tag,
-            notes = excluded.notes,
-            updated_at = excluded.updated_at
-        """,
-        (
-            clean_id,
-            strategy_tag.strip() if strategy_tag and strategy_tag.strip() else None,
-            discipline_tag.strip() if discipline_tag and discipline_tag.strip() else None,
-            emotion_tag.strip() if emotion_tag and emotion_tag.strip() else None,
-            notes.strip() if notes and notes.strip() else None,
-            now,
-        ),
-    )
-    conn.commit()
-    row = conn.execute(
-        "SELECT * FROM paper_trade_tags WHERE order_id = ?", (clean_id,)
-    ).fetchone()
-    return dict(row)
-
-
-def list_paper_trade_tags(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
-    rows = conn.execute("SELECT * FROM paper_trade_tags").fetchall()
-    return {str(r["order_id"]): dict(r) for r in rows}
-
-
-def migrate_duckdb_paper_state_to_sqlite(
-    duckdb_conn: duckdb.DuckDBPyConnection,
-    sqlite_path: Path,
-) -> dict[str, int]:
-    """Safely mirror historical paper_orders strategy_ref metadata into SQLite tags."""
-    has_orders = int(
-        duckdb_conn.execute(
-            """
-            SELECT COUNT(*) FROM information_schema.tables
-            WHERE table_schema = 'main' AND table_name = 'paper_orders'
-            """
-        ).fetchone()[0]
-    )
-    migrated = 0
-    if has_orders:
-        meta = open_meta_db(sqlite_path)
-        try:
-            rows = duckdb_conn.execute(
-                """
-                SELECT order_id, strategy_ref, notes
-                FROM paper_orders
-                WHERE strategy_ref IS NOT NULL OR notes IS NOT NULL
-                """
-            ).fetchall()
-            for order_id, strategy_ref, notes in rows:
-                exists = meta.execute(
-                    "SELECT 1 FROM paper_trade_tags WHERE order_id = ?",
-                    (str(order_id),),
-                ).fetchone()
-                if exists is None:
-                    upsert_paper_trade_tag(
-                        meta,
-                        order_id=str(order_id),
-                        strategy_tag=None if strategy_ref is None else str(strategy_ref),
-                        notes=None if notes is None else str(notes),
-                    )
-                    migrated += 1
-        finally:
-            meta.close()
-    return {"migrated_order_tags": migrated}
-
-
-def get_meta_db_health(db_path: Path) -> dict[str, Any]:
-    """Return SQLite WAL status and table row counts."""
-    conn = open_meta_db(db_path)
+def get_meta_db_health(db_path: Path, *, create_if_missing: bool = True) -> dict[str, Any]:
+    """Return SQLite WAL status and table row counts without forcing creation when disabled."""
+    resolved = db_path.expanduser().resolve()
+    if not create_if_missing and not resolved.is_file():
+        return {
+            "path": str(resolved),
+            "exists": False,
+            "journal_mode": None,
+            "row_counts": {
+                "watchlist_items": 0,
+                "trade_playbooks": 0,
+                "sync_job_logs": 0,
+            },
+        }
+    conn = open_meta_db(resolved)
     try:
         journal_mode = str(conn.execute("PRAGMA journal_mode").fetchone()[0])
         counts = {
@@ -506,11 +438,11 @@ def get_meta_db_health(db_path: Path) -> dict[str, Any]:
                 "watchlist_items",
                 "trade_playbooks",
                 "sync_job_logs",
-                "paper_trade_tags",
             )
         }
         return {
-            "path": str(db_path),
+            "path": str(resolved),
+            "exists": True,
             "journal_mode": journal_mode,
             "row_counts": counts,
         }

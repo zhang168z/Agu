@@ -621,11 +621,7 @@ def load_execution_market_data(
             tick_size = Decimal("0.01")
             if rule is not None:
                 tick_size = rule.tick_size
-            if (
-                classification is not None
-                and rule is not None
-                and previous_close is not None
-            ):
+            if classification is not None and rule is not None:
                 listing_session = None
                 sessions_for_exchange = sessions_by_exchange[exchange]
                 if (
@@ -637,23 +633,33 @@ def load_execution_market_data(
                         bisect_right(sessions_for_exchange, trade_date)
                         - bisect_left(sessions_for_exchange, listing_date)
                     )
-                try:
-                    observation = observe_daily_limit(
-                        rule,
-                        trade_date=trade_date,
-                        listing_session=listing_session,
-                        previous_close=previous_close,
-                        open_price=Decimal(bar_row[2]),
-                        high=Decimal(bar_row[3]),
-                        low=Decimal(bar_row[4]),
-                        close=Decimal(bar_row[5]),
-                    )
-                    limit_state = observation.state
-                    upper_limit = observation.upper_price
-                    lower_limit = observation.lower_price
-                except ValueError:
-                    invalid_bar_count += 1
-                    continue
+                if previous_close is None:
+                    if (
+                        rule.no_limit_first_sessions
+                        and listing_session is not None
+                        and listing_session <= rule.no_limit_first_sessions
+                    ):
+                        limit_state = LimitState.NO_LIMIT
+                    elif rule.limit_pct is None:
+                        limit_state = LimitState.NO_LIMIT
+                else:
+                    try:
+                        observation = observe_daily_limit(
+                            rule,
+                            trade_date=trade_date,
+                            listing_session=listing_session,
+                            previous_close=previous_close,
+                            open_price=Decimal(bar_row[2]),
+                            high=Decimal(bar_row[3]),
+                            low=Decimal(bar_row[4]),
+                            close=Decimal(bar_row[5]),
+                        )
+                        limit_state = observation.state
+                        upper_limit = observation.upper_price
+                        lower_limit = observation.lower_price
+                    except ValueError:
+                        invalid_bar_count += 1
+                        continue
 
             if limit_state == LimitState.UNKNOWN:
                 unknown_limit_count += 1

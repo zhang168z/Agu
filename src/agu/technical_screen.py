@@ -249,29 +249,37 @@ def calculate_technical_screen(
                    COUNT(*) OVER (
                        PARTITION BY instrument_id
                    ) AS history_bars,
-                   AVG(close) OVER (
-                       PARTITION BY instrument_id ORDER BY trade_date
-                       ROWS BETWEEN 19 PRECEDING AND CURRENT ROW
-                   ) AS sma20,
-                   AVG(close) OVER (
-                       PARTITION BY instrument_id ORDER BY trade_date
-                       ROWS BETWEEN 59 PRECEDING AND CURRENT ROW
-                   ) AS sma60,
+                   CASE
+                       WHEN COUNT(*) OVER (PARTITION BY instrument_id) >= 20
+                       THEN AVG(close) OVER (
+                           PARTITION BY instrument_id ORDER BY trade_date
+                           ROWS BETWEEN 19 PRECEDING AND CURRENT ROW
+                       )
+                       ELSE NULL
+                   END AS sma20,
+                   CASE
+                       WHEN COUNT(*) OVER (PARTITION BY instrument_id) >= 60
+                       THEN AVG(close) OVER (
+                           PARTITION BY instrument_id ORDER BY trade_date
+                           ROWS BETWEEN 59 PRECEDING AND CURRENT ROW
+                       )
+                       ELSE NULL
+                   END AS sma60,
                    AVG(volume) OVER (
                        PARTITION BY instrument_id ORDER BY trade_date
                        ROWS BETWEEN 20 PRECEDING AND 1 PRECEDING
                    ) AS average_volume20,
                    AVG(gain) OVER (
                        PARTITION BY instrument_id ORDER BY trade_date
-                       ROWS BETWEEN 14 PRECEDING AND CURRENT ROW
+                       ROWS BETWEEN 13 PRECEDING AND CURRENT ROW
                    ) AS average_gain14,
                    AVG(loss) OVER (
                        PARTITION BY instrument_id ORDER BY trade_date
-                       ROWS BETWEEN 14 PRECEDING AND CURRENT ROW
+                       ROWS BETWEEN 13 PRECEDING AND CURRENT ROW
                    ) AS average_loss14,
                    COUNT(gain) OVER (
                        PARTITION BY instrument_id ORDER BY trade_date
-                       ROWS BETWEEN 14 PRECEDING AND CURRENT ROW
+                       ROWS BETWEEN 13 PRECEDING AND CURRENT ROW
                    ) AS rsi_observations,
                    AVG(true_range) OVER (
                        PARTITION BY instrument_id ORDER BY trade_date

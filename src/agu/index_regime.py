@@ -74,11 +74,19 @@ def calculate_index_regime(
 
     closes = [float(row[1]) for row in rows]
     latest = closes[-1]
-    return_5d = (latest / closes[-6] - 1) * 100 if count >= 6 else None
-    return_20d = (latest / closes[-21] - 1) * 100 if count >= 21 else None
+    return_5d = (
+        (latest / closes[-6] - 1) * 100 if count >= 6 and closes[-6] > 0 else None
+    )
+    return_20d = (
+        (latest / closes[-21] - 1) * 100 if count >= 21 and closes[-21] > 0 else None
+    )
     sma20 = sum(closes[-20:]) / 20 if count >= 20 else None
     sma60 = sum(closes) / 60 if count >= 60 else None
-    returns = [closes[index] / closes[index - 1] - 1 for index in range(1, count)]
+    returns = [
+        closes[index] / closes[index - 1] - 1
+        for index in range(1, count)
+        if closes[index - 1] > 0
+    ]
     volatility = (
         stdev(returns[-20:]) * sqrt(252) * 100
         if len(returns) >= 20
@@ -88,8 +96,9 @@ def calculate_index_regime(
     drawdowns = []
     for close in closes:
         peak = max(peak, close)
-        drawdowns.append((close / peak - 1) * 100)
-    max_drawdown = min(drawdowns)
+        if peak > 0:
+            drawdowns.append((close / peak - 1) * 100)
+    max_drawdown = min(drawdowns) if drawdowns else None
     if sma20 is None:
         signal = "insufficient_history"
     elif latest > sma20 and (sma60 is None or latest > sma60):

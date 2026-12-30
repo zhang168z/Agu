@@ -53,6 +53,7 @@ def test_market_limit_summary_api_returns_coverage_and_known_counts(tmp_path: Pa
             ],
         )
         connection.execute("UPDATE price_limit_rules SET ingested_at = source_asof")
+        connection.execute("UPDATE instrument_classifications SET ingested_at = source_asof")
         ingest_daily_bars(
             connection,
             [
